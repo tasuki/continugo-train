@@ -264,7 +264,13 @@ mod tests {
             .0
             .utility(1.0, f64::from(game.board().size()))
             .unwrap();
-        assert!(expected > 0.0 && expected < 1.0);
+        assert!(expected > 0.0);
+        let terminal = game.pass().unwrap();
+        let estimate = terminal_estimate(&terminal).0;
+        assert_eq!(
+            expected,
+            -estimate.score * f64::from(game.board().size()).powi(2) / 100.0
+        );
         for (weight, expected) in [(1.0, expected), (0.0, 1.0)] {
             let mut stats = RolloutStats::default();
             let value = evaluate(

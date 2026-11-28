@@ -3,7 +3,6 @@
 import math
 import unittest
 
-import numpy as np
 import torch
 
 from continugo_train.losses import joint_loss
@@ -131,20 +130,18 @@ class ScoreUncertaintyTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(mean.grad).all())
         self.assertTrue(torch.isfinite(sigma.grad).all())
 
-    def test_curve_integrates_uncertainty_and_matches_fine_reference(self):
-        z = np.linspace(-8, 8, 32769)
-        density = np.exp(-0.5 * z**2) / math.sqrt(2 * math.pi)
+    def test_linear_fixed_point_scale_and_uncertainty_independence(self):
         for size in (9, 13, 19):
-            for mean in (-3, -0.9, -0.1, 0, 0.025, 0.8, 3):
-                for sigma in (0, 0.001, 0.1, 0.5, 1, 2, 10):
-                    actual = score_utility(mean, sigma, size)
-                    reference = np.trapezoid(
-                        2 / math.pi * np.arctan((mean + sigma * z) / (2 / size)) * density, z
+            area = size**2
+            for points in (-500, -100, -50, 0, 50, 100, 500):
+                for sigma_points in (0, 10, 100, 722, 3610):
+                    actual = score_utility(points / area, sigma_points / area, size)
+                    self.assertAlmostEqual(actual, points / 100)
+                    self.assertAlmostEqual(
+                        actual - score_utility((points - 50) / area, sigma_points / area, size),
+                        0.5,
                     )
-                    self.assertAlmostEqual(actual, reference, delta=0.0002)
-                    self.assertAlmostEqual(actual, -score_utility(-mean, sigma, size), places=14)
-                    self.assertLessEqual(abs(actual), 1)
-            self.assertLess(score_utility(0.2, 0.5, size), score_utility(0.2, 0, size))
+            self.assertLess(score_utility(-500 / area, 0, size), -1)
 
 
 if __name__ == "__main__":

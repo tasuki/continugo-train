@@ -111,9 +111,10 @@ These are choices, with the following formulas and constraints:
   Placement proposals use `q = epsilon*uniform + (1-epsilon)*policy`, with
   `epsilon=0.5`, and importance weights `policy/q`. Their stratum retains the
   full placement probability; pass retains its own mass. `epsilon` must be in `(0,1]`.
-- Search utility: `(1-score_weight)*outcome + score_weight*E[f(score)]`, where
-  `f(s)=(2/pi)*atan(s/(2/SZ))` and final score is approximated by the predicted
-  Gaussian mean/stdev. Exact terminal scores have stdev zero. No dynamic center.
+- Search utility: `(1-score_weight)*outcome + score_weight*E[f(points)]`, where
+  `f(p)=p/100`. Convert normalized mean to points using `SZ²`; the scale is
+  board-independent. Uncertainty does not affect the linear expectation.
+  No clipping or dynamic center.
   The weight is a fraction in `[0,1]`, **not** an additive coefficient. Observed
   terminal jigo is a loss for both sides: outcome `-1`, score `0`; backup retains
   the shared penalty `1-score_weight` rather than turning it into a win by negation.
@@ -341,8 +342,8 @@ projections use 1×1 kernels.
 Shared value spatial features use leaky-ReLU slope 0.1; outcome and ownership
 end in tanh. Score mean is linear; standard deviation is softplus + 0.001,
 positive with no upper cap (`shared-gaussian-linear-v2`).
-Score training uses Gaussian NLL. Search curves score with `(2/pi)*atan(score/(2/SZ))`,
-integrated over Gaussian uncertainty (zero for authoritative terminal scores). Fine policy uses ReLU and bilinear sampling with
+Score training uses Gaussian NLL. Search uses expected `points/100`, without
+clipping or uncertainty integration. Fine policy uses ReLU and bilinear sampling with
 `align_corners=True`, mapping coordinates by `2*x/999-1`. These architecture
 choices are checkpoint-pinned, not replaced when defaults change.
 

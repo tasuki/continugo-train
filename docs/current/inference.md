@@ -130,11 +130,11 @@ CPU feature extraction and GPU execution alternate without pipelining.
 ## Search semantics
 
 Search defaults to `--score-weight 0.5`, using
-`(1-weight)*outcome + weight*E[(2/pi)*atan(score/(2/SZ))]`: equal bounded
-contributions. Score utility integrates the predicted Gaussian mean/standard
-deviation; authoritative terminal scores have zero uncertainty. This is a static
-zero-centered curve, not dynamic score centering. Weight 1 is curved-score-only
-and 0 outcome-only. Old raw-margin weights need retuning; native fingerprints
+`(1-weight)*outcome + weight*expected_points/100`.
+Convert normalized score mean to points using board area. The 100-point scale
+is fixed across board sizes. Uncertainty does not affect a linear expectation.
+Combined utility is uncapped, with no dynamic centering. Weight 1
+is score-utility-only and 0 outcome-only. Old weights need retuning; native fingerprints
 change. See [score utility](auxiliary.md#search-utility). Terminal, neural and completed-rollout
 values share the objective. Known terminal jigos count as a loss for both players;
 search preserves their shared penalty through backups instead of negating it.
@@ -164,12 +164,11 @@ there is no configurable proximity radius, Benson analysis, or liberty calculati
 Ownership is an expected signed final-ownership prediction, not calibrated confidence.
 
 The mask is built once at the root, with constant-time candidate lookups. Each
-expanded root edge caches its cost. One root-local finite difference of expected
-score utility at `root_score ± 0.5 / board_area`, multiplied by `score_weight`,
-converts board points to blended utility per point. Root PUCT subtracts that
-cost from Q without changing priors or backing costs into value evidence.
-Consequently the preference vanishes at score weight zero and weakens when the
-score curve is saturated or highly uncertain. Deeper nodes are unpenalized.
+expanded root edge caches its cost. Multiplying board points by
+`score_weight / 100` converts them to blended utility, independent of margin,
+uncertainty and board size. Root PUCT subtracts that cost from Q without changing
+priors or backing costs into value evidence. The preference vanishes at score
+weight zero. Deeper nodes are unpenalized.
 
 Self-play, rated evaluation and the human-facing search worker share this setting.
 Policy visit targets reflect the preference; score/value/ownership labels and SGF

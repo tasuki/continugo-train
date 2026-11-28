@@ -94,7 +94,7 @@ mod utility_tests {
     use super::*;
 
     #[test]
-    fn blends_outcome_with_expected_curved_score_and_validates_uncertainty() {
+    fn blends_outcome_with_linear_score_and_validates_uncertainty() {
         let estimate = LeafEstimate {
             value: 0.8,
             score: -0.2,

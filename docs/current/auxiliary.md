@@ -109,15 +109,13 @@ loss or geometry calculation inside search. Existing weights only need re-export
 ## Search utility
 
 ```
-scale = 2 / board_size
-f(margin) = (2/pi) * atan(margin / scale)
-score_utility = E[f(S)], S ~ Normal(score_mean, score_stdev**2)
+score_utility = score_mean * board_size**2 / 100  # expected margin in points / 100
 utility = (1 - score_weight)*outcome + score_weight*score_utility
-score_weight = 0.5  # default; 1 = curved score only, 0 = outcome only
+score_weight = 0.5  # default; 1 = score utility only, 0 = outcome only
 ```
 
 Outcome is `P(win)-P(loss)`, with draws contributing zero, not raw win probability.
-At the default, outcome and expected bounded score utility contribute equally. Displayed win
+At the default, outcome and expected score utility have equal coefficients. Displayed win
 percentage is an affine transform of outcome, not a number directly averaged with
 raw SGF points. Neural leaves, root initialization, completed rollouts and exact
 terminal backups share this utility and side-to-move sign flips.
@@ -128,21 +126,19 @@ with placements. A first pass does not assume a cooperative reply. Higher utilit
 can justify continuing despite an available guaranteed win; passing can still be
 best when continuation is worse. Truncated playouts remain unknown.
 
-Weights must be finite and in [0,1]. The weight is still a linear blend, but the
-score contribution is now nonlinear and uncertainty-aware. Retune old weights;
-`0.5` is not equivalent to the old raw-margin `0.5` or KataGo's coefficients.
-Search weights are separate from training loss weights. Changed native
-fingerprints isolate protocols; do not resume old frozen campaigns.
+Weights must be finite and in [0,1]. The scale is fixed at 100 board points per
+score utility unit, independent of board size and raster resolution. Each point
+contributes 0.01 score utility at every margin. There is no clipping, saturation
+or dynamic centering; combined utility can exceed [-1,1]. Losing by 100 rather
+than 50 costs 0.5 score utility (0.25 at the default blend), on every board size.
 
-The static curve is centered at zero, with diminishing returns for large margins.
-Scale is **2 / board_size in normalized area**, equivalent to two square roots of
-board area when measuring area in `board_size²` point-equivalents; it is unrelated
-to feature-raster resolution. Numerical Gaussian integration uses paired Simpson
-quadrature on [-8,8] standard deviations, 256 intervals, with adaptive refinement
-for sigma > 1 to resolve sharp transitions under larger uncertainty. Exact terminal scores
-have sigma zero and use the curve directly. Raw displayed score stays the expected
-margin, not utility. A bounded score term can still trade win probability for margin.
-No dynamic centering, score-distribution head, or sign-agreement penalty is implemented.
+The linear expectation uses the mean exactly, regardless of uncertainty; no
+Gaussian integration is needed. The uncertainty head remains trained and exposed
+for diagnostics. Raw displayed scores and all training targets/losses are
+unchanged. Score can still trade win probability for margin. Search weights are separate from training loss weights;
+weights tuned for the old arctan objective need retuning. Changed native
+fingerprints isolate protocols; do not resume old frozen campaigns with silently
+replaced binaries. Adoption requires a new fork or explicit recorded migration.
 
 ## Diagnostics before a large fresh run
 

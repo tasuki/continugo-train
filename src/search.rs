@@ -318,14 +318,9 @@ impl Node {
             && config.useless_move_penalty_points > 0.0
             && let Some(ownership) = evaluation.ownership.as_ref()
         {
-            // One root-local finite-difference conversion, not quadrature per move.
-            // The score head predicts margin / board area. Outcome utility is untouched.
-            let size = f64::from(self.game.board().size());
-            let step = 0.5 / size.powi(2);
-            let u =
-                |score| crate::score_utility::score_utility(score, evaluation.score_stdev, size);
-            let utility_per_point =
-                config.score_weight * (u(evaluation.score + step) - u(evaluation.score - step));
+            // Fixed linear utility makes the conversion independent of margin,
+            // uncertainty and board size. Outcome utility is untouched.
+            let utility_per_point = config.score_weight / crate::score_utility::SCORE_LINEAR_POINTS;
             self.useless_move_penalty = Some(useless_move::UselessMovePenalty::new(
                 &self.game,
                 ownership,
@@ -1313,12 +1308,12 @@ mod tests {
             let mut root = Node::new(game.clone(), &mut rng);
             root.expand_pass(&config, &mut rng).unwrap();
             let pass_score = -root.children[0].child.mean();
-            assert!(pass_score > 0.0 && pass_score < 0.9);
+            assert!(pass_score > 0.0);
             let action = Action::from_index(100_100).unwrap();
             let mut child = Node::new(action.apply(&game).unwrap(), &mut rng);
             child.importance = 1.0;
             // This continuation has already received one real score estimate.
-            child.update_estimate(Some((-0.9).into()));
+            child.update_estimate(Some((-(pass_score + 0.5)).into()));
             child.neural = Some(SampledPolicy {
                 pass: 1.0,
                 placement: 0.0,
@@ -1418,7 +1413,14 @@ mod tests {
                 * terminal_utility(&terminal, config.score_weight);
             // Both choices lose. Score distinguishes preserving the position
             // from a continuation estimated to lose the entire board.
-            assert!(pass_value > -1.0 && pass_value < 0.0);
+            let whole_board_loss = -LeafEstimate {
+                value: 1.0,
+                score: 1.0,
+                score_stdev: 0.0,
+            }
+            .utility(config.score_weight, f64::from(game.board().size()))
+            .unwrap();
+            assert!(pass_value > whole_board_loss && pass_value < 0.0);
             for neural in [false, true] {
                 let mut rng = StdRng::seed_from_u64(8);
                 let mut root = Node::new(game.clone(), &mut rng);
@@ -1426,16 +1428,7 @@ mod tests {
                 let action = Action::from_index(100_100).unwrap();
                 let mut child = Node::new(action.apply(&game).unwrap(), &mut rng);
                 child.importance = 1.0;
-                child.update_estimate(Some(
-                    LeafEstimate {
-                        value: 1.0,
-                        score: 1.0,
-                        score_stdev: 0.0,
-                    }
-                    .utility(config.score_weight, f64::from(game.board().size()))
-                    .unwrap()
-                    .into(),
-                ));
+                child.update_estimate(Some((-whole_board_loss).into()));
                 root.children.push(Edge { action, child });
                 root.update_estimate(Some((-1.0).into()));
                 root.neural = Some(SampledPolicy {
@@ -1554,7 +1547,7 @@ mod tests {
     }
 
     #[test]
-    fn score_utility_is_bounded_and_prefers_narrow_losses_without_hiding_tradeoffs() {
+    fn linear_score_utility_prefers_narrow_losses_without_hiding_tradeoffs() {
         let narrow = LeafEstimate {
             value: -1.0,
             score: -0.1,
@@ -1661,7 +1654,7 @@ mod tests {
         assert_eq!(node.children[0].child.visits, 0);
         assert_eq!(node.children[0].child.value_visits, 0);
         assert_eq!(node.children[0].child.mean(), u);
-        assert!(u < 0.0 && u > -1.0);
+        assert!(u < 0.0);
         assert_eq!(terminal_utility(&terminal, 0.0), -1.0);
         let score =
             crate::targets::normalized_score(territory::areas(terminal.position().stones()));
