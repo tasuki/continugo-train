@@ -134,6 +134,21 @@ def protocol(config, *, legacy=False, version=None):
     }
 
 
+def search_matches(recorded, settings):
+    """Accept the default penalty metadata omitted by legacy v1/v2 protocols.
+
+    New arena binaries emit this field even when using the default. Legacy
+    protocols cannot express it; allow only that known default, not arbitrary
+    extra settings or nondefault penalties. V3 remains an exact comparison.
+    """
+    expected = settings["search"]
+    if recorded == expected:
+        return True
+    if settings["version"] < 3 and isinstance(recorded, dict):
+        return recorded == {**expected, "useless_move_penalty_points": 0.5}
+    return False
+
+
 def _protocol_columns(settings):
     return {
         **{k: settings[k] for k in PROTOCOL_COLUMNS if k not in SEARCH_TYPES},
@@ -724,7 +739,7 @@ def _inspect(path, settings, names, feature_binary, *, info=None):
         for ply in range(info["moves"])
     ]
     if (
-        root.get("search") != settings["search"]
+        not search_matches(root.get("search"), settings)
         or ("komi" in settings and info.get("komi") != settings["komi"])
         or root.get("evaluation") != settings["arena_sha256"]
         or str(info["board_size"]) not in settings["board_mix"]

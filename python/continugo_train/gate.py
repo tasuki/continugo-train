@@ -1,7 +1,7 @@
 """Restartable match measurements; champion policy decides promotion separately."""
 
 from .features import inspect_game
-from .ratings import REFERENCE_ID
+from .ratings import REFERENCE_ID, search_matches
 from .runtime import inference_environment
 from .sampling import weighted_sizes
 
@@ -132,7 +132,7 @@ def evaluate(runner, iteration, *, reference=False, adopt_only=False):
                         else f"neural-{white['network_name']}"
                     )
                     or root.get("seed") != seed
-                    or root.get("search") != search
+                    or not search_matches(root.get("search"), runner.state["rating_protocol"])
                     or ("komi" in iteration and info.get("komi") != iteration["komi"])
                     or info["board_size"] != size
                     or not 0 < info["moves"] <= max_moves
