@@ -19,18 +19,23 @@ artifacts/
     policy.onnx
     metadata.json
   models/cg5/r0002/ ... r0100/
-  networks.csv
+  networks09.csv
   champions.json
   ratings.png  # generated, gitignored
   ratings/
     evaluator.pt
     evaluator.log
-  sgfs/2026-11-10/
+  sgfs/09/2026-11-10/
     cg5-r0001-vs-random-seed97000000.sgf
     cg5-r0001-vs-random-seed97000000.nn.html
     random-vs-cg5-r0001-seed97000000.sgf
     random-vs-cg5-r0001-seed97000000.nn.html
 ```
+
+Rated archives use `sgfs/SS/YYYY-MM-DD/`, where `SS` is the zero-padded board size
+(`09`, `13`, `19`), in both the shared root and each lineage. Mixed-size batches
+route each game to its own board-size directory. Ratings discovery also accepts
+legacy date-only archives.
 
 Black is first in each game filename. A shared seed produces two games with swapped
 colors, so both filenames are needed. Each model and each SGF is stored **once**.
@@ -201,7 +206,7 @@ mise run compare-lineages -- run --name 20261122-vs-20261111-k0
 Run refuses changed models/runtime and concurrent evaluators for those lineages.
 Already adopted games are verified; interrupted attempts adopt completed files
 and play only missing ordinals. SGFs live **once** in
-`artifacts/sgfs/YYYY-MM-DD/Black-vs-White-seedN.sgf`, with `.nn.html` reports
+`artifacts/sgfs/SS/YYYY-MM-DD/Black-vs-White-seedN.sgf`, with `.nn.html` reports
 rendered from each mover's own checkpoint. Date directories are frozen per job
 when it starts. Finished games are not rescored or moved between stores.
 
@@ -219,10 +224,10 @@ Pruned historical players are identified from archived
 SGFs and the existing network registry, without resurrecting model artifacts.
 The disposable parsing cache is `artifacts/ratings/joint-cache.pt`.
 
-The canonical summary is **`artifacts/networks.csv`**, with an additional `lineage`
+The canonical summary is **`artifacts/networks09.csv`**, with an additional `lineage`
 column. There is one all-games fit per refresh, even before any cross-lineage
 matches exist. Ordinary rated batches also refresh this same fit. Per-lineage
-`networks.csv` files are filtered views of it, with identical ratings, deviations
+`networks09.csv` files are filtered views of it, with identical ratings, deviations
 and game counts—not independent baseline fits or extra evidence. The evaluator's
 rating cache also uses this fit for rating-proximity opponent selection.
 
@@ -245,6 +250,32 @@ comparison games into one strength per model. It does not estimate separate
 komi-specific strengths or colour effects. Colour-swapped pairs balance playing
 colour; they do not eliminate possible komi-dependent model strength. No promotion
 or champion history is changed by these games or by the joint fit.
+
+## Board-specific ratings and tournaments
+
+`networks09.csv` is the 9×9 joint fit at the shared root and in each lineage.
+There is no unsuffixed compatibility copy. Larger boards must not enter this fit. `networks13.csv` and `networks19.csv` hold independent board-specific fits,
+with **cg12-r0060 fixed at its 9×9 rating** (zero deviation on these boards).
+The tournament freezes that anchor rating when its schedule is created.
+
+```sh
+# Start, or resume the same frozen schedule (no neural HTML reports):
+.venv/bin/python -m continugo_train.rated_tournament \
+  --model-store artifacts/20261122 --size 13 --games 40
+```
+
+This schedules cg12-r0060 plus the twelve rated cg13 models: 78 pairings,
+3,120 games, with 20 fresh paired seeds per pairing. The existing evaluator seed
+allocator and lock prevent collisions/concurrent evaluators. Runtime, models,
+search budgets and schedule are frozen in `ratings/tournament13.pt`; interrupted
+games are adopted and only missing ordinals are replayed. Champion decisions are
+unchanged. Board ratings refresh after each pairing.
+
+`ratings.png` at the shared root and in lineage `20261122` contains three vertically
+stacked panels (9×9, 13×13, 19×19), sharing the same horizontal `d` scale. Larger-board
+panels show the fixed cg12-r0060 anchor as a star at its actual lineage `d`; other
+networks appear only once they have game evidence. Lineage `20261111` retains a
+single 9×9 panel.
 
 ## Champion head-to-head table
 
@@ -273,7 +304,7 @@ a ratings update to load new counts and links.
 
 ## Ratings, not another game ledger
 
-**SGFs are authoritative.** `networks.csv` is a derived summary:
+**SGFs are authoritative.** `networks09.csv` is a derived 9×9 summary:
 
 ```csv
 network,rating,deviation,games,wins,losses,draws,truncated

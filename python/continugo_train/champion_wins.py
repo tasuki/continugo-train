@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from .rated_paths import game_paths
 from .rating_store import GAME_NAME
 from .ratings import _atomic_csv
 
@@ -82,7 +83,7 @@ def update(artifacts_root):
         return candidates[0] if candidates else None
 
     for store in [*stores, root]:
-        for path in sorted((store / "sgfs").glob("*/*.sgf")):
+        for path in game_paths(store):
             match = GAME_NAME.fullmatch(path.name)
             if match is None:
                 if path.name.startswith("game-"):

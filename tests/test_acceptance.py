@@ -125,7 +125,7 @@ class ArenaJobs(helpers.FakeJobs):
                 text = f"(;FF[9071]GM[9071]{header}" + node("B", "dSdS") + ")"
             else:
                 text = (
-                    f"(;FF[9071]GM[9071]{header}RE[B+169.0]"
+                    f"(;FF[9071]GM[9071]{header}RE[B+{size * size:.1f}]"
                     + node("B", "dSdS")
                     + node("W", "")
                     + node("B", "")

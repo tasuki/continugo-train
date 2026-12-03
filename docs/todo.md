@@ -12,10 +12,6 @@ Prioritize playing strength per wall-clock hour, not profiling for its own sake.
   and board-size proportions change between rounds; aggregate curves cannot
   establish per-board convergence. Include policy target entropy and KL divergence
   alongside cross-entropy to separate changing targets from better prediction.
-- [ ] **Finish the running 13×13 tournament**, then assess early vs late cg13
-  checkpoints using direct matchups/group-level results, not whichever individual
-  checkpoint currently peaks. Ratings and ±1-deviation bars are noisy; do not
-  diagnose regression from an early peak against a single opponent.
 - [ ] **Follow with representative 19×19 tests**, not another full round robin by
   default. Do not assume the 13×13 findings necessarily transfer to 19×19.
 - [ ] **Audit actual use of good self-play data:** fresh-position exposure,

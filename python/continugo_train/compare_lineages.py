@@ -17,6 +17,7 @@ from .evaluation import EvaluationConfig, EvaluationRunner
 from .loop import LoopRunner
 from .paths import utc_now
 from .rate_saved import champion_lock, model_references
+from .rated_paths import game_paths
 from .runtime import inference_environment
 from .saved_models import saved_sources
 from .train import atomic_checkpoint
@@ -78,7 +79,7 @@ def historical_inspectors(root, catalog, current, overrides=()):
     for registry in sorted(root.glob("*/champions.json")):
         lineage = registry.parent.name
         samples = {}
-        for path in sorted((registry.parent / "sgfs").glob("*/*.sgf")):
+        for path in game_paths(registry.parent):
             if path.name.startswith("game-"):
                 continue
             metadata = json.loads(root_properties(path)["C"][0])

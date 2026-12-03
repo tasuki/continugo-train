@@ -15,6 +15,7 @@ from pathlib import Path
 import torch
 
 from . import archive, joint_ratings, ratings
+from .rated_paths import game_paths
 from .rating_store import COLUMNS, GAME_NAME
 from .sampling import weighted_sizes
 from .saved_models import saved_sources
@@ -47,10 +48,10 @@ def sources(root):
     for registry in sorted(Path(root).glob("*/champions.json")):
         store = registry.parent
         registered = set()
-        if (store / "networks.csv").exists():
-            with (store / "networks.csv").open(newline="") as stream:
+        if (store / "networks09.csv").exists():
+            with (store / "networks09.csv").open(newline="") as stream:
                 registered = {row["network"] for row in csv.DictReader(stream)}
-        for path in sorted((store / "sgfs").glob("*/*.sgf")):
+        for path in game_paths(store):
             match = GAME_NAME.fullmatch(path.name)
             if match is None:
                 continue
@@ -171,7 +172,7 @@ def _refresh(root, feature_binary):
     ]
     directories.append((root / "sgfs", None))
     for directory, lineage in directories:
-        for path in sorted(directory.glob("*/*.sgf")):
+        for path in game_paths(directory.parent, size=9):
             match = GAME_NAME.fullmatch(path.name)
             if match is None and path.name.startswith("game-"):
                 continue  # Unadopted, possibly still being written by an arena.
@@ -263,12 +264,12 @@ def _refresh(root, feature_binary):
         for name in order
         if name in states
     ]
-    ratings._atomic_csv(root / "networks.csv", ["lineage", *COLUMNS], rows)
+    ratings._atomic_csv(root / "networks09.csv", ["lineage", *COLUMNS], rows)
     # Lineage tables are views of this same fit, never independent estimates.
     # Preserve their existing display order and include only local participants.
     reference = next((row for row in rows if row["network"] == "random"), None)
     for registry in sorted(root.glob("*/champions.json")):
-        path = registry.parent / "networks.csv"
+        path = registry.parent / "networks09.csv"
         local = {row["network"]: row for row in rows if row["lineage"] == registry.parent.name}
         if reference is not None:
             local["random"] = reference
@@ -286,7 +287,7 @@ def _refresh(root, feature_binary):
 
 
 def overlay(root):
-    path = Path(root) / "networks.csv"
+    path = Path(root) / "networks09.csv"
     if not path.exists():
         return {}
     with path.open(newline="") as stream:

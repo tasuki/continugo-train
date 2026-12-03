@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .loop import atomic_bytes
+from .rated_paths import game_paths
 from .rating_store import GAME_NAME
 
 STYLE = """
@@ -122,7 +123,8 @@ def game_index(root, names):
     """Embed paths only, so local-file browsing requires no server or fetch."""
     indices = {name: i for i, name in enumerate(names)}
     games = {}
-    paths = [*root.glob("*/sgfs/*/*.sgf"), *root.glob("sgfs/*/*.sgf")]
+    stores = [root, *(path.parent for path in root.glob("*/sgfs"))]
+    paths = [path for store in stores for path in game_paths(store)]
     for path in sorted(paths, key=lambda p: (p.name, p.as_posix())):
         match = GAME_NAME.fullmatch(path.name)
         if path.is_symlink() or match is None:

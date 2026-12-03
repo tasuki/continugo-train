@@ -48,7 +48,7 @@ class LineageRatingsTests(unittest.TestCase):
         }
         for lineage, name in [("11", "a"), ("22", "b")]:
             store = self.root / lineage
-            (store / "sgfs/day").mkdir(parents=True)
+            (store / "sgfs/09/day").mkdir(parents=True)
             (store / "champions.json").write_text(
                 json.dumps(
                     {
@@ -56,9 +56,9 @@ class LineageRatingsTests(unittest.TestCase):
                     }
                 )
             )
-            (store / "networks.csv").write_text(f"network\nrandom\n{name}\n")
+            (store / "networks09.csv").write_text(f"network\nrandom\n{name}\n")
             self.game(
-                store / f"sgfs/day/{name}-vs-random-seed1.sgf",
+                store / f"sgfs/09/day/{name}-vs-random-seed1.sgf",
                 name,
                 "random",
                 1,
@@ -74,7 +74,7 @@ class LineageRatingsTests(unittest.TestCase):
             "jobs": [{"candidate_name": "a", "opponent_name": "b", "games": 40, "seed": 100}],
         }
         torch.save(self.state, self.root / "ratings/comparisons/test.pt")
-        self.shared = self.root / "sgfs/day"
+        self.shared = self.root / "sgfs/09/day"
         self.shared.mkdir(parents=True)
 
     def game(self, path, black, white, seed, result, komi=0.0, runtime="comparison-runtime"):
@@ -171,7 +171,8 @@ class LineageRatingsTests(unittest.TestCase):
         self.assertEqual(calls, 2)
         self.assertEqual(states["a"]["games"], 1)
         self.assertEqual(states["b"]["games"], 1)
-        self.assertTrue((self.root / "networks.csv").exists())
+        self.assertTrue((self.root / "networks09.csv").exists())
+        self.assertFalse((self.root / "networks.csv").exists())
 
     def test_local_tables_are_views_of_the_single_fit(self):
         self.game(self.shared / "a-vs-b-seed100.sgf", "a", "b", 100, "B+1")
@@ -179,7 +180,7 @@ class LineageRatingsTests(unittest.TestCase):
             states, _ = self.refresh()
         self.assertEqual(fit.call_count, 1)
         for lineage, name in [("11", "a"), ("22", "b")]:
-            with (self.root / lineage / "networks.csv").open(newline="") as stream:
+            with (self.root / lineage / "networks09.csv").open(newline="") as stream:
                 rows = list(csv.DictReader(stream))
             self.assertEqual([row["network"] for row in rows], ["random", name])
             self.assertEqual(float(rows[1]["rating"]), states[name]["rating"])
@@ -189,7 +190,7 @@ class LineageRatingsTests(unittest.TestCase):
         self.game(self.shared / "b-vs-a-seed100.sgf", "b", "a", 100, "W+1")
         states, _ = self.refresh()
         self.assertNotEqual(states["b"]["rating"], before)
-        with (self.root / "22/networks.csv").open(newline="") as stream:
+        with (self.root / "22/networks09.csv").open(newline="") as stream:
             row = list(csv.DictReader(stream))[1]
         self.assertEqual(float(row["rating"]), states["b"]["rating"])
 
@@ -204,7 +205,7 @@ class LineageRatingsTests(unittest.TestCase):
                 self.game(path, "a", "b", seed, "B+1", komi, runtime)
                 with self.assertRaises(ValueError):
                     self.refresh()
-                self.assertFalse((self.root / "networks.csv").exists())
+                self.assertFalse((self.root / "networks09.csv").exists())
 
     def test_duplicate_seed_color_evidence_is_rejected(self):
         self.game(self.shared / "a-vs-b-seed100.sgf", "a", "b", 100, "B+1")

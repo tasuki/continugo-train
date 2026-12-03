@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import ratings, viewer_jobs
 from .evaluation import EvaluationConfig
+from .rated_paths import game_paths
 from .saved_models import saved_sources
 
 COLUMNS = ["network", "rating", "deviation", "games", "wins", "losses", "draws", "truncated"]
@@ -74,7 +75,7 @@ def refresh(store, config, cache=None, *, visualize=True):
         return ratings._inspect(path, protocol, names, config.feature_binary, info=info)
 
     grouped = defaultdict(list)
-    for path in sorted((store / "sgfs").glob("*/*.sgf")):
+    for path in game_paths(store, size=9):
         match = GAME_NAME.fullmatch(path.name)
         if match is None or path.is_symlink():
             raise ValueError(f"unexpected rated SGF path: {path}")

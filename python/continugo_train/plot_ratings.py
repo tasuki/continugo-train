@@ -11,7 +11,7 @@ import math
 import re
 import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import torch
@@ -79,7 +79,7 @@ def collect_artifact_points(model_store):
         else {"random"}
     )
     points = []
-    with (Path(model_store) / "networks.csv").open(newline="") as stream:
+    with (Path(model_store) / "networks09.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
             key = ("" if row["network"] == "random" else Path(model_store).name, row["network"])
             row = joint.get(key, row)
@@ -112,7 +112,9 @@ def collect_artifact_points(model_store):
 
 def collect_points(model_store):
     model_store = Path(model_store)
-    path = model_store / "networks.csv"
+    path = model_store / "networks09.csv"
+    if not path.is_file():
+        path = model_store / "networks.csv"  # Legacy match-ledger stores only.
     if not path.is_file():
         path = model_store / "ratings/networks.csv"  # Legacy match-ledger stores only.
     with path.open(newline="") as stream:
@@ -222,7 +224,7 @@ def collect_lineage_champions(artifacts_root):
         history = json.loads(registry_path.read_text())["history"]
         if not any(entry["model"] != "random" for entry in history):
             continue  # A new lineage has no rated neural champion yet.
-        with (store / "networks.csv").open(newline="") as stream:
+        with (store / "networks09.csv").open(newline="") as stream:
             ratings = {row["network"]: row for row in csv.DictReader(stream)}
         for order, entry in enumerate(history):
             name = entry["model"]
@@ -263,11 +265,9 @@ def campaign_label(campaign, points):
     return f"{prefix} · {campaign}" if prefix and prefix != campaign else campaign
 
 
-def plot(points, output, title="Network ratings", labels=False, *, champions_only=False):
+def draw_panel(plt, axis, points, labels=False, *, champions_only=False):
     from matplotlib.ticker import FuncFormatter
 
-    plt = pyplot(output)
-    figure, axis = plt.subplots(figsize=(13, 8))
     networks = [p for p in points if not p.reference]
     campaigns = defaultdict(list)
     for point in networks:
@@ -328,30 +328,78 @@ def plot(points, output, title="Network ratings", labels=False, *, champions_onl
             )
     references = {p.rating for p in points if p.reference}
     for rating in references:
-        axis.scatter(0, rating, marker="*", s=150, color="black", zorder=5)
+        axis.scatter(
+            [p.positions for p in points if p.reference and p.rating == rating],
+            [rating for p in points if p.reference and p.rating == rating],
+            marker="*", s=150, color="black", zorder=5,
+        )
+    for point in points:
+        if point.reference and point.network != "random":
+            axis.annotate(point.network, (point.positions, point.rating),
+                          xytext=(8, 6), textcoords="offset points", fontsize=9)
     axis.set_ylabel("Rating")
     # Leave room around zero so the random-reference star remains fully visible.
     maximum = max(1, max((p.positions for p in networks), default=1))
     axis.set_xlim(-0.03 * maximum, 1.1 * maximum)
     axis.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:,.0f}"))
     axis.grid(True, which="major", alpha=0.25)
-    figure.suptitle(title)
-    figure.supxlabel("d · Cumulative generated positions in training lineage", y=0.10)
-    figure.text(
-        0.5,
-        0.02,
-        "Error bars: ± rating deviation (not a 95% confidence interval). "
-        "Validation and truncated games included; repeated training exposures excluded.\n"
-        + (
-            "Lines connect successive champions within each lineage.\n"
-            if champions_only
-            else "Lines connect evaluated rounds; solid dots are champion lineage, muted dots are non-champions.\n"
-        )
-        + "Different model schemas use separate compatible evaluation runtimes; compare across protocols cautiously.",
-        ha="center",
-        fontsize=8,
+
+
+def larger_board_points(points, output, size):
+    """Independent board ratings, with cg12-r0060 fixed at the 9x9 anchor."""
+    store = Path(output).parent
+    anchor = next((p for p in points if p.network == "cg12-r0060"), None)
+    if anchor is None:
+        return []
+    result = [replace(anchor, reference=True, deviation=0.0)]
+    path = store / f"networks{size:02d}.csv"
+    if not path.exists():
+        return result
+    from .saved_models import saved_sources
+
+    stores = [store] if (store / "champions.json").exists() else [
+        p.parent for p in store.glob("*/champions.json")
+    ]
+    sources = {
+        source["id"]: source
+        for directory in stores
+        for source in saved_sources(directory, include_pruned=True).values()
+    }
+    with path.open(newline="") as stream:
+        for row in csv.DictReader(stream):
+            name = row["network"]
+            if name == anchor.network or int(row["games"]) == 0:
+                continue
+            source = sources.get(name, {})
+            positions = source.get("progress", {}).get("data_positions")
+            if positions is None:
+                continue
+            result.append(Point(
+                name, positions, float(row["rating"]), float(row["deviation"]), False,
+                source.get("family", "Unknown campaign"), source.get("round"), champion=True,
+            ))
+    return result
+
+
+def plot(points, output, title="Network ratings", labels=False, *, champions_only=False):
+    plt = pyplot(output)
+    multiple = (
+        Path(output).parent.name != "20261111"
+        and any(p.network == "cg12-r0060" for p in points)
     )
-    figure.subplots_adjust(left=0.09, right=0.98, bottom=0.18, top=0.9)
+    sizes = (9, 13, 19) if multiple else (9,)
+    figure, axes = plt.subplots(len(sizes), 1, figsize=(13, 18 if multiple else 8),
+                                sharex=True, squeeze=False)
+    panels = [points, *(larger_board_points(points, output, size) for size in sizes[1:])]
+    for (axis,), size, panel in zip(axes, sizes, panels, strict=True):
+        draw_panel(plt, axis, panel, labels, champions_only=champions_only and size == 9)
+        axis.set_title(f"{size}×{size}")
+    maximum = max(1, max((p.positions for panel in panels for p in panel), default=1))
+    axes[-1, 0].set_xlim(-0.03 * maximum, 1.1 * maximum)
+    figure.suptitle(title)
+    figure.supxlabel("d · Cumulative generated positions in training lineage", y=0.015)
+    figure.subplots_adjust(left=0.09, right=0.98, bottom=0.065 if multiple else 0.10,
+                           top=0.95 if multiple else 0.9, hspace=0.15)
     save_figure(plt, figure, output)
 
 

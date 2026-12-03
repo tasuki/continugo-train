@@ -164,7 +164,7 @@ def initialize_store(store):
                 "Training checkpoints, replay and intermediate exports belong in runs/.\n"
                 "models/<family>/rNNNN/ contains independently saved checkpoint/ONNX files and small JSON provenance.\n"
                 "ratings/ holds the shared evaluator state, log, champion lineage, summary CSV and plots.\n"
-                "sgfs/YYYY-MM-DD/ contains each rated game and its neural report exactly once.\n"
+                "sgfs/SS/YYYY-MM-DD/ (zero-padded board size SS) contains each rated game and its neural report exactly once.\n"
                 "retained/ contains explicitly retained, unaccepted full-recovery bundles.\n"
                 "accepted/ contains explicitly user-approved publications; approvals/ keeps their receipts.\n"
                 "Deleting a run preserves rating history but removes unretained model availability.\n"

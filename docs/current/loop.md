@@ -100,7 +100,7 @@ Seven wins in ten permit continuation; 28 wins
 in forty **automatically replace the evaluation champion**, initially the random
 bot. Rated neural moves use 128 simulations by default. Publication is still a
 separate user decision. The shared evaluator state/log and champion lineage live under `artifacts/ratings/`;
-SGFs live under `artifacts/sgfs/YYYY-MM-DD/`, with no duplicate game ledger. See
+SGFs live under `artifacts/sgfs/SS/YYYY-MM-DD/` (zero-padded board size `SS`), with no duplicate game ledger. See
 [evaluation](evaluation.md). Ratings never affect training or actor selection.
 
 ## Randomized policy-search budget

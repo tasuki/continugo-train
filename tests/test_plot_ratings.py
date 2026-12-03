@@ -77,7 +77,7 @@ class PlotRatingsTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
 
     def test_artifact_axis_uses_d_not_games_or_samples_and_omits_unknown(self):
-        path = self.root / "networks.csv"
+        path = self.root / "networks09.csv"
         path.write_text(
             "network,rating,deviation,games\n"
             "random,100,0,20\nnew-r0005,150,30,10\nlegacy-r0005,120,40,10\n"

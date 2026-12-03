@@ -23,7 +23,7 @@ class LineagePlotTests(unittest.TestCase):
                         }
                     )
                 )
-                (store / "networks.csv").write_text(
+                (store / "networks09.csv").write_text(
                     "network,rating,deviation,games\n"
                     "random,100,0,100\ncg9-r0060,200,20,40\n"
                     "rejected-r0001,150,30,10\ncg10-r0005,300,15,40\n"
@@ -51,7 +51,7 @@ class LineagePlotTests(unittest.TestCase):
             self.assertTrue(render.call_args.kwargs["champions_only"])
             matrix = root / "champion-wins.csv"
             self.assertTrue(matrix.is_file())
-            (root / "networks.csv").write_text(
+            (root / "networks09.csv").write_text(
                 "lineage,network,rating,deviation,games\nfirst,cg9-r0060,900,10,80\n"
             )
             joint_points = plot_ratings.collect_lineage_champions(root)

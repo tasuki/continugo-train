@@ -13,10 +13,10 @@ Training runs and their checkpoints remain untouched by artifact-store migration
 artifacts/20261111/
   models/cg5/r0011/ r0080/ ...
   champions.json
-  networks.csv
+  networks09.csv
   ratings.png  # generated, gitignored
   ratings/    # local evaluator state and logs
-  sgfs/YYYY-MM-DD/
+  sgfs/SS/YYYY-MM-DD/  # SS: board size, e.g. 09, 13, 19
 ```
 
 Each model directory contains exactly `checkpoint.pt`, `encoder.onnx`, `policy.onnx`
@@ -77,10 +77,10 @@ not change the normal model-saving cadence or delete training files under `runs/
 ## Ratings and SGFs
 
 The [shared evaluator](evaluation.md) uses `ratings/evaluator.pt` and retains
-`ratings/evaluator.log` (gitignored). `networks.csv` is a rebuildable summary;
+`ratings/evaluator.log` (gitignored). `networks09.csv` is a rebuildable 9×9 summary;
 `champions.json` records the automatic champion lineage. SGFs are the authoritative
 game records; there is **no `matches.csv`**. Each game and its `.nn.html` report live
-once under `sgfs/YYYY-MM-DD/`, named Black-vs-White with the shared pair seed.
+once under `sgfs/SS/YYYY-MM-DD/`, named Black-vs-White with the shared pair seed.
 The lineage-root `ratings.png` is generated and gitignored. Refreshing it never
 removes dated plots.
 

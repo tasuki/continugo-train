@@ -1,6 +1,7 @@
 """Restartable match measurements; champion policy decides promotion separately."""
 
 from .features import inspect_game
+from .rated_paths import board_directory
 from .ratings import REFERENCE_ID, search_matches
 from .runtime import inference_environment
 from .sampling import weighted_sizes
@@ -178,7 +179,13 @@ def evaluate(runner, iteration, *, reference=False, adopt_only=False):
     missing = [i for i, record in enumerate(gate["games"]) if record is None]
     groups = []
     for index in missing:
-        if not groups or index != groups[-1][-1] + 1:
+        size = plan(config, iteration["number"], index, count)[1]
+        if (
+            not groups
+            or index != groups[-1][-1] + 1
+            or iteration.get("shared_output")
+            and size != plan(config, iteration["number"], groups[-1][-1], count)[1]
+        ):
             groups.append([])
         groups[-1].append(index)
     for indices in groups:
@@ -187,6 +194,9 @@ def evaluate(runner, iteration, *, reference=False, adopt_only=False):
             if iteration.get("initial")
             else f"iteration-{iteration['number']:04d}/{key}"
         )
+        if iteration.get("shared_output"):
+            size = plan(config, iteration["number"], indices[0], count)[1]
+            base = board_directory(base, size)
         separator = "-" if iteration.get("flat_attempts") else "/"
         relative = (
             base

@@ -3,6 +3,7 @@ import io
 import json
 import shutil
 from contextlib import ExitStack, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -121,6 +122,32 @@ class ChampionTests(helpers.LoopHarness):
         self.assertTrue(all(not runner.path(g["path"]).with_suffix(".nn.html").exists()
                             for g in job["games"]))
 
+    def test_mixed_board_matches_use_board_size_directories(self):
+        self.evaluate()
+        state = self.saved_state()
+        registry = rate_saved.load_champions(self.store)
+        with rate_saved.champion_lock(self.store) as lock_fd:
+            runner = rate_saved.ArtifactRunner(self.store, state, lock_fd)
+            runner.config = replace(runner.config, sizes=(9, 13, 19), size_weights="uniform")
+            state["rating_protocol"] = rate_saved.ratings.protocol(runner.config)
+            with patch.object(rating_store, "refresh", return_value=({}, {})):
+                rate_saved.play_match(
+                    runner, registry, self.ids[0], "random", "mixed-layout", 6,
+                    visualize=False,
+                )
+            job = state["matches"][f"{self.ids[0]}:mixed-layout:random"]
+            records = job["reference"]["games"]
+            self.assertEqual([r["board_size"] for r in records], [9, 9, 13, 13, 19, 19])
+            for record in records:
+                self.assertEqual(Path(record["path"]).parts[1], f'{record["board_size"]:02d}')
+                self.assertTrue(runner.check(record).exists())
+            before = {r["path"]: runner.check(r).read_bytes() for r in records}
+            rate_saved.play_match(
+                runner, registry, self.ids[0], "random", "mixed-layout", 6,
+                visualize=False,
+            )
+            self.assertEqual(before, {r["path"]: runner.check(r).read_bytes() for r in records})
+
     def test_runtime_upgrade_preserves_champion_history_and_settings(self):
         self.evaluate()
         state = self.saved_state()
@@ -155,7 +182,7 @@ class ChampionTests(helpers.LoopHarness):
         cache, _ = rating_store.refresh(self.store, runner.config, visualize=False)
         self.assertEqual(len(cache["protocols"]), 2)
         self.assertEqual(len(cache["records"]), len(before_state["rating_cache"]["records"]))
-        sgf = next((self.store / "sgfs").glob("*/*.sgf"))
+        sgf = next((self.store / "sgfs").glob("*/*/*.sgf"))
         original = sgf.read_text()
         old_hash = before_state["rating_protocol"]["arena_sha256"]
         self.assertIn(old_hash, original)
@@ -254,7 +281,7 @@ class ChampionTests(helpers.LoopHarness):
         self.jobs.interrupt_kind = "reference"
         with self.assertRaises(KeyboardInterrupt):
             self.evaluate()
-        paths = list((self.store / "sgfs").glob("*/*.sgf"))
+        paths = list((self.store / "sgfs").glob("*/*/*.sgf"))
         before = {path: path.read_bytes() for path in paths}
         calls = len(self.jobs.calls)
         rate_saved.POLICY.update(evaluation_every=5)
@@ -341,7 +368,7 @@ class ChampionTests(helpers.LoopHarness):
         import csv
 
         self.evaluate()
-        path = self.store / "networks.csv"
+        path = self.store / "networks09.csv"
         with path.open(newline="") as stream:
             rows = list(csv.DictReader(stream))
         # An existing order is durable, even when it differs from lexical order.
@@ -433,15 +460,15 @@ class ChampionTests(helpers.LoopHarness):
             self.assertEqual(len(opponents), len(set(opponents)))
         self.assertEqual(len(state["trials"][self.ids[-1]]["history_opponents"]), 3)
         self.assertEqual(state["rating_protocol"]["search"]["simulations"], 128)
-        sgfs = list((self.store / "sgfs").glob("*/*.sgf"))
+        sgfs = list((self.store / "sgfs").glob("*/*/*.sgf"))
         self.assertEqual(len(sgfs), 420)
         self.assertTrue(all(rating_store.GAME_NAME.fullmatch(path.name) for path in sgfs))
-        self.assertEqual(len(list((self.store / "sgfs").glob("*/*.nn.html"))), 420)
-        summary = (self.store / "networks.csv").read_bytes()
+        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.nn.html"))), 420)
+        summary = (self.store / "networks09.csv").read_bytes()
         rating_store.refresh(
             self.store, EvaluationConfig.from_config(state["config"]), visualize=False
         )
-        self.assertEqual((self.store / "networks.csv").read_bytes(), summary)
+        self.assertEqual((self.store / "networks09.csv").read_bytes(), summary)
         self.assertFalse((self.store / "ratings/matches.csv").exists())
         self.assertEqual((self.campaign / "loop.pt").read_bytes(), before)
         calls = len(self.jobs.calls)
@@ -497,7 +524,7 @@ class ChampionTests(helpers.LoopHarness):
         registry = rate_saved.load_champions(self.store)
         self.assertEqual(registry["champion"], self.ids[1])
         self.assertFalse(registry["evaluated"][self.ids[1]]["complete"])
-        before = {p: p.read_bytes() for p in (self.store / "sgfs").glob("*/*.sgf")}
+        before = {p: p.read_bytes() for p in (self.store / "sgfs").glob("*/*/*.sgf")}
         self.evaluate(resume=True)
         self.assertEqual(before, {p: p.read_bytes() for p in before})
         self.assertEqual(rate_saved.load_champions(self.store)["champion"], self.ids[-1])
@@ -526,13 +553,13 @@ class ChampionTests(helpers.LoopHarness):
         self.jobs.interrupt_kind = "champion-extension"
         with self.assertRaises(KeyboardInterrupt):
             self.evaluate()
-        paths = list((self.store / "sgfs").glob("*/*.sgf"))
+        paths = list((self.store / "sgfs").glob("*/*/*.sgf"))
         before = {path: path.read_bytes() for path in paths}
         training = len(self.stage_calls("continugo_train.train"))
         self.evaluate(resume=True)
         self.assertEqual(before, {path: path.read_bytes() for path in before})
         self.assertEqual(len(self.stage_calls("continugo_train.train")), training)
-        self.assertEqual(len(list((self.store / "sgfs").glob("*/*.sgf"))), 420)
+        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.sgf"))), 420)
         self.assertEqual(rate_saved.load_champions(self.store)["champion"], self.ids[-1])
 
     def test_promotion_commit_is_idempotent(self):
