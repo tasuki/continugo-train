@@ -4,16 +4,40 @@ This is a living document.
 Remove tasks when implemented.
 Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
+## cg13: learning plateau — agreed next checks
+
+- [ ] **Priority 1 — fixed-set evaluation:** Compare existing checkpoints on the
+  same validation corpus, reporting policy, value, score and ownership losses
+  separately by board size and game stage. Current campaign validation windows
+  and board-size proportions change between rounds; aggregate curves cannot
+  establish per-board convergence. Include policy target entropy and KL divergence
+  alongside cross-entropy to separate changing targets from better prediction.
+- [ ] **Finish the running 13×13 tournament**, then assess early vs late cg13
+  checkpoints using direct matchups/group-level results, not whichever individual
+  checkpoint currently peaks. Ratings and ±1-deviation bars are noisy; do not
+  diagnose regression from an early peak against a single opponent.
+- [ ] **Follow with representative 19×19 tests**, not another full round robin by
+  default. Do not assume the 13×13 findings necessarily transfer to 19×19.
+- [ ] **Audit actual use of good self-play data:** fresh-position exposure,
+  positions evicted before use, and policy-enabled samples per board size. Plausible
+  finished games are useful evidence; do not presume bad outcome labels explain
+  the flat value loss. Check whether useful material is insufficiently trained on.
+- [ ] **Controlled follow-up after the fixed-set diagnostics:** Consider a matched
+  larger-network comparison. Capacity, broader opponent/data mixtures,
+  stronger-search targets and shared-head/board-size interference remain hypotheses,
+  not established diagnoses. Deprioritise LR changes for now.
+
+Any promotion requires playing-strength evidence and explicit user approval;
+better losses alone are not sufficient.
+
 ## cg13: return on expensive large-board self-play
 
-- [ ] **Priority 1 — training/data reuse:** Check whether training is too light
-  relative to expensive generation. Measure generated vs optimized positions,
-  replay exposures/reuse and eviction before use **per board size**, including
-  policy-enabled positions and the availability-capped equal-position mixture.
-  Compare increased training budgets/reuse on fixed generated data, monitoring
-  held-out losses, overfitting and separately measured playing strength per
-  wall-clock hour; do not assume more epochs automatically help.
-- [ ] **Priority 2 — self-play batching:** Investigate why larger inference
+- [ ] **Training/data coverage audit:** Measure generated vs optimized positions,
+  fresh-position exposure, replay reuse and eviction before use **per board size**,
+  including policy-enabled positions and the availability-capped equal-position
+  mixture. Investigate coverage or reuse changes only where measurements identify
+  a gap; assess held-out losses and playing strength per wall-clock hour.
+- [ ] **Self-play batching:** Investigate why larger inference
   batches do not improve large-board self-play throughput despite spare VRAM.
   Measure actual batch occupancy, queue waits, active games/tail effects, CPU
   rules/feature preparation, GPU utilization and inference/transfer time. Sweep
