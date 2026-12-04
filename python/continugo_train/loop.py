@@ -429,19 +429,45 @@ def training_window_size(positions):
 
 
 def select_position_replay(records, target, size_weights=DEFAULT_SIZE_WEIGHTS):
-    """Keep whole games in replay order until the eligible-position target is met."""
+    """Newest whole games per size; position budgets scale with side length × weight."""
     if target == 0:
         return []
     ordered = select_replay(records, len(records), size_weights)
-    selected, positions = [], 0
+    available = defaultdict(int)
     for record in ordered:
         count = record["eligible_positions"]
         if type(count) is not int or count <= 0:
             raise ValueError("eligible replay games must have positive eligible_positions")
-        selected.append(record)
-        positions += count
-        if positions >= target:
+        available[record["board_size"]] += count
+    configured = parse_weights(size_weights)
+    weights = {
+        size: size * (1 if configured is None else configured.get(size, 1))
+        for size in available
+    }
+    remaining = min(target, sum(available.values()))
+    budgets = {}
+    while weights:
+        total_weight = sum(weights.values())
+        scarce = [
+            size for size, weight in weights.items()
+            if available[size] * total_weight < remaining * weight
+        ]
+        if not scarce:
+            budgets.update({
+                size: (remaining * weight + total_weight - 1) // total_weight
+                for size, weight in weights.items()
+            })
             break
+        for size in scarce:
+            budgets[size] = available[size]
+            remaining -= available[size]
+            del weights[size]
+    selected, positions = [], defaultdict(int)
+    for record in ordered:
+        size = record["board_size"]
+        if positions[size] < budgets[size]:
+            selected.append(record)
+            positions[size] += record["eligible_positions"]
     return selected
 
 

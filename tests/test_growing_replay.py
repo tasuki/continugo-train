@@ -101,6 +101,35 @@ class GrowingReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive eligible_positions"):
             select_position_replay([old], training_window_size(900_000))
 
+    def test_window_position_budgets_scale_with_side_length(self):
+        records = [
+            {**record(size * 100 + n), "board_size": size, "eligible_positions": 10}
+            for n in range(10, 0, -1) for size in (9, 15, 19)
+        ]
+        selected = select_position_replay(records, 86, "uniform")
+        for size, expected in ((9, 2), (15, 3), (19, 4)):
+            pool = [r for r in records if r["board_size"] == size]
+            self.assertEqual([r for r in selected if r["board_size"] == size], pool[:expected])
+        # Explicit mixture weights multiply the side-length retention weights.
+        selected = select_position_replay(records, 110, "9:0,15:1,19:5")
+        self.assertEqual(sum(r["eligible_positions"] for r in selected), 120)
+        self.assertEqual([r["board_size"] for r in selected].count(15), 2)
+        self.assertEqual([r["board_size"] for r in selected].count(19), 10)
+
+    def test_window_redistributes_scarce_size_capacity(self):
+        records = [
+            {**record(100 + n), "board_size": 9, "eligible_positions": 10}
+            for n in range(10, 0, -1)
+        ]
+        scarce = {**record(200), "board_size": 19, "eligible_positions": 10}
+        records.insert(1, scarce)
+        selected = select_position_replay(records + [scarce], 60, "uniform")
+        self.assertEqual(len(selected), 6)
+        self.assertEqual(selected.count(scarce), 1)
+        self.assertEqual(select_position_replay(records, 1000, "uniform"),
+                         select_position_replay(records, 110, "uniform"))
+        self.assertEqual(len(select_position_replay(records, 1000, "uniform")), 11)
+
     def test_pool_pins_do_not_inflate_cumulative_training_count(self):
         games = [GameEntry(str(i), f"{i:064x}", "hash", 9, 4, 1, (0,)) for i in (1, 2)]
         pool = {f"{i:064x}": "train" for i in range(1, 20)}

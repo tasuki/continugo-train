@@ -144,11 +144,15 @@ W = min(d, 250_000 + (0.4 * 250_000**0.35 / 0.65)
 ```
 
 Round `W` up to an integer position. Select the **combined window first**, without
-consulting train/validation labels: whole newest eligible games until `ceil(W)`
-positions are reached, or the accessible eligible pool is exhausted. The final
-game may overshoot the budget. All local rounds and explicit bootstrap games are
-candidates; board sizes use weighted round-robin, newest-first within each size,
-and canonical duplicates count once. Fixed game/iteration limits do not cap this mode.
+consulting train/validation labels. Divide `ceil(W)` into per-size position budgets
+proportional to **board side length × configured size weight**; with equal weights,
+19×19 receives 19/9 times the capacity of 9×9. Cap budgets by available positions
+and redistribute unused capacity in the same proportions. Keep the newest whole
+eligible games within each size until its budget is met; rounding and the final
+game per size may overshoot. All local rounds and explicit bootstrap games are
+candidates, and canonical duplicates count once. Fixed game/iteration limits do
+not cap this mode. This retention weighting does not change training-sample weights.
+Frozen runtimes and already selected windows retain their original selection.
 
 **Split the selected window afterward**, using `validation_fraction` (default 2%)
 and permanent game-level holdouts stratified by resolution. Existing assignments,

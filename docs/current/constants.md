@@ -166,10 +166,13 @@ keep all available eligible positions.
 
 Select whole games toward the **combined** target first, independent of split
 labels, then assign train/validation within that window (`validation_fraction=0.02`).
-Selection is newest-round-first within board size, weighted round-robin across
-sizes, with canonical duplicates removed. All local rounds and explicit bootstrap
-games are candidates; there are no additional game-count or iteration-count caps.
-The final game may overshoot; unavailable or ineligible positions cannot be filled.
+Per-size position budgets are proportional to board side length times configured
+size weight, capped by availability; unused capacity is redistributed in the same
+proportions. Selection is newest-round-first within each size, with canonical
+duplicates removed. All local rounds and explicit bootstrap games are candidates;
+there are no additional game-count or iteration-count caps. Budget rounding and
+the final whole game per size may overshoot. This changes retention, not training
+sampling weights; frozen runtimes/windows keep their original selection.
 Permanent holdout pins survive window changes and forks. Only selected unseen
 identities get new pins. Do not pull separate validation games from outside the
 window or reassign held-out games to make a split nonempty; fail if either split
