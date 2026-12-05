@@ -80,6 +80,7 @@ class NetworkConfig:
     exploration_cells: int = 16
     value_activation: str = "leaky_relu"
     score_distribution: str = "linear-softplus"
+    residual_activation: str = "pre"
 
     def __post_init__(self) -> None:
         if not isinstance(self.value_activation, str) or self.value_activation not in {
@@ -89,8 +90,10 @@ class NetworkConfig:
             raise ValueError("value_activation must be relu or leaky_relu (slope 0.1)")
         if self.score_distribution not in {"linear-softplus", "tanh-sigmoid"}:
             raise ValueError("unsupported score distribution")
+        if self.residual_activation not in {"pre", "post"}:
+            raise ValueError("residual_activation must be pre or post")
         for name, value in vars(self).items():
-            if name in {"value_activation", "score_distribution"}:
+            if name in {"value_activation", "score_distribution", "residual_activation"}:
                 continue
             minimum = 0 if name in ("gpool_every", "global_inputs") else 1
             if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
@@ -102,7 +105,12 @@ class NetworkConfig:
     @classmethod
     def from_checkpoint(cls, settings):
         # Older checkpoints have no scalar projection or corresponding weights.
-        return cls(**{"global_inputs": 0, "score_distribution": "tanh-sigmoid", **settings})
+        return cls(**{
+            "global_inputs": 0,
+            "score_distribution": "tanh-sigmoid",
+            "residual_activation": "post",
+            **settings,
+        })
 
 
 def validate_feature_config(config, spec):
@@ -126,14 +134,18 @@ def resolution_for_diameter(diameter: int, samples_per_diameter: int = 4) -> int
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, channels: int) -> None:
+    def __init__(self, channels: int, activation: str = "pre") -> None:
         super().__init__()
+        self.preactivation = activation == "pre"
         self.conv1 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
         self.bn1 = nn.BatchNorm2d(channels)
         self.conv2 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
         self.bn2 = nn.BatchNorm2d(channels)
 
     def forward(self, x: Tensor) -> Tensor:
+        if self.preactivation:
+            residual = self.conv1(F.relu(self.bn1(x)))
+            return x + self.conv2(F.relu(self.bn2(residual)))
         residual = F.relu(self.bn1(self.conv1(x)))
         return F.relu(x + self.bn2(self.conv2(residual)))
 
@@ -145,18 +157,22 @@ class GlobalPoolingBlock(ResidualBlock):
     board-size-scaled mean: our raster size also depends on feature density.
     """
 
-    def __init__(self, channels: int, gpool_channels: int) -> None:
-        super().__init__(channels)
+    def __init__(self, channels: int, gpool_channels: int, activation: str = "pre") -> None:
+        super().__init__(channels, activation)
         self.gpool_conv = nn.Conv2d(channels, gpool_channels, 3, padding=1, bias=False)
         self.gpool_bn = nn.BatchNorm2d(gpool_channels)
         self.gpool_linear = nn.Linear(2 * gpool_channels, channels, bias=False)
 
     def forward(self, x: Tensor) -> Tensor:
-        global_features = F.relu(self.gpool_bn(self.gpool_conv(x)))
+        branch_input = F.relu(self.bn1(x)) if self.preactivation else x
+        global_features = F.relu(self.gpool_bn(self.gpool_conv(branch_input)))
         pooled = torch.cat((global_features.mean((-2, -1)), global_features.amax((-2, -1))), dim=1)
         context = self.gpool_linear(pooled)[:, :, None, None]
         # Add after local normalization so a per-position global signal isn't
         # immediately canceled by normalization of the local branch.
+        if self.preactivation:
+            residual = F.relu(self.bn2(self.conv1(branch_input)) + context)
+            return x + self.conv2(residual)
         residual = F.relu(self.bn1(self.conv1(x)) + context)
         return F.relu(x + self.bn2(self.conv2(residual)))
 
@@ -167,13 +183,22 @@ class PolicyValueNet(nn.Module):
         self.config = config = config or NetworkConfig()
         self.trunk = nn.Sequential(
             nn.Conv2d(config.input_planes, config.channels, 3, padding=1, bias=False),
-            nn.BatchNorm2d(config.channels),
-            nn.ReLU(),
+            # Full pre-activation: bare stem, identity shortcuts, final BN/ReLU.
             *(
-                GlobalPoolingBlock(config.channels, config.gpool_channels)
+                (nn.BatchNorm2d(config.channels), nn.ReLU())
+                if config.residual_activation == "post" else ()
+            ),
+            *(
+                GlobalPoolingBlock(
+                    config.channels, config.gpool_channels, config.residual_activation
+                )
                 if config.gpool_every and (i + 1) % config.gpool_every == 0
-                else ResidualBlock(config.channels)
+                else ResidualBlock(config.channels, config.residual_activation)
                 for i in range(config.blocks)
+            ),
+            *(
+                (nn.BatchNorm2d(config.channels), nn.ReLU())
+                if config.residual_activation == "pre" else ()
             ),
         )
         self.global_projection = (

@@ -337,10 +337,14 @@ inputs, are in [features.md](features.md), not duplicated here.
 | `top_cells` / `exploration_cells` | 32 / 8 |
 | `value_activation` | `leaky_relu`, slope 0.1; `relu` is supported |
 
+Fresh models use pre-activation residual blocks (`residual_activation="pre"`):
+BN/ReLU/Conv → BN/ReLU/Conv → shortcut addition, with no post-add activation.
+The stem is a bare convolution; final BN/ReLU precedes the heads and scalar
+conditioning. Older checkpoints retain post-activation behavior.
 The trunk and each residual convolution use 3×3 kernels, padding 1, no convolution
-bias before BatchNorm. Every third residual block adds a parallel 3×3 global
-branch with BatchNorm/ReLU, mean/max pooling, and a linear projection broadcast
-back into the first local convolution's normalized output. Spatial policy/ownership
+bias. Every third residual block adds a parallel 3×3 global branch from the first
+BN/ReLU output, with BatchNorm/ReLU, mean/max pooling, and a linear projection
+broadcast into the first local convolution's output after its BN, before ReLU. Spatial policy/ownership
 projections use 1×1 kernels.
 Shared value spatial features use leaky-ReLU slope 0.1; outcome and ownership
 end in tanh. Score mean is linear; standard deviation is softplus + 0.001,

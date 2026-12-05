@@ -16,11 +16,17 @@ width/100 and signed komi/SZ², into trunk context after normalization and befor
 ReLU. Komi is a separate ONNX encoder input, not a spatial plane. Pre-komi
 schema-7 checkpoints/exports must be discarded; start fresh.
 
-`PolicyValueNet` defaults to 64 channels and eight BatchNorm/ReLU residual blocks.
+`PolicyValueNet` defaults to 64 channels and eight **pre-activation** residual blocks:
+`BN → ReLU → Conv → BN → ReLU → Conv → add shortcut`, with no activation
+following the addition. A bare 3×3 stem precedes the blocks; final BN/ReLU
+precedes the heads and scalar conditioning. `residual_activation="pre"` is saved
+in the network config; older checkpoints without it retain post-activation behavior,
+including on resume/warm-start. Train fresh to use the new default.
 Blocks **3 and 6** additionally use learned global pooling (`global-pooling-v1`).
-A parallel 3×3 convolution → BatchNorm → ReLU produces **16 global channels**;
-concatenated spatial mean/max are linearly projected to 64 channels and broadcast
-across the local branch, after its first BatchNorm and before ReLU. Later spatial
+From the first BN/ReLU output, a parallel 3×3 convolution → BatchNorm → ReLU
+produces **16 global channels**; concatenated spatial mean/max are linearly
+projected to 64 channels and broadcast across the local branch, after its second
+BatchNorm and before ReLU and the second convolution. Later spatial
 layers can therefore condition local decisions on whole-board context, rather
 than leaving global information only to the output heads.
 
