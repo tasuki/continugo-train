@@ -6,8 +6,6 @@ Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
 ## cg13: learning plateau — agreed next checks
 
-- [ ] **Follow with representative 19×19 tests**, not another full round robin by
-  default. Do not assume the 13×13 findings necessarily transfer to 19×19.
 - [ ] **Audit actual use of good self-play data:** fresh-position exposure,
   positions evicted before use, and policy-enabled samples per board size. Plausible
   finished games are useful evidence; do not presume bad outcome labels explain

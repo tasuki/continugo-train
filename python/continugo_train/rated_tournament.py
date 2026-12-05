@@ -63,16 +63,25 @@ class TournamentRunner(ArtifactRunner):
             stream.write(text + "\n")
 
 
-def initialize(store, size, games, path):
+def initialize(store, size, games, path, participants=None):
     if games <= 0 or games % 2:
         raise ValueError("games must be a positive even number")
     source = torch.load(store / "ratings/evaluator.pt", map_location="cpu", weights_only=True)
     with (store / "networks09.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
-    participants = [ANCHOR, *sorted(row["network"] for row in rows
-                                  if row["network"].startswith("cg13-") and int(row["games"]) > 0)]
-    if len(participants) != 13:
-        raise ValueError(f"Expected 13 participants, got {participants}")
+    if participants is None:
+        participants = [ANCHOR, *sorted(row["network"] for row in rows
+                                      if row["network"].startswith("cg13-") and int(row["games"]) > 0)]
+        if len(participants) != 13:
+            raise ValueError(f"Expected 13 participants, got {participants}")
+    participants = list(participants)
+    if len(participants) < 2 or len(set(participants)) != len(participants):
+        raise ValueError("Need at least two unique participants")
+    if ANCHOR not in participants:
+        raise ValueError(f"Participants must include anchor {ANCHOR}")
+    for name in participants:
+        if name not in source["models"] or name not in source["checkpoints"]:
+            raise ValueError(f"Unknown evaluator participant: {name}")
     anchor_rating = next(float(row["rating"]) for row in rows if row["network"] == ANCHOR)
     config = replace(EvaluationConfig.from_config(source["config"]), sizes=(size,),
                      size_weights=f"{size}:1", gate_games=games)
@@ -118,14 +127,19 @@ def main(argv=None):
     parser.add_argument("--model-store", type=Path, required=True)
     parser.add_argument("--size", type=int, choices=(13, 19), required=True)
     parser.add_argument("--games", type=int, default=40)
+    parser.add_argument("--participants", nargs="+", help="Explicit model names, including the anchor")
     args = parser.parse_args(argv)
     store = args.model_store.resolve()
     path = store / f"ratings/tournament{args.size:02d}.pt"
     with champion_lock(store) as lock:
         state = (torch.load(path, map_location="cpu", weights_only=True) if path.exists()
-                 else initialize(store, args.size, args.games, path))
+                 else initialize(store, args.size, args.games, path, args.participants))
         if state["version"] != VERSION or state["root"] != str(store):
             raise ValueError("Incompatible tournament checkpoint")
+        if state["board_size"] != args.size:
+            raise ValueError("Resume must use the frozen board size")
+        if args.participants is not None and state["participants"] != args.participants:
+            raise ValueError("Resume must use the frozen participants")
         if state["config"]["gate_games"] != args.games:
             raise ValueError("Resume must use the frozen game count")
         runner = TournamentRunner(store, state, lock)

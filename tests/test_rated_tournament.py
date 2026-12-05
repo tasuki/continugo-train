@@ -3,12 +3,43 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from continugo_train.rated_tournament import ANCHOR, refresh
+import torch
+
+from continugo_train.rated_tournament import ANCHOR, initialize, refresh
 
 
 class TournamentRatingsTests(unittest.TestCase):
+    def test_explicit_seven_model_schedule_reserves_525_paired_seeds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = Path(temporary)
+            (store / "ratings").mkdir()
+            participants = [ANCHOR, *[f"cg13-r{r:04d}" for r in range(10, 61, 10)]]
+            (store / "networks09.csv").write_text(
+                f"network,rating,games\n{ANCHOR},1824.3,40\n"
+            )
+            torch.save({
+                "config": {}, "feature_spec": {}, "runtime_fingerprints": {},
+                "models": dict.fromkeys(participants, {}),
+                "checkpoints": dict.fromkeys(participants, {}),
+            }, store / "ratings/evaluator.pt")
+            registry = {"next_seed": 1000}
+            with (
+                patch("continugo_train.rated_tournament.EvaluationConfig.validate"),
+                patch("continugo_train.rated_tournament.ratings.protocol", return_value={}),
+                patch("continugo_train.rated_tournament.load_champions", return_value=registry),
+                patch("continugo_train.rated_tournament.save_champions") as save,
+            ):
+                state = initialize(store, 19, 50, store / "ratings/tournament19.pt", participants)
+            self.assertEqual(state["participants"], participants)
+            self.assertEqual(len(state["jobs"]), 21)
+            self.assertEqual(sum(job["games"] for job in state["jobs"]), 1050)
+            self.assertEqual([job["seed"] for job in state["jobs"]], list(range(1000, 1525, 25)))
+            self.assertEqual(registry["next_seed"], 1525)
+            save.assert_called_once_with(store, registry)
+            self.assertEqual(state["config"]["sizes"], (19,))
+
     def test_board_fit_is_independent_and_anchor_is_exact(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary) / "artifacts/20261122"
