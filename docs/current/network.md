@@ -12,14 +12,18 @@ schema-7 training starts fresh. See the [schema-7 feature contract](features.md#
 ## Architecture
 
 Schema 7 projects two [global scalars](komi.md#schema-7-scalar-contract), raster
-width/100 and signed komi/SZ², into trunk context after normalization and before
-ReLU. Komi is a separate ONNX encoder input, not a spatial plane. Pre-komi
+width/100 and signed komi/SZ², through a shared linear projection added after
+the first BN and before ReLU in every residual branch (`global_conditioning="residual"`).
+This conditions spatial processing throughout the trunk without changing shortcut
+paths or immediately normalizing away the scalar signal. Older checkpoints missing
+this config field retain head-only conditioning. Komi is a separate ONNX encoder
+input, not a spatial plane. Pre-komi
 schema-7 checkpoints/exports must be discarded; start fresh.
 
 `PolicyValueNet` defaults to 64 channels and eight **pre-activation** residual blocks:
 `BN → ReLU → Conv → BN → ReLU → Conv → add shortcut`, with no activation
 following the addition. A bare 3×3 stem precedes the blocks; final BN/ReLU
-precedes the heads and scalar conditioning. `residual_activation="pre"` is saved
+precedes the heads. `residual_activation="pre"` is saved
 in the network config; older checkpoints without it retain post-activation behavior,
 including on resume/warm-start. Train fresh to use the new default.
 Blocks **3 and 6** additionally use learned global pooling (`global-pooling-v1`).

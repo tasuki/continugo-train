@@ -81,6 +81,7 @@ class NetworkConfig:
     value_activation: str = "leaky_relu"
     score_distribution: str = "linear-softplus"
     residual_activation: str = "pre"
+    global_conditioning: str = "residual"
 
     def __post_init__(self) -> None:
         if not isinstance(self.value_activation, str) or self.value_activation not in {
@@ -92,8 +93,13 @@ class NetworkConfig:
             raise ValueError("unsupported score distribution")
         if self.residual_activation not in {"pre", "post"}:
             raise ValueError("residual_activation must be pre or post")
+        if self.global_conditioning not in {"residual", "head"}:
+            raise ValueError("global_conditioning must be residual or head")
         for name, value in vars(self).items():
-            if name in {"value_activation", "score_distribution", "residual_activation"}:
+            if name in {
+                "value_activation", "score_distribution", "residual_activation",
+                "global_conditioning",
+            }:
                 continue
             minimum = 0 if name in ("gpool_every", "global_inputs") else 1
             if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
@@ -109,6 +115,7 @@ class NetworkConfig:
             "global_inputs": 0,
             "score_distribution": "tanh-sigmoid",
             "residual_activation": "post",
+            "global_conditioning": "head",
             **settings,
         })
 
@@ -142,11 +149,19 @@ class ResidualBlock(nn.Module):
         self.conv2 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
         self.bn2 = nn.BatchNorm2d(channels)
 
-    def forward(self, x: Tensor) -> Tensor:
+    def branch_input(self, x: Tensor, context: Tensor | None = None) -> Tensor:
+        normalized = self.bn1(x if self.preactivation else self.conv1(x))
+        # Inject after normalization so same-resolution batches retain their
+        # raster-size signal. Only the residual branch receives conditioning.
+        if context is not None:
+            normalized = normalized + context
+        return F.relu(normalized)
+
+    def forward(self, x: Tensor, context: Tensor | None = None) -> Tensor:
+        residual = self.branch_input(x, context)
         if self.preactivation:
-            residual = self.conv1(F.relu(self.bn1(x)))
+            residual = self.conv1(residual)
             return x + self.conv2(F.relu(self.bn2(residual)))
-        residual = F.relu(self.bn1(self.conv1(x)))
         return F.relu(x + self.bn2(self.conv2(residual)))
 
 
@@ -163,17 +178,20 @@ class GlobalPoolingBlock(ResidualBlock):
         self.gpool_bn = nn.BatchNorm2d(gpool_channels)
         self.gpool_linear = nn.Linear(2 * gpool_channels, channels, bias=False)
 
-    def forward(self, x: Tensor) -> Tensor:
-        branch_input = F.relu(self.bn1(x)) if self.preactivation else x
+    def forward(self, x: Tensor, context: Tensor | None = None) -> Tensor:
+        branch_input = self.branch_input(x, context) if self.preactivation else x
         global_features = F.relu(self.gpool_bn(self.gpool_conv(branch_input)))
         pooled = torch.cat((global_features.mean((-2, -1)), global_features.amax((-2, -1))), dim=1)
-        context = self.gpool_linear(pooled)[:, :, None, None]
+        pooled_context = self.gpool_linear(pooled)[:, :, None, None]
         # Add after local normalization so a per-position global signal isn't
         # immediately canceled by normalization of the local branch.
         if self.preactivation:
-            residual = F.relu(self.bn2(self.conv1(branch_input)) + context)
+            residual = F.relu(self.bn2(self.conv1(branch_input)) + pooled_context)
             return x + self.conv2(residual)
-        residual = F.relu(self.bn1(self.conv1(x)) + context)
+        normalized = self.bn1(self.conv1(x)) + pooled_context
+        if context is not None:
+            normalized = normalized + context
+        residual = F.relu(normalized)
         return F.relu(x + self.bn2(self.conv2(residual)))
 
 
@@ -241,12 +259,18 @@ class PolicyValueNet(nn.Module):
         return torch.cat((width, komi[:, None]), dim=1)
 
     def _encode(self, coarse: Tensor, komi: Tensor | None = None):
-        trunk = self.trunk(coarse)
+        context = None
         if self.global_projection is not None:
-            context = self.global_projection(self.global_features(coarse, komi))
-            # No BatchNorm follows this conditioning. ReLU lets a global scalar
-            # change local preferences, not merely add one uniform logit offset.
-            trunk = F.relu(trunk + context[:, :, None, None])
+            context = self.global_projection(self.global_features(coarse, komi))[:, :, None, None]
+        if self.config.global_conditioning == "residual":
+            trunk = coarse
+            for layer in self.trunk:
+                trunk = layer(trunk, context) if isinstance(layer, ResidualBlock) else layer(trunk)
+        else:
+            # Preserve head-only conditioning for existing checkpoints.
+            trunk = self.trunk(coarse)
+            if context is not None:
+                trunk = F.relu(trunk + context)
         pooled = trunk.mean(dim=(-2, -1))
         spatial = self.policy_spatial(trunk) + self.policy_global(pooled)[:, :, None, None]
         value_spatial = self.value_spatial(trunk)

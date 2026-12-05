@@ -339,8 +339,10 @@ inputs, are in [features.md](features.md), not duplicated here.
 
 Fresh models use pre-activation residual blocks (`residual_activation="pre"`):
 BN/ReLU/Conv → BN/ReLU/Conv → shortcut addition, with no post-add activation.
-The stem is a bare convolution; final BN/ReLU precedes the heads and scalar
-conditioning. Older checkpoints retain post-activation behavior.
+The stem is a bare convolution; final BN/ReLU precedes the heads. A shared scalar
+projection is added after the first BN, before ReLU, in every residual branch
+(`global_conditioning="residual"`), leaving shortcut paths untouched. Older
+checkpoints retain post-activation and head-only conditioning behavior.
 The trunk and each residual convolution use 3×3 kernels, padding 1, no convolution
 bias. Every third residual block adds a parallel 3×3 global branch from the first
 BN/ReLU output, with BatchNorm/ReLU, mean/max pooling, and a linear projection
