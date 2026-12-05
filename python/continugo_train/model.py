@@ -73,8 +73,8 @@ class NetworkConfig:
     gpool_every: int = 3
     gpool_channels: int = 16
     policy_hidden: int = 16
-    value_hidden: int = 32
-    value_channels: int = 16
+    value_hidden: int = 64
+    value_channels: int = 32
     chunk_size: int = 65536
     top_cells: int = 32
     exploration_cells: int = 16

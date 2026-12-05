@@ -50,8 +50,9 @@ otherwise CPU; `--device cpu` forces CPU. Inspect options with
 `mise run train -- --help`. Architecture options include `--channels`, `--blocks`, `--policy-hidden`,
 `--value-channels`, `--value-hidden`, `--gpool-every`, `--gpool-channels`, and
 `--chunk-size`. Defaults are the 64-channel/8-block network with 16 global-context
-channels in every third residual block, 16 shared value spatial channels and
-32 shared dense units. `--gpool-every 0` disables trunk global pooling. Models
+channels in every third residual block, 32 shared value spatial channels and
+64 shared dense units. These widths default only for fresh networks; checkpoint-based
+runs retain their saved architecture. `--gpool-every 0` disables trunk global pooling. Models
 require the `global-pooling-v1` trunk contract; start fresh training. Other defaults
 are SGD lr 0.01 / momentum 0.9 / weight decay 1e-4, gradient norm clipping at 5,
 batch size 64, and six feature workers. Execution is FP32 eager;

@@ -331,8 +331,8 @@ inputs, are in [features.md](features.md), not duplicated here.
 | `channels` / residual `blocks` | 64 / 8 |
 | `gpool_every` / `gpool_channels` | 3 / 16; blocks 3 and 6; interval 0 disables |
 | `policy_hidden` | 16 |
-| `value_hidden` (shared outcome/score) | 32 |
-| `value_channels` (shared spatial value/ownership) | 16 |
+| `value_hidden` (shared outcome/score) | 64 |
+| `value_channels` (shared spatial value/ownership) | 32 |
 | Exact scorer `chunk_size` | 65,536 coordinates |
 | `top_cells` / `exploration_cells` | 32 / 8 |
 | `value_activation` | `leaky_relu`, slope 0.1; `relu` is supported |
