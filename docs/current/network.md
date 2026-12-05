@@ -46,6 +46,12 @@ features to 32 hidden units. Separate scalar outputs predict side-to-move outcom
 score mean and score standard deviation. Ownership projects the shared spatial
 features to one channel. Pass independently uses global trunk pooling.
 
+The coarse policy adds local spatial and broadcast pooled-global features, then
+applies ReLU before its linear 1×1 cell readout (`coarse_activation="relu"`).
+This lets global context change relative cell preferences rather than only adding
+a uniform placement-logit offset. The fine-coordinate scorer is unchanged.
+Older checkpoints missing this setting retain the linear coarse readout.
+
 The shared dense layer uses linear → activation. Outcome uses linear → tanh;
 score mean uses a **linear** output, and score uncertainty uses **softplus + 0.001**
 without an upper cap. Scores are net board-area units, with no komi-dependent

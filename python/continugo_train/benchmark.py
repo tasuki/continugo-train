@@ -56,6 +56,7 @@ def main() -> None:
         "score_distribution": ["linear-softplus", "tanh-sigmoid"],
         "residual_activation": ["pre", "post"],
         "global_conditioning": ["residual", "head"],
+        "coarse_activation": ["relu", "linear"],
     }
     for name in asdict(NetworkConfig()):
         kind = {"choices": choices[name]} if name in choices else {"type": positive}

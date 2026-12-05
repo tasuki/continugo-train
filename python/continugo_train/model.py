@@ -82,6 +82,7 @@ class NetworkConfig:
     score_distribution: str = "linear-softplus"
     residual_activation: str = "pre"
     global_conditioning: str = "residual"
+    coarse_activation: str = "relu"
 
     def __post_init__(self) -> None:
         if not isinstance(self.value_activation, str) or self.value_activation not in {
@@ -95,10 +96,12 @@ class NetworkConfig:
             raise ValueError("residual_activation must be pre or post")
         if self.global_conditioning not in {"residual", "head"}:
             raise ValueError("global_conditioning must be residual or head")
+        if self.coarse_activation not in {"relu", "linear"}:
+            raise ValueError("coarse_activation must be relu or linear")
         for name, value in vars(self).items():
             if name in {
                 "value_activation", "score_distribution", "residual_activation",
-                "global_conditioning",
+                "global_conditioning", "coarse_activation",
             }:
                 continue
             minimum = 0 if name in ("gpool_every", "global_inputs") else 1
@@ -116,6 +119,7 @@ class NetworkConfig:
             "score_distribution": "tanh-sigmoid",
             "residual_activation": "post",
             "global_conditioning": "head",
+            "coarse_activation": "linear",
             **settings,
         })
 
@@ -225,7 +229,13 @@ class PolicyValueNet(nn.Module):
         )
         self.policy_spatial = nn.Conv2d(config.channels, config.policy_hidden, 1)
         self.policy_global = nn.Linear(config.channels, config.policy_hidden, bias=False)
-        self.cell_head = nn.Conv2d(config.policy_hidden, 1, 1)
+        # Nonlinearity lets broadcast global context change relative cell
+        # preferences, rather than only adding a uniform placement-logit offset.
+        cell_readout = nn.Conv2d(config.policy_hidden, 1, 1)
+        self.cell_head = (
+            nn.Sequential(nn.ReLU(), cell_readout)
+            if config.coarse_activation == "relu" else cell_readout
+        )
         self.policy_exact = nn.Linear(config.move_features, config.policy_hidden, bias=False)
         self.policy_score = nn.Linear(config.policy_hidden, 1)
         self.pass_head = nn.Linear(config.channels, 1)
