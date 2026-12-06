@@ -4,6 +4,26 @@ Use real positions and end-to-end work before optimizing a synthetic kernel.
 The synthetic [model benchmark](network.md#format-and-benchmarks) excludes rules,
 features, transport, and search; it cannot identify pipeline bottlenecks.
 
+## Historical cg13 self-play cost by board size
+
+Reference figures from the cg13 mixed-board campaign, retained for planning and
+end-to-end comparisons—not a current hardware/model benchmark or a diagnosis of
+batching efficiency. Times are approximate; remeasure on the workload being changed.
+
+| Board | Games/iteration | Avg moves/game | Moves/iteration | Self-play time |
+|---|---:|---:|---:|---:|
+| 9×9 | 150 | 65 | 9,744 | 34 min |
+| 11×11 | 123 | 86 | 10,521 | 48 min |
+| 13×13 | 104 | 133 | 13,878 | 85 min |
+| 15×15 | 90 | 193 | 17,392 | 127 min |
+| 17×17 | 79 | 279 | 22,047 | 196 min |
+| 19×19 | 71 | ~350 | ~24,850 | ~275 min |
+
+The 19×19 row was marked provisional in the original TODO table. Average game
+lengths are rounded; use the recorded moves/iteration rather than multiplying the
+rounded averages. These generation costs do not measure replay exposure or
+training reuse, and spare VRAM alone does not establish a batching bottleneck.
+
 ## Run
 
 Provide a current checkpoint and its matching exported ONNX bundle. The profiler

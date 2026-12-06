@@ -4,53 +4,28 @@ This is a living document.
 Remove tasks when implemented.
 Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
-## cg13: learning plateau — agreed next checks
+## Architecture experiments
 
-- [ ] **Audit actual use of good self-play data:** fresh-position exposure,
-  positions evicted before use, and policy-enabled samples per board size. Plausible
-  finished games are useful evidence; do not presume bad outcome labels explain
-  the flat value loss. Check whether useful material is insufficiently trained on.
-- [ ] **Controlled follow-up after the fixed-set diagnostics:** Consider a matched
-  larger-network comparison. Capacity, broader opponent/data mixtures,
-  stronger-search targets and shared-head/board-size interference remain hypotheses,
-  not established diagnoses. Deprioritise LR changes for now.
-
-Any promotion requires playing-strength evidence and explicit user approval;
-better losses alone are not sufficient.
-
-## cg13: return on expensive large-board self-play
-
-- [ ] **Training/data coverage audit:** Measure generated vs optimized positions,
-  fresh-position exposure, replay reuse and eviction before use **per board size**,
-  including policy-enabled positions and the availability-capped equal-position
-  mixture. Investigate coverage or reuse changes only where measurements identify
-  a gap; assess held-out losses and playing strength per wall-clock hour.
-- [ ] **Self-play batching:** Investigate why larger inference
-  batches do not improve large-board self-play throughput despite spare VRAM.
-  Measure actual batch occupancy, queue waits, active games/tail effects, CPU
-  rules/feature preparation, GPU utilization and inference/transfer time. Sweep
-  concurrent games and inference batch limits separately on fixed models/search
-  settings and board sizes; distinguish capacity limits from poor batch filling
-  or CPU-bound work. Keep only measured end-to-end gains and check trajectories.
-
- ┌───────┬───────┬────────────────┬────────────┬────────────────┐
- │ Board │ Games │ Avg moves/game │ Moves/iter │ Self-play time │
- ├───────┼───────┼────────────────┼────────────┼────────────────┤
- │  9×9  │ 150   │  65            │  9,744     │  34 min        │
- ├───────┼───────┼────────────────┼────────────┼────────────────┤
- │ 11×11 │ 123   │  86            │ 10,521     │  48 min        │
- ├───────┼───────┼────────────────┼────────────┼────────────────┤
- │ 13×13 │ 104   │ 133            │ 13,878     │  85 min        │
- ├───────┼───────┼────────────────┼────────────┼────────────────┤
- │ 15×15 │  90   │ 193            │ 17,392     │ 127 min        │
- ├───────┼───────┼────────────────┼────────────┼────────────────┤
- │ 17×17 │  79   │ 279            │ 22,047     │ 196 min        │
- ├───────┼───────┼────────────────┼────────────┼────────────────┤
- │ 19×19 │  71   │ 350*           │ 24,850*    │ 275 min*       │
- └───────┴───────┴────────────────┴────────────┴────────────────┘
+- [ ] **Test a multiresolution trunk:** Keep a high-resolution path for precise
+  local geometry, alongside a cheaper half-resolution context branch for broader
+  spatial reasoning; upsample and fuse context back before the heads. Compare
+  against the single-resolution baseline on matched training budgets, held-out
+  losses, inference/self-play throughput, memory and playing strength per
+  wall-clock hour. Check narrow gaps/stone boundaries and multiple raster sizes
+  and sampling densities. Half-resolution convolutions cost roughly 75% less
+  only at unchanged channel counts; include downsampling, fusion and channel
+  widths in the actual compute budget. Treat this as an experiment, not a
+  default change without evidence.
 
 ## Later, only for a measured bottleneck
 
+- [ ] **Self-play batching:** Revisit only if self-play throughput is a priority
+  bottleneck; spare VRAM alone is not evidence that larger batches will help.
+  Measure batch occupancy, queue waits, active games/tail effects, CPU rules/feature
+  preparation, GPU utilization and inference/transfer time. Sweep concurrent games
+  and batch limits separately on fixed models/search settings and board sizes.
+  Keep only measured end-to-end gains and check trajectories. See the
+  [historical cg13 costs](current/profiling.md#historical-cg13-self-play-cost-by-board-size).
 - [ ] Trial a certified no-capture summary fast path in shared rules, reusing
   prepared liberty witnesses to avoid discarded child construction/repeated scans.
   Preserve splitting's use of actual child survivors. Unresolved
@@ -76,6 +51,16 @@ decoded moves/visits/results when deterministic and report changed trajectories.
 Use the [pipeline diagnostics](current/profiling.md), not isolated kernel timings.
 Recheck settings on the trial workload/trained actor when available; this does not
 block the first learning trial.
+
+## Later: data coverage
+
+- [ ] **Training/data coverage audit (lower priority):** Measure generated vs
+  optimized positions, fresh-position exposure, replay reuse and eviction before
+  use per board size, including policy-enabled positions and the availability-capped
+  equal-position mixture. This is an unanswered coverage question, not an established
+  explanation for the plateau; the fixed-window extra-training test did not support
+  simply adding more epochs as the remedy. Change coverage/reuse only for a measured
+  gap, assessing held-out losses and playing strength per wall-clock hour.
 
 ## Later integration work
 
