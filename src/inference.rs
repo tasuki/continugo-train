@@ -152,6 +152,21 @@ pub trait Evaluator {
     fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
         self.evaluate_seeded(game, seed)
     }
+    /// Cell budgets belong to each query, never to the cached encoder context.
+    fn evaluate_search(
+        &mut self,
+        game: &Game,
+        seed: u64,
+        root_noise: bool,
+        _top_cells: Option<usize>,
+        _exploration_cells: Option<usize>,
+    ) -> Result<Evaluation, String> {
+        if root_noise {
+            self.evaluate_noisy_root(game, seed)
+        } else {
+            self.evaluate_seeded(game, seed)
+        }
+    }
     fn model_id(&self) -> &str;
     fn network_name(&self) -> &str {
         self.model_id()
@@ -520,10 +535,20 @@ impl Evaluator for OnnxEvaluator {
         }
     }
     fn evaluate_seeded(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
-        self.evaluate_policy(game, seed, false)
+        self.evaluate_policy(game, seed, false, None, None)
     }
     fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
-        self.evaluate_policy(game, seed, true)
+        self.evaluate_policy(game, seed, true, None, None)
+    }
+    fn evaluate_search(
+        &mut self,
+        game: &Game,
+        seed: u64,
+        root_noise: bool,
+        top_cells: Option<usize>,
+        exploration_cells: Option<usize>,
+    ) -> Result<Evaluation, String> {
+        self.evaluate_policy(game, seed, root_noise, top_cells, exploration_cells)
     }
     fn model_id(&self) -> &str {
         &self.metadata.checkpoint_sha256
@@ -548,15 +573,24 @@ impl OnnxEvaluator {
         game: &Game,
         seed: u64,
         root_noise: bool,
+        top_cells: Option<usize>,
+        exploration_cells: Option<usize>,
     ) -> Result<Evaluation, String> {
         let context = self
             .contexts(&[game])
             .map_err(|e| format!("ONNX contexts: {e}"))?
             .pop()
             .unwrap();
-        self.policies(&[(game, context, seed, root_noise)])
-            .map_err(|e| format!("ONNX policies: {e}"))?
-            .pop()
-            .ok_or_else(|| "missing policy".into())
+        self.policies(&[(
+            game,
+            context,
+            seed,
+            root_noise,
+            top_cells,
+            exploration_cells,
+        )])
+        .map_err(|e| format!("ONNX policies: {e}"))?
+        .pop()
+        .ok_or_else(|| "missing policy".into())
     }
 }

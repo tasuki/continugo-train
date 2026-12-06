@@ -27,7 +27,23 @@ class SelfplayConfigTests(unittest.TestCase):
                 for name, value in settings.items():
                     self.assertEqual(argv[argv.index("--" + name.replace("_", "-")) + 1], str(value))
                 self.assertEqual(config.widening, SelfplayConfig.widening)
-                self.assertEqual(config.independent_exploration, SelfplayConfig.independent_exploration)
+                self.assertEqual(config.independent_exploration, 0.1 if command == "selfplay" else 0.5)
+
+    def test_search_tiers_and_evaluation_are_separate(self):
+        config = SelfplayConfig()
+        self.assertEqual((config.top_cells, config.exploration_cells), (32, 8))
+        self.assertEqual((config.independent_exploration, config.chosen_move_temperature_early,
+                          config.chosen_move_temperature), (0.1, 0.5, 0.1))
+        policy = config.policy_search()
+        self.assertEqual((policy["top_cells"], policy["exploration_cells"]), (32, 16))
+        self.assertEqual((policy["independent_exploration"], policy["chosen_move_temperature_early"],
+                          policy["chosen_move_temperature"]), (0.25, 0.75, 0.15))
+        self.assertEqual(policy["chosen_move_temperature_halflife"], 19.0)
+        evaluation = EvaluationConfig().arena_settings()
+        self.assertEqual(evaluation["independent_exploration"], 0.5)
+        self.assertNotIn("top_cells", evaluation)
+        self.assertNotIn("exploration_cells", evaluation)
+        self.assertFalse(any(k.startswith("policy_") for k in evaluation))
 
     def test_recorded_settings_win_over_defaults(self):
         frozen = asdict(EvaluationConfig(gate_simulations=91, gate_max_moves=611, komi=-2.5))

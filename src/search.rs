@@ -25,6 +25,11 @@ pub struct SearchConfig {
     pub proposal_attempts: usize,
     /// Neural placement proposal mixture: uniform legal exploration vs policy.
     pub independent_exploration: f64,
+    /// Per-search coarse-cell overrides; None retains exported model settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_cells: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exploration_cells: Option<usize>,
     /// Linear score fraction: 0.5 equally weights outcome and normalized score;
     /// 1 uses only score, 0 only outcome.
     pub score_weight: f64,
@@ -72,6 +77,8 @@ impl SearchParameters {
             widening_exponent: self.widening_exponent,
             proposal_attempts: self.proposal_attempts,
             independent_exploration: self.independent_exploration,
+            top_cells: None,
+            exploration_cells: None,
             score_weight: self.score_weight,
             useless_move_penalty_points: self.useless_move_penalty_points,
             bootstrap_avoid_eyes: false,
@@ -94,6 +101,8 @@ impl Default for SearchConfig {
             widening_exponent: 0.5,
             proposal_attempts: 128,
             independent_exploration: 0.25,
+            top_cells: None,
+            exploration_cells: None,
             score_weight: 0.5,
             useless_move_penalty_points: 0.0,
             bootstrap_avoid_eyes: false,
@@ -112,6 +121,9 @@ impl SearchConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.top_cells == Some(0) {
+            return Err("top cells must be positive".into());
+        }
         if !self.chosen_move_temperature_early.is_finite()
             || self.chosen_move_temperature_early < 0.0
             || !self.chosen_move_temperature.is_finite()
@@ -308,11 +320,13 @@ impl Node {
         rng: &mut impl Rng,
     ) -> Result<f64, String> {
         let seed = rng.random();
-        let evaluation = if self.is_root && self.root_noise {
-            evaluator.evaluate_noisy_root(&self.game, seed)?
-        } else {
-            evaluator.evaluate_seeded(&self.game, seed)?
-        };
+        let evaluation = evaluator.evaluate_search(
+            &self.game,
+            seed,
+            self.is_root && self.root_noise,
+            config.top_cells,
+            config.exploration_cells,
+        )?;
         let value = LeafEstimate {
             value: evaluation.value,
             score: evaluation.score,
@@ -963,7 +977,11 @@ mod tests {
             fn evaluate(&mut self, game: &Game) -> Result<Evaluation, String> {
                 let mut evaluation = self.base.evaluate(game)?;
                 for index in [500_500, 700_700] {
-                    if Action::from_index(index as u32).unwrap().apply(game).is_err() {
+                    if Action::from_index(index as u32)
+                        .unwrap()
+                        .apply(game)
+                        .is_err()
+                    {
                         evaluation.legal[index] = 0;
                         evaluation.logits[index] = f32::NEG_INFINITY;
                     }
@@ -975,11 +993,39 @@ mod tests {
                 self.noisy += 1;
                 self.evaluate(game)
             }
-            fn model_id(&self) -> &str { "tracking" }
+            fn evaluate_search(
+                &mut self,
+                game: &Game,
+                seed: u64,
+                root_noise: bool,
+                top_cells: Option<usize>,
+                exploration_cells: Option<usize>,
+            ) -> Result<Evaluation, String> {
+                // The selected search tier applies to descendants too.
+                assert_eq!(top_cells, Some(32));
+                assert_eq!(exploration_cells, Some(8));
+                if root_noise {
+                    self.evaluate_noisy_root(game, seed)
+                } else {
+                    self.evaluate_seeded(game, seed)
+                }
+            }
+            fn model_id(&self) -> &str {
+                "tracking"
+            }
         }
         let game = Game::new(continugo_rules::Board::new(9).unwrap());
-        let config = SearchConfig { simulations: 8, ..SearchConfig::default() };
-        let mut evaluator = Tracking { base: FixedEvaluator { calls: 0 }, noisy: 0, root: game.clone() };
+        let config = SearchConfig {
+            simulations: 8,
+            top_cells: Some(32),
+            exploration_cells: Some(8),
+            ..SearchConfig::default()
+        };
+        let mut evaluator = Tracking {
+            base: FixedEvaluator { calls: 0 },
+            noisy: 0,
+            root: game.clone(),
+        };
         let mut rng = StdRng::seed_from_u64(42);
         search_neural_selfplay(&game, &config, &mut evaluator, &mut rng, true).unwrap();
         assert_eq!(evaluator.noisy, 1);

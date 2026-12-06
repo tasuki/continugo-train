@@ -17,6 +17,16 @@ pub enum InferenceOutput {
 
 type Error = Box<dyn std::error::Error>;
 
+// Game, shared encoder context, seed, root noise, and per-query cell overrides.
+type PolicyQuery<'a> = (
+    &'a Game,
+    Arc<Context>,
+    u64,
+    bool,
+    Option<usize>,
+    Option<usize>,
+);
+
 pub(super) type CoarseRaster = (
     Vec<f32>,
     crate::features::CoarseProfile,
@@ -78,7 +88,7 @@ impl OnnxEvaluator {
             .iter()
             .zip(&contexts)
             .filter(|(q, _)| q.1)
-            .map(|(q, c)| (q.0, Arc::clone(c), 0, false))
+            .map(|(q, c)| (q.0, Arc::clone(c), 0, false, None, None))
             .collect();
         let mut evaluations = self
             .policies(&policies)
@@ -329,14 +339,14 @@ impl OnnxEvaluator {
 
     pub(super) fn policies(
         &mut self,
-        queries: &[(&Game, Arc<Context>, u64, bool)],
+        queries: &[PolicyQuery<'_>],
     ) -> Result<Vec<Evaluation>, Error> {
         if queries.len() > MAX_BATCH {
             return Err("inference batch exceeds 32 positions".into());
         }
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut result: Vec<Option<Evaluation>> = (0..queries.len()).map(|_| None).collect();
-        for (i, (_, context, _, _)) in queries.iter().enumerate() {
+        for (i, (_, context, _, _, _, _)) in queries.iter().enumerate() {
             groups.entry(context.resolution).or_default().push(i);
         }
         for (size, indices) in groups {
@@ -360,7 +370,10 @@ impl OnnxEvaluator {
                 .iter()
                 .map(|&i| {
                     if queries[i].3 {
-                        Cow::Owned(super::root_noise::cell_weights(&queries[i].1.cells, queries[i].2))
+                        Cow::Owned(super::root_noise::cell_weights(
+                            &queries[i].1.cells,
+                            queries[i].2,
+                        ))
                     } else {
                         Cow::Borrowed(queries[i].1.cells.as_slice())
                     }
@@ -373,8 +386,10 @@ impl OnnxEvaluator {
                     let selected = super::proposals::select(
                         queries[i].0,
                         &cell_weights[row],
-                        self.metadata.config.top_cells,
-                        self.metadata.config.exploration_cells,
+                        queries[i].4.unwrap_or(self.metadata.config.top_cells),
+                        queries[i]
+                            .5
+                            .unwrap_or(self.metadata.config.exploration_cells),
                         queries[i].2,
                     );
                     self.stats.selected_cells += selected.len() as u64;

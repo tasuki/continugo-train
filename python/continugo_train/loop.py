@@ -116,6 +116,20 @@ class LoopConfig(SelfplayConfig):
             or self.chosen_move_temperature_halflife <= 0
         ):
             raise ValueError("move temperatures must be finite and nonnegative, with positive finite half-life")
+        for name in ("independent_exploration", "chosen_move_temperature_early",
+                     "chosen_move_temperature", "chosen_move_temperature_halflife"):
+            value = getattr(self, "policy_" + name)
+            if value is not None and (
+                not math.isfinite(value)
+                or value < 0
+                or name == "independent_exploration" and not 0 < value <= 1
+                or name.endswith("halflife") and value <= 0
+            ):
+                raise ValueError(f"invalid policy_{name}")
+        for name in ("top_cells", "exploration_cells", "policy_top_cells", "policy_exploration_cells"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, int) or value < (0 if "exploration" in name else 1)):
+                raise ValueError(f"invalid {name}")
         positive = [
             "games_per_iteration",
             "simulations",
@@ -165,14 +179,6 @@ class LoopConfig(SelfplayConfig):
             raise ValueError("invalid search, validation fraction or learning rate")
         if self.device not in {"cpu", "cuda"} or self.warm_start_optimizer not in {"keep", "reset"}:
             raise ValueError("invalid device or warm-start optimizer policy")
-
-    def policy_search(self):
-        if not self.policy_search_probability:
-            return None
-        return {
-            "simulations": self.policy_simulations,
-            "probability": self.policy_search_probability,
-        }
 
     def valid_policy_visits(self, info):
         """Audit actual budgets against per-move policy eligibility, not just caps."""
@@ -761,8 +767,7 @@ class LoopRunner:
                 **self.config.search(),
                 "komi": self.config.komi,
                 "komi_stddev": self.config.komi_stddev,
-                "policy_simulations": self.config.policy_simulations,
-                "policy_search_probability": self.config.policy_search_probability,
+                **self.config.policy_settings(),
                 **{
                     name: getattr(self.config, name)
                     for name in [
@@ -1254,6 +1259,14 @@ def run_loop(args):
                 evaluation_backup = (root / "loop.pt").read_bytes()
                 detach_evaluation(state)
             for field in fields(LoopConfig):
+                # Older binaries used one profile and the exported model's cell budgets.
+                if field.name in {
+                    "top_cells", "exploration_cells", "policy_independent_exploration",
+                    "policy_top_cells", "policy_exploration_cells",
+                    "policy_chosen_move_temperature_early", "policy_chosen_move_temperature",
+                    "policy_chosen_move_temperature_halflife",
+                }:
+                    state["config"].setdefault(field.name, None)
                 if field.name in {"size_schedule", "games_by_size", "size_sampling", "microbatch_size_9"}:
                     state["config"].setdefault(field.name, field.default)
                 # Preserve frozen generation settings of older campaigns.

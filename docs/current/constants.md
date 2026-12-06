@@ -91,7 +91,10 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | PUCT coefficient `cpuct` | 1.5 |
 | Progressive-widening coefficient / exponent | 3.0 / 0.5 |
 | `proposal_attempts` | 128 |
-| Independent placement exploration fraction | 0.5 |
+| Independent placement exploration fraction, cheap / expensive self-play | 0.10 / 0.25 |
+| Self-play top / exploratory coarse cells, cheap | 32 / 8 |
+| Self-play top / exploratory coarse cells, expensive | 32 / 16 |
+| Evaluation independent placement exploration fraction | 0.5 |
 | Expensive self-play root Dirichlet total concentration | 11; per finite coarse cell `alpha = total / K` |
 | Root Dirichlet mixing weight | 0.25 |
 | Score fraction `score_weight` | 0.5 |
@@ -113,7 +116,8 @@ These are choices, with the following formulas and constraints:
   between 0 and 1; at most one placement child is added per simulation.
 - Neural PUCT selection: `Q + cpuct * sqrt(N) * prior / (1 + child_visits)`.
   Placement proposals use `q = epsilon*uniform + (1-epsilon)*policy`, with
-  `epsilon=0.5`, and importance weights `policy/q`. Their stratum retains the
+  `epsilon=0.10` for cheap self-play, `0.25` for expensive self-play, and `0.5`
+  for evaluation, with importance weights `policy/q`. Their stratum retains the
   full placement probability; pass retains its own mass. `epsilon` must be in `(0,1]`.
 - Coarse root noise applies only to expensive, policy-training neural self-play
   moves while randomized policy-search budgets are enabled. Cheap moves,
@@ -133,19 +137,30 @@ These are choices, with the following formulas and constraints:
   The weight is a fraction in `[0,1]`, **not** an additive coefficient. Observed
   terminal jigo is a loss for both sides: outcome `-1`, score `0`; backup retains
   the shared penalty `1-score_weight` rather than turning it into a win by negation.
-- Self-play samples moves proportional to `visits**(1/T)`, using the same
-  temperature schedule for cheap and expensive searches. Defaults match KataGo's
-  published `selfplay8mainb18.cfg`: `chosen_move_temperature_early=0.75`,
-  `chosen_move_temperature=0.15`, `chosen_move_temperature_halflife=19`.
+- Self-play samples moves proportional to `visits**(1/T)`. Cheap/fixed-budget
+  defaults are `chosen_move_temperature_early=0.50`, `chosen_move_temperature=0.10`,
+  `chosen_move_temperature_halflife=19`. Expensive defaults are `0.75`, `0.15`, `19`.
   For square board width `B` and `m` individual moves already played,
   `T = late + (early-late)*2**(-m*19/(halflife*B))`.
   All three settings are configurable through matching kebab-case CLI flags in
-  both the generator and training loop. Temperatures must be finite and nonnegative;
+  both the generator and training loop; `--policy-chosen-move-temperature-early`,
+  `--policy-chosen-move-temperature` and `--policy-chosen-move-temperature-halflife`
+  independently configure expensive searches. Temperatures must be finite and nonnegative;
   half-life must be finite and positive. `T=0` selects maximum visits; setting both
   temperatures to 1 restores legacy sampling. Older resumed loops retain `T=1`.
   The schedule changes played moves, not policy-training visit targets.
   Evaluation still takes maximum visits, randomly breaking ties. Winning passes
   are not forced.
+- Self-play cell budgets override exported model defaults per query, at roots and
+  descendants: `--top-cells` / `--exploration-cells` for cheap/fixed-budget play,
+  `--policy-top-cells` / `--policy-exploration-cells` for expensive play.
+  `--policy-independent-exploration` separately controls the expensive proposal
+  mixture. Cell selection and within-domain coordinate sampling are distinct;
+  reducing the latter cannot recover omitted cells. Top counts must be positive;
+  exploratory counts may be zero. Evaluation retains exported cell budgets.
+  These self-play settings are heuristic starting choices, adopted without benchmarks.
+  Older resumed loops retain their recorded shared profile and model cell budgets;
+  omitted native expensive overrides inherit cheap settings.
 - Rollouts average naturally completed evidence only. Unfinished playouts are
   unknown, not draws; no completed evidence yields no value observation.
 

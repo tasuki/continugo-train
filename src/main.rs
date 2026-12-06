@@ -61,7 +61,25 @@ struct Args {
     /// Randomization requires --simulations >= 32. Cheap moves keep value labels.
     #[arg(long)]
     policy_search_probability: f64,
-    /// Initial self-play move-selection temperature (both search budgets).
+    /// Expensive-search uniform/policy proposal mixture; omitted inherits cheap settings.
+    #[arg(long)]
+    policy_independent_exploration: Option<f64>,
+    /// Cheap-search coarse-cell budgets; omitted retains model configuration.
+    #[arg(long)]
+    top_cells: Option<usize>,
+    #[arg(long)]
+    exploration_cells: Option<usize>,
+    #[arg(long)]
+    policy_top_cells: Option<usize>,
+    #[arg(long)]
+    policy_exploration_cells: Option<usize>,
+    #[arg(long)]
+    policy_chosen_move_temperature_early: Option<f64>,
+    #[arg(long)]
+    policy_chosen_move_temperature: Option<f64>,
+    #[arg(long)]
+    policy_chosen_move_temperature_halflife: Option<f64>,
+    /// Initial cheap/fixed-budget self-play move-selection temperature.
     #[arg(long)]
     chosen_move_temperature_early: f64,
     /// Asymptotic late-game self-play temperature; 0 selects maximum visits.
@@ -162,8 +180,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         policy_search: (args.policy_search_probability > 0.0).then_some(PolicySearchConfig {
             simulations: args.policy_simulations,
             probability: args.policy_search_probability,
+            independent_exploration: args.policy_independent_exploration,
+            top_cells: args.policy_top_cells,
+            exploration_cells: args.policy_exploration_cells,
+            chosen_move_temperature_early: args.policy_chosen_move_temperature_early,
+            chosen_move_temperature: args.policy_chosen_move_temperature,
+            chosen_move_temperature_halflife: args.policy_chosen_move_temperature_halflife,
         }),
         search: continugo_train::search::SearchConfig {
+            top_cells: args.top_cells,
+            exploration_cells: args.exploration_cells,
             chosen_move_temperature_early: args.chosen_move_temperature_early,
             chosen_move_temperature: args.chosen_move_temperature,
             chosen_move_temperature_halflife: args.chosen_move_temperature_halflife,

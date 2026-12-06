@@ -139,6 +139,74 @@ fn policy_search_cli_records_budgets_and_rejects_sub_32_cheap_search() {
 }
 
 #[test]
+fn separate_search_tier_flags_are_recorded_and_validated() {
+    let output = cli()
+        .args([
+            "--max-moves",
+            "1",
+            "--policy-search-probability",
+            "1",
+            "--independent-exploration",
+            "0.1",
+            "--policy-independent-exploration",
+            "0.25",
+            "--top-cells",
+            "32",
+            "--exploration-cells",
+            "8",
+            "--policy-top-cells",
+            "32",
+            "--policy-exploration-cells",
+            "16",
+            "--chosen-move-temperature-early",
+            "0.5",
+            "--chosen-move-temperature",
+            "0.1",
+            "--policy-chosen-move-temperature-early",
+            "0.75",
+            "--policy-chosen-move-temperature",
+            "0.15",
+            "--policy-chosen-move-temperature-halflife",
+            "19",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    let record = sgf::decode_record(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    let root = comment(&record.root);
+    for (name, cheap, expensive) in [
+        ("independent_exploration", 0.1, 0.25),
+        ("top_cells", 32.0, 32.0),
+        ("exploration_cells", 8.0, 16.0),
+        ("chosen_move_temperature_early", 0.5, 0.75),
+        ("chosen_move_temperature", 0.1, 0.15),
+        ("chosen_move_temperature_halflife", 19.0, 19.0),
+    ] {
+        assert_eq!(root["search"][name].as_f64(), Some(cheap));
+        assert_eq!(root["policy_search"][name].as_f64(), Some(expensive));
+    }
+    for args in [
+        ["--policy-independent-exploration", "0"],
+        ["--policy-independent-exploration", "NaN"],
+        ["--policy-independent-exploration", "1.1"],
+        ["--top-cells", "0"],
+        ["--policy-top-cells", "0"],
+        ["--policy-chosen-move-temperature", "NaN"],
+        ["--policy-chosen-move-temperature-halflife", "0"],
+    ] {
+        assert!(
+            !cli()
+                .args(["--policy-search-probability", "1"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+}
+
+#[test]
 fn default_mix_and_truncation_warnings_are_explicit() {
     let directory = TestDir::new("weighted-default");
     let output = cli()

@@ -29,6 +29,8 @@ struct Request {
     policy: bool,
     seed: u64,
     root_noise: bool,
+    top_cells: Option<usize>,
+    exploration_cells: Option<usize>,
     submitted: Instant,
     reply: SyncSender<Result<InferenceOutput, String>>,
 }
@@ -45,6 +47,8 @@ impl BatchingClient {
         policy: bool,
         seed: u64,
         root_noise: bool,
+        top_cells: Option<usize>,
+        exploration_cells: Option<usize>,
     ) -> Result<InferenceOutput, String> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.sender
@@ -53,6 +57,8 @@ impl BatchingClient {
                 policy,
                 seed,
                 root_noise,
+                top_cells,
+                exploration_cells,
                 submitted: Instant::now(),
                 reply,
             })
@@ -70,7 +76,7 @@ impl Evaluator for BatchingClient {
         &self.name
     }
     fn estimate(&mut self, game: &Game) -> Result<LeafEstimate, String> {
-        match self.query(game, false, 0, false)? {
+        match self.query(game, false, 0, false, None, None)? {
             InferenceOutput::Value(v) => Ok(v),
             _ => Err("wrong inference reply kind".into()),
         }
@@ -79,13 +85,23 @@ impl Evaluator for BatchingClient {
         self.evaluate_seeded(game, 0)
     }
     fn evaluate_seeded(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
-        match self.query(game, true, seed, false)? {
+        match self.query(game, true, seed, false, None, None)? {
             InferenceOutput::Policy(v) => Ok(v),
             _ => Err("wrong inference reply kind".into()),
         }
     }
     fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
-        match self.query(game, true, seed, true)? {
+        self.evaluate_search(game, seed, true, None, None)
+    }
+    fn evaluate_search(
+        &mut self,
+        game: &Game,
+        seed: u64,
+        root_noise: bool,
+        top_cells: Option<usize>,
+        exploration_cells: Option<usize>,
+    ) -> Result<Evaluation, String> {
+        match self.query(game, true, seed, root_noise, top_cells, exploration_cells)? {
             InferenceOutput::Policy(v) => Ok(v),
             _ => Err("wrong inference reply kind".into()),
         }
@@ -299,7 +315,16 @@ impl BatchingWorker {
         }
         let queries: Vec<_> = policies
             .iter()
-            .map(|(r, c)| (&r.game, c.clone(), r.seed, r.root_noise))
+            .map(|(r, c)| {
+                (
+                    &r.game,
+                    c.clone(),
+                    r.seed,
+                    r.root_noise,
+                    r.top_cells,
+                    r.exploration_cells,
+                )
+            })
             .collect();
         match evaluator.policies(&queries) {
             Ok(results) => {
@@ -335,6 +360,37 @@ mod tests {
         assert!(client.value(&game).unwrap_err().contains("stopped"));
         assert!(client.evaluate(&game).unwrap_err().contains("stopped"));
     }
+    #[test]
+    fn cell_budgets_are_carried_per_request() {
+        let (sender, receiver) = mpsc::sync_channel::<Request>(2);
+        let mut client = BatchingClient {
+            sender,
+            model: "test".into(),
+            name: "test".into(),
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                for (noise, exploration) in [(false, 8), (true, 16)] {
+                    let request = receiver.recv().unwrap();
+                    assert!(request.policy);
+                    assert_eq!(request.seed, 17);
+                    assert_eq!(request.root_noise, noise);
+                    assert_eq!(request.top_cells, Some(32));
+                    assert_eq!(request.exploration_cells, Some(exploration));
+                    request.reply.send(Err("inspected".into())).unwrap();
+                }
+            });
+            for (noise, exploration) in [(false, 8), (true, 16)] {
+                assert_eq!(
+                    client
+                        .evaluate_search(&Game::default(), 17, noise, Some(32), Some(exploration))
+                        .unwrap_err(),
+                    "inspected"
+                );
+            }
+        });
+    }
+
     #[test]
     fn reply_disconnect_is_an_error() {
         let (sender, receiver) = mpsc::sync_channel::<Request>(1);

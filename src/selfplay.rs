@@ -15,7 +15,9 @@ use crate::{
     action::random_move,
     inference::{Evaluator, LeafEstimate},
     profile::{GameProfile, MoveProfile},
-    search::{SearchConfig, Visit, color_sign, rollout::RolloutStats, search, search_neural_selfplay},
+    search::{
+        SearchConfig, Visit, color_sign, rollout::RolloutStats, search, search_neural_selfplay,
+    },
 };
 use continugo_analysis::GeometricAvailability;
 use continugo_rules::{Board, Color, Game, Play, Stone, sgf, territory};
@@ -33,10 +35,45 @@ pub enum Engine {
 
 /// Randomly spend extra search on policy-training positions. The cheap budget
 /// remains SearchConfig::simulations; this schedule never applies to evaluation.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct PolicySearchConfig {
     pub simulations: u32,
     pub probability: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub independent_exploration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_cells: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exploration_cells: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_move_temperature_early: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_move_temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chosen_move_temperature_halflife: Option<f64>,
+}
+
+impl PolicySearchConfig {
+    fn search_config(&self, cheap: &SearchConfig) -> SearchConfig {
+        SearchConfig {
+            simulations: self.simulations,
+            independent_exploration: self
+                .independent_exploration
+                .unwrap_or(cheap.independent_exploration),
+            top_cells: self.top_cells.or(cheap.top_cells),
+            exploration_cells: self.exploration_cells.or(cheap.exploration_cells),
+            chosen_move_temperature_early: self
+                .chosen_move_temperature_early
+                .unwrap_or(cheap.chosen_move_temperature_early),
+            chosen_move_temperature: self
+                .chosen_move_temperature
+                .unwrap_or(cheap.chosen_move_temperature),
+            chosen_move_temperature_halflife: self
+                .chosen_move_temperature_halflife
+                .unwrap_or(cheap.chosen_move_temperature_halflife),
+            ..cheap.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -64,6 +101,9 @@ impl SelfplayConfig {
                 || !(0.0 < policy.probability && policy.probability <= 1.0))
         {
             return Err("policy search requires a search engine, cheap simulations >= 32, policy simulations >= cheap simulations, and probability in (0,1]".into());
+        }
+        if let Some(policy) = &self.policy_search {
+            policy.search_config(&self.search).validate()?;
         }
         if self.search.bootstrap_avoid_eyes && !matches!(self.engine, Engine::Mcts) {
             return Err("bootstrap eye guidance requires --engine mcts".into());
@@ -162,11 +202,11 @@ impl GameMetadata {
                     true,
                     self.opponent.is_some(),
                 ))
-                .then_some(RootNoiseComment {
-                    domain: "coarse-placement-cells-expensive-only-v1",
-                    total_concentration: crate::inference::root_noise::TOTAL_CONCENTRATION,
-                    mixing_weight: crate::inference::root_noise::MIXING_WEIGHT,
-                }),
+            .then_some(RootNoiseComment {
+                domain: "coarse-placement-cells-expensive-only-v1",
+                total_concentration: crate::inference::root_noise::TOTAL_CONCENTRATION,
+                mixing_weight: crate::inference::root_noise::MIXING_WEIGHT,
+            }),
             model: self.model.as_deref(),
             profile: self.profile.as_ref(),
             opponent: self.opponent.as_deref(),
@@ -493,11 +533,12 @@ fn generate_inner<const PROFILE: bool>(
             && config
                 .policy_search
                 .is_none_or(|policy| cap_rng.random_bool(policy.probability));
-        let temperature = config.search.move_temperature(policies.len(), board.size());
-        let mut search_config = config.search.clone();
-        if train_policy && let Some(policy) = config.policy_search {
-            search_config.simulations = policy.simulations;
-        }
+        let search_config = if train_policy && let Some(policy) = config.policy_search {
+            policy.search_config(&config.search)
+        } else {
+            config.search.clone()
+        };
+        let temperature = search_config.move_temperature(policies.len(), board.size());
         let (next, policy) = if random_turn {
             let candidate = random_move::<PROFILE>(
                 &game,
@@ -671,7 +712,11 @@ mod tests {
 
     #[test]
     fn noise_is_only_for_expensive_training_moves() {
-        let policy = PolicySearchConfig { simulations: 64, probability: 0.25 };
+        let policy = PolicySearchConfig {
+            simulations: 64,
+            probability: 0.25,
+            ..Default::default()
+        };
         assert!(expensive_root_noise(Some(&policy), true, false));
         assert!(!expensive_root_noise(Some(&policy), false, false));
         assert!(!expensive_root_noise(Some(&policy), true, true));
@@ -1186,11 +1231,17 @@ mod tests {
         }
         struct NoisyCounter(usize);
         impl Evaluator for NoisyCounter {
-            fn model_id(&self) -> &str { "pass-only" }
+            fn model_id(&self) -> &str {
+                "pass-only"
+            }
             fn evaluate(&mut self, game: &Game) -> Result<crate::inference::Evaluation, String> {
                 PassOnly.evaluate(game)
             }
-            fn evaluate_noisy_root(&mut self, game: &Game, _: u64) -> Result<crate::inference::Evaluation, String> {
+            fn evaluate_noisy_root(
+                &mut self,
+                game: &Game,
+                _: u64,
+            ) -> Result<crate::inference::Evaluation, String> {
                 self.0 += 1;
                 self.evaluate(game)
             }
@@ -1200,21 +1251,32 @@ mod tests {
         config.policy_search = Some(PolicySearchConfig {
             simulations: 256,
             probability: 0.25,
+            ..Default::default()
         });
         let mut counts = [0; 2];
         for seed in 0..16 {
             let mut tracker = NoisyCounter(0);
             let record =
                 generate_neural(Board::new(9).unwrap(), &config, seed, &mut tracker).unwrap();
-            assert_eq!(tracker.0, record.metadata.policy_training.iter().filter(|&&x| x).count());
+            assert_eq!(
+                tracker.0,
+                record
+                    .metadata
+                    .policy_training
+                    .iter()
+                    .filter(|&&x| x)
+                    .count()
+            );
             let again =
                 generate_neural(Board::new(9).unwrap(), &config, seed, &mut PassOnly).unwrap();
             assert_eq!(record.sgf, again.sgf);
             let loaded = crate::replay::ReplayGame::load(&record.sgf).unwrap();
             let info = loaded.info(4).unwrap();
             assert!(info.labeled);
-            assert_eq!(info.root_comment.as_ref().unwrap()["root_noise"]["domain"],
-                "coarse-placement-cells-expensive-only-v1");
+            assert_eq!(
+                info.root_comment.as_ref().unwrap()["root_noise"]["domain"],
+                "coarse-placement-cells-expensive-only-v1"
+            );
             assert_eq!(info.eligible_plies, vec![0, 1]);
             assert_eq!(
                 info.root_comment.as_ref().unwrap()["policy_search"]["simulations"],
@@ -1253,7 +1315,83 @@ mod tests {
             config.policy_search = Some(PolicySearchConfig {
                 simulations: expensive,
                 probability,
+                ..Default::default()
             });
+            assert!(config.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn policy_overrides_are_validated_and_do_not_mutate_cheap_settings() {
+        let mut config = config(Engine::Neural);
+        config.search.simulations = 100;
+        config.search.independent_exploration = 0.1;
+        config.search.top_cells = Some(32);
+        config.search.exploration_cells = Some(8);
+        config.search.chosen_move_temperature_early = 0.5;
+        config.search.chosen_move_temperature = 0.1;
+        let policy = PolicySearchConfig {
+            simulations: 500,
+            probability: 0.25,
+            independent_exploration: Some(0.25),
+            top_cells: Some(32),
+            exploration_cells: Some(16),
+            chosen_move_temperature_early: Some(0.75),
+            chosen_move_temperature: Some(0.15),
+            chosen_move_temperature_halflife: Some(19.0),
+        };
+        config.policy_search = Some(policy);
+        config.validate().unwrap();
+        let expensive = policy.search_config(&config.search);
+        assert_eq!(expensive.simulations, 500);
+        assert_eq!(expensive.independent_exploration, 0.25);
+        assert_eq!(expensive.top_cells, Some(32));
+        assert_eq!(expensive.exploration_cells, Some(16));
+        assert_eq!(expensive.move_temperature(0, 19), 0.75);
+        assert_eq!(config.search.move_temperature(0, 19), 0.5);
+        assert_eq!(config.search.exploration_cells, Some(8));
+        assert_eq!(expensive.cpuct, config.search.cpuct);
+        assert_eq!(expensive.widening, config.search.widening);
+        // Missing overrides retain the historical single-profile behavior.
+        let inherited = PolicySearchConfig {
+            simulations: 500,
+            ..Default::default()
+        }
+        .search_config(&config.search);
+        assert_eq!(inherited.independent_exploration, 0.1);
+        assert_eq!(inherited.exploration_cells, Some(8));
+        assert_eq!(inherited.move_temperature(0, 19), 0.5);
+        for invalid in [
+            PolicySearchConfig {
+                independent_exploration: Some(0.0),
+                ..policy
+            },
+            PolicySearchConfig {
+                independent_exploration: Some(f64::NAN),
+                ..policy
+            },
+            PolicySearchConfig {
+                independent_exploration: Some(1.1),
+                ..policy
+            },
+            PolicySearchConfig {
+                top_cells: Some(0),
+                ..policy
+            },
+            PolicySearchConfig {
+                chosen_move_temperature: Some(-1.0),
+                ..policy
+            },
+            PolicySearchConfig {
+                chosen_move_temperature_early: Some(f64::INFINITY),
+                ..policy
+            },
+            PolicySearchConfig {
+                chosen_move_temperature_halflife: Some(0.0),
+                ..policy
+            },
+        ] {
+            config.policy_search = Some(invalid);
             assert!(config.validate().is_err());
         }
     }

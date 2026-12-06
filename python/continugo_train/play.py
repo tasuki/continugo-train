@@ -72,7 +72,7 @@ def main():
     subprocess.run(["mise", "run", "build"], cwd=frontend, check=True)
     command = [str(ROOT / "target/release/play"), "--model", str(args.model.resolve()),
                "--device", args.device, "--ort-library", str(library)]
-    config = SelfplayConfig(simulations=args.simulations)
+    config = SelfplayConfig(simulations=args.simulations, independent_exploration=0.5)
     command += arguments(config.evaluation_search() | {
         name: getattr(config, name)
         for name in ("inference_threads", "feature_threads", "cache_positions")

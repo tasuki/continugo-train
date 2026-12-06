@@ -82,7 +82,9 @@ which placements are legal. Cell spacing follows the configured feature density.
 A cheap learned head scores every cell. Inference selects top-ranked cells plus
 pseudorandom remaining cells, configurable with training/export architecture
 options `--top-cells` and `--exploration-cells` (both positive; see
-[cell-count defaults](constants.md)). Exploration uses
+[cell-count defaults](constants.md)). Self-play has independent runtime overrides
+for cheap and expensive searches; these do not change the exported model.
+Exploration uses
 the game's search RNG seed and position, independent of batching/cache order.
 Thus different games can explore different cells even at the same opening.
 

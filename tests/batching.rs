@@ -82,6 +82,79 @@ fn arena_shares_models_and_drains_both_pipelines() {
     assert_eq!(error, "output failed");
 }
 
+#[test]
+#[ignore = "requires CONTINUGO_TEST_MODEL and ORT_DYLIB_PATH; run by Python inference tests"]
+fn per_search_cells_share_contexts_but_not_policy_selection() {
+    let model = PathBuf::from(std::env::var_os("CONTINUGO_TEST_MODEL").unwrap());
+    let device = if std::env::var("CONTINUGO_TEST_DEVICE").as_deref() == Ok("cuda") {
+        InferenceDevice::Cuda
+    } else {
+        InferenceDevice::Cpu
+    };
+    let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
+    evaluator.configure_features(2, 64).unwrap();
+    let game = Game::new(Board::new(9).unwrap());
+    let mut expected = Vec::new();
+    for (noise, exploration) in [(false, 8), (true, 16)] {
+        let before = evaluator.stats.selected_cells;
+        expected.push(
+            evaluator
+                .evaluate_search(&game, 17, noise, Some(32), Some(exploration))
+                .unwrap(),
+        );
+        assert_eq!(
+            evaluator.stats.selected_cells - before,
+            (32 + exploration) as u64
+        );
+    }
+    assert_eq!(evaluator.stats.encoder_positions, 1);
+    let clean = evaluator
+        .evaluate_search(&game, 17, false, Some(32), Some(8))
+        .unwrap();
+    assert_eq!(clean.logits, expected[0].logits);
+    let (worker, client) = BatchingWorker::new(
+        evaluator,
+        BatchingConfig {
+            max_batch: 2,
+            max_wait: Duration::from_millis(2),
+        },
+        4,
+    )
+    .unwrap();
+    let barrier = Barrier::new(3);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| worker.run());
+        let mut handles = Vec::new();
+        for (noise, exploration) in [(false, 8), (true, 16)] {
+            let mut client = client.clone();
+            let game = &game;
+            let barrier = &barrier;
+            handles.push(scope.spawn(move || {
+                barrier.wait();
+                client
+                    .evaluate_search(game, 17, noise, Some(32), Some(exploration))
+                    .unwrap()
+            }));
+        }
+        drop(client);
+        barrier.wait();
+        for (handle, expected) in handles.into_iter().zip(expected) {
+            let actual = handle.join().unwrap();
+            assert_eq!(actual.legal, expected.legal);
+            for (&a, &b) in actual.logits.iter().zip(&expected.logits) {
+                if a.is_finite() {
+                    close(f64::from(a), f64::from(b));
+                } else {
+                    assert_eq!(a, b);
+                }
+            }
+        }
+        let stats = worker.join().unwrap();
+        assert_eq!(stats.encoder_positions, 1);
+        assert_eq!(stats.requests, 2);
+    });
+}
+
 fn close(a: f64, b: f64) {
     assert!((a - b).abs() <= 1e-5 * (1.0 + a.abs()), "{a} != {b}");
 }
@@ -197,8 +270,14 @@ fn native_batch_parity_and_worker_lifecycle() {
     assert_eq!(noisy.legal, noisy_repeat.legal);
     assert_eq!(noisy.logits, noisy_repeat.logits);
     assert_ne!(noisy.logits, seeded.logits);
-    close(f64::from(noisy.logits[1_000_000]), f64::from(seeded.logits[1_000_000]));
-    assert_ne!(noisy.logits, evaluator.evaluate_noisy_root(&games[0], 42).unwrap().logits);
+    close(
+        f64::from(noisy.logits[1_000_000]),
+        f64::from(seeded.logits[1_000_000]),
+    );
+    assert_ne!(
+        noisy.logits,
+        evaluator.evaluate_noisy_root(&games[0], 42).unwrap().logits
+    );
     // Noise never contaminates cached logits or triggers another encoder pass.
     let clean = evaluator.evaluate_seeded(&games[0], 17).unwrap();
     assert_eq!(clean.logits, seeded.logits);
@@ -289,11 +368,17 @@ fn native_batch_parity_and_worker_lifecycle() {
         let actual_noise = client.evaluate_noisy_root(&games[0], 17).unwrap();
         assert_eq!(actual_noise.legal, noisy.legal);
         for (&a, &b) in actual_noise.logits.iter().zip(&noisy.logits) {
-            if a.is_finite() { close(f64::from(a), f64::from(b)); }
-            else { assert_eq!(a, b); }
+            if a.is_finite() {
+                close(f64::from(a), f64::from(b));
+            } else {
+                assert_eq!(a, b);
+            }
         }
         // A subsequent clean request remains clean on the same batched worker.
-        assert_eq!(client.evaluate_seeded(&games[0], 17).unwrap().legal, seeded.legal);
+        assert_eq!(
+            client.evaluate_seeded(&games[0], 17).unwrap().legal,
+            seeded.legal
+        );
         let mut handles = Vec::new();
         for game in [&games[2], &games[3]] {
             let mut client = client.clone();

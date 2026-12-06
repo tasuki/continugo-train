@@ -235,8 +235,11 @@ Expanded nodes select top-ranked coarse cells plus exploratory cells (see
 inside them for schema-5/6/7 models. Only
 those proposals receive exact legality/features. Legacy schema-4 models and
 `infer --complete-cells` analyze complete selected cells. Cells do not overlap. Exploration is seeded from each tree's RNG, so opening coverage can
-vary across games without depending on queue/batch order. Both budgets are pinned
-in model configuration (`--top-cells`, `--exploration-cells` at training/export).
+vary across games without depending on queue/batch order. Model configuration
+(`--top-cells`, `--exploration-cells` at training/export) supplies inference defaults.
+Self-play overrides them per query: cheap searches use 32 top + 8 exploratory cells,
+expensive searches 32 + 16. The tier applies to roots and descendants, independently
+of cached encoder contexts; evaluation retains model defaults.
 Expensive policy-training self-play roots apply
 [coarse-cell Dirichlet noise](constants.md#search-effort-and-action-selection)
 before cell selection and use those same weights for placement priors. Pass mass,

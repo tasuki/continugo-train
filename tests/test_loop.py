@@ -81,7 +81,13 @@ class FakeJobs:
                     and float(value("policy_search_probability")) > 0):
                 probability = float(value("policy_search_probability"))
                 full = int(value("policy_simulations"))
-                root["policy_search"] = {"simulations": full, "probability": probability}
+                root["policy_search"] = {
+                    "simulations": full, "probability": probability,
+                    **{name.removeprefix("policy_"): type(default)(value(name))
+                       for name, default in loop.LoopConfig().policy_settings().items()
+                       if name not in {"policy_simulations", "policy_search_probability"}
+                       and "--" + name.replace("_", "-") in command},
+                }
                 nodes = []
                 for ply, (color, coordinate) in enumerate(
                     (("B", f"d{letter}d{letter}"), ("W", ""), ("B", ""))
@@ -307,7 +313,7 @@ class LoopTests(LoopHarness):
         self.assertEqual(
             (defaults.chosen_move_temperature_early, defaults.chosen_move_temperature,
              defaults.chosen_move_temperature_halflife),
-            (0.75, 0.15, 19.0),
+            (0.5, 0.1, 19.0),
         )
         output = self.root / "temperatures"
         self.run_loop(output, extra=[
@@ -384,6 +390,54 @@ class LoopTests(LoopHarness):
         self.assertIn("--no-feature-cache", generation)
         saved = loop.load_training(output / state["iterations"][0]["checkpoint"]["path"])
         self.assertEqual(saved["options"]["feature_cache"], "off")
+
+    def test_tier_overrides_are_forwarded_validated_and_frozen(self):
+        output = self.root / "tier-overrides"
+        state = self.run_loop(output, extra=[
+            "--simulations", "32", "--policy-search-probability", "0.25",
+            "--top-cells", "24", "--exploration-cells", "6",
+            "--policy-top-cells", "40", "--policy-exploration-cells", "12",
+            "--policy-independent-exploration", "0.2",
+            "--policy-chosen-move-temperature-early", "0.6",
+            "--policy-chosen-move-temperature", "0.12",
+            "--policy-chosen-move-temperature-halflife", "25",
+        ])
+        generation = next(c for c in self.jobs.calls if "--engine" in c)
+        config = loop.LoopConfig(**state["config"])
+        for name, value in config.policy_settings().items():
+            self.assertEqual(generation[generation.index("--" + name.replace("_", "-")) + 1], str(value))
+        self.run_loop(output, resume=True)
+        with self.assertRaisesRegex(ValueError, "conflicting override"):
+            self.run_loop(output, resume=True, extra=["--policy-independent-exploration", "0.3"])
+        for name, bad in [
+            ("policy_independent_exploration", 0), ("policy_independent_exploration", 1.1),
+            ("policy_independent_exploration", float("nan")),
+            ("policy_chosen_move_temperature", -1),
+            ("policy_chosen_move_temperature_early", float("inf")),
+            ("policy_chosen_move_temperature_halflife", 0),
+            ("top_cells", 0), ("exploration_cells", -1), ("policy_top_cells", 0),
+            ("policy_exploration_cells", -1),
+        ]:
+            with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                loop.LoopConfig(**{name: bad}).validate()
+        loop.LoopConfig(exploration_cells=0, policy_exploration_cells=0).validate()
+
+    def test_old_loop_missing_tier_overrides_preserves_shared_profile(self):
+        output = self.root / "legacy-tiers"
+        self.run_loop(output)
+        state = torch.load(output / "loop.pt", weights_only=True)
+        names = ["top_cells", "exploration_cells", *(
+            name for name in loop.LoopConfig().policy_settings()
+            if name not in {"policy_simulations", "policy_search_probability"}
+        )]
+        for name in names:
+            del state["config"][name]
+        atomic_checkpoint(output / "loop.pt", state)
+        restored = self.run_loop(output, resume=True)
+        self.assertTrue(all(restored["config"][name] is None for name in names))
+        config = loop.LoopConfig(**restored["config"])
+        self.assertNotIn("top_cells", config.search())
+        self.assertEqual(config.policy_search(), None)  # harness uses fixed-budget play
 
     def test_old_loop_missing_policy_settings_stays_fixed_budget(self):
         output = self.root / "legacy-caps"

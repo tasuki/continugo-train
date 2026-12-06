@@ -107,6 +107,14 @@ the cheap and expensive search budgets and their mixture; see
 The cap is sampled before search from a separate per-game seeded RNG, independent
 of position evaluation, search RNG consumption and worker scheduling.
 
+Cheap and expensive searches also have separate exploration and move-temperature
+profiles. Defaults are uniform proposal fractions **0.10 / 0.25**, top + exploratory
+cells **32+8 / 32+16**, and early → late move temperatures **0.50 → 0.10 / 0.75 → 0.15**
+(half-life 19 for both). Cheap settings use the unprefixed search/temperature/cell
+flags; expensive settings use matching `--policy-...` flags. These heuristic defaults
+were adopted without benchmarks. Old resumed campaigns retain their shared settings
+and exported model cell budgets; all settings remain frozen on resume.
+
 Expensive neural self-play roots also receive
 [coarse-cell Dirichlet noise](constants.md#search-effort-and-action-selection);
 cheap moves remain noise-free. Existing frozen campaign binaries need an explicit
