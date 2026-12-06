@@ -274,6 +274,7 @@ struct Node {
     // Placement importance p(a)/q(a); pass keeps its separate policy stratum.
     importance: f64,
     is_root: bool,
+    root_noise: bool,
     useless_move_penalty: Option<useless_move::UselessMovePenalty>,
     // Cached on insertion; never backed up into value evidence.
     useless_move_cost: f64,
@@ -294,6 +295,7 @@ impl Node {
             neural: None,
             importance: 0.0,
             is_root: false,
+            root_noise: false,
             useless_move_penalty: None,
             useless_move_cost: 0.0,
         }
@@ -305,7 +307,12 @@ impl Node {
         config: &SearchConfig,
         rng: &mut impl Rng,
     ) -> Result<f64, String> {
-        let evaluation = evaluator.evaluate_seeded(&self.game, rng.random())?;
+        let seed = rng.random();
+        let evaluation = if self.is_root && self.root_noise {
+            evaluator.evaluate_noisy_root(&self.game, seed)?
+        } else {
+            evaluator.evaluate_seeded(&self.game, seed)?
+        };
         let value = LeafEstimate {
             value: evaluation.value,
             score: evaluation.score,
@@ -671,6 +678,18 @@ pub fn search_neural(
     evaluator: &mut dyn Evaluator,
     rng: &mut impl Rng,
 ) -> Result<SearchResult, String> {
+    search_neural_selfplay(game, config, evaluator, rng, false)
+}
+
+/// The self-play caller alone opts expensive policy-training roots into noise.
+/// Ordinary search (arena, browser, diagnostics) always uses the noise-free API.
+pub(crate) fn search_neural_selfplay(
+    game: &Game,
+    config: &SearchConfig,
+    evaluator: &mut dyn Evaluator,
+    rng: &mut impl Rng,
+    root_noise: bool,
+) -> Result<SearchResult, String> {
     config.validate()?;
     if game.is_finished() {
         return Err("Cannot search a finished game".into());
@@ -680,6 +699,7 @@ pub fn search_neural(
     }
     let mut root = Node::new(game.clone(), rng);
     root.is_root = true;
+    root.root_noise = root_noise;
     let value = root.evaluate_neural(evaluator, config, rng)?;
     // In rollout mode the network supplies policy only, never leaf values.
     root.update_estimate(config.rollout.is_none().then_some(value.into()));
@@ -930,6 +950,43 @@ mod tests {
             "search should favor the immediate win"
         );
         assert!(search(&terminal.game, &config, &mut rng).is_err());
+    }
+
+    #[test]
+    fn root_noise_never_reaches_descendants_or_ordinary_search() {
+        struct Tracking {
+            base: FixedEvaluator,
+            noisy: usize,
+            root: Game,
+        }
+        impl Evaluator for Tracking {
+            fn evaluate(&mut self, game: &Game) -> Result<Evaluation, String> {
+                let mut evaluation = self.base.evaluate(game)?;
+                for index in [500_500, 700_700] {
+                    if Action::from_index(index as u32).unwrap().apply(game).is_err() {
+                        evaluation.legal[index] = 0;
+                        evaluation.logits[index] = f32::NEG_INFINITY;
+                    }
+                }
+                Ok(evaluation)
+            }
+            fn evaluate_noisy_root(&mut self, game: &Game, _: u64) -> Result<Evaluation, String> {
+                assert_eq!(*game, self.root);
+                self.noisy += 1;
+                self.evaluate(game)
+            }
+            fn model_id(&self) -> &str { "tracking" }
+        }
+        let game = Game::new(continugo_rules::Board::new(9).unwrap());
+        let config = SearchConfig { simulations: 8, ..SearchConfig::default() };
+        let mut evaluator = Tracking { base: FixedEvaluator { calls: 0 }, noisy: 0, root: game.clone() };
+        let mut rng = StdRng::seed_from_u64(42);
+        search_neural_selfplay(&game, &config, &mut evaluator, &mut rng, true).unwrap();
+        assert_eq!(evaluator.noisy, 1);
+        assert!(evaluator.base.calls > 1);
+        search_neural(&game, &config, &mut evaluator, &mut rng).unwrap();
+        search_neural_selfplay(&game, &config, &mut evaluator, &mut rng, false).unwrap();
+        assert_eq!(evaluator.noisy, 1);
     }
 
     struct FixedEvaluator {

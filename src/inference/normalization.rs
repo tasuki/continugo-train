@@ -4,9 +4,20 @@
 //! Work in log space so tiny selected-cell or placement mass does not underflow.
 
 pub(super) fn cell_log_probs(cells: &[f32], pass: f32, nonempty: &[bool]) -> (Vec<f64>, f64) {
+    cell_log_probs_with_weights(cells, pass, nonempty, cells)
+}
+
+/// Separate original stratum masses from possibly noisy conditional cell weights.
+pub(super) fn cell_log_probs_with_weights(
+    cells: &[f32],
+    pass: f32,
+    nonempty: &[bool],
+    weights: &[f32],
+) -> (Vec<f64>, f64) {
     assert_eq!(cells.len(), nonempty.len());
+    assert_eq!(cells.len(), weights.len());
     let mut probabilities = vec![f64::NEG_INFINITY; cells.len()];
-    let selected_max = cells
+    let selected_max = weights
         .iter()
         .zip(nonempty)
         .filter(|(_, legal)| **legal)
@@ -28,14 +39,14 @@ pub(super) fn cell_log_probs(cells: &[f32], pass: f32, nonempty: &[bool]) -> (Ve
     // from one. Placements keep finite log mass even when pass rounds to 1.
     let placement_logp = cell_max - maximum + cell_sum.ln() - log_denominator;
     let pass_logp = f64::from(pass) - maximum - log_denominator;
-    let selected_logsum = cells
+    let selected_logsum = weights
         .iter()
         .zip(nonempty)
         .filter(|(_, legal)| **legal)
         .map(|(&score, _)| (f64::from(score) - selected_max).exp())
         .sum::<f64>()
         .ln();
-    for ((probability, &score), &legal) in probabilities.iter_mut().zip(cells).zip(nonempty) {
+    for ((probability, &score), &legal) in probabilities.iter_mut().zip(weights).zip(nonempty) {
         if legal {
             *probability = placement_logp + f64::from(score) - selected_max - selected_logsum;
         }
@@ -89,6 +100,25 @@ mod tests {
         assert!(logpass.is_finite());
         assert!(logp[0] < -1900.0);
         close(logpass.exp(), 1.0);
+    }
+
+    #[test]
+    fn noisy_cell_weights_change_odds_without_changing_pass_mass() {
+        let cells = [1.0, -2.0, 4.0];
+        let weights = super::super::root_noise::cell_weights(&cells, 17);
+        for nonempty in [[true, true, true], [true, false, true], [false, true, false]] {
+            let (_, original_pass) = cell_log_probs(&cells, 2.0, &nonempty);
+            let (noisy, pass) = cell_log_probs_with_weights(&cells, 2.0, &nonempty, &weights);
+            close(pass, original_pass);
+            close(noisy.iter().map(|x| x.exp()).sum::<f64>() + pass.exp(), 1.0);
+            if nonempty[0] && nonempty[2] {
+                close(noisy[0] - noisy[2], f64::from(weights[0]) - f64::from(weights[2]));
+                assert!((noisy[0] - noisy[2] + 3.0).abs() > 0.01);
+            }
+        }
+        let (noisy, pass) = cell_log_probs_with_weights(&cells, 2.0, &[false; 3], &weights);
+        assert_eq!(pass, 0.0);
+        assert!(noisy.iter().all(|p| *p == f64::NEG_INFINITY));
     }
 
     #[test]

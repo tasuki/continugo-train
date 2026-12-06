@@ -107,6 +107,11 @@ the cheap and expensive search budgets and their mixture; see
 The cap is sampled before search from a separate per-game seeded RNG, independent
 of position evaluation, search RNG consumption and worker scheduling.
 
+Expensive neural self-play roots also receive
+[coarse-cell Dirichlet noise](constants.md#search-effort-and-action-selection);
+cheap moves remain noise-free. Existing frozen campaign binaries need an explicit
+runtime upgrade or fork to adopt it.
+
 Only expensive positions contribute policy cross-entropy. Cheap positions retain
 outcome, final-score and ownership supervision, subject to sampling caps and natural
 completion. SGFs retain real visits and a per-move `train_policy` mask; adoption

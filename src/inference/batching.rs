@@ -28,6 +28,7 @@ struct Request {
     game: Game,
     policy: bool,
     seed: u64,
+    root_noise: bool,
     submitted: Instant,
     reply: SyncSender<Result<InferenceOutput, String>>,
 }
@@ -38,13 +39,20 @@ pub struct BatchingClient {
     name: String,
 }
 impl BatchingClient {
-    fn query(&self, game: &Game, policy: bool, seed: u64) -> Result<InferenceOutput, String> {
+    fn query(
+        &self,
+        game: &Game,
+        policy: bool,
+        seed: u64,
+        root_noise: bool,
+    ) -> Result<InferenceOutput, String> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.sender
             .send(Request {
                 game: game.clone(),
                 policy,
                 seed,
+                root_noise,
                 submitted: Instant::now(),
                 reply,
             })
@@ -62,7 +70,7 @@ impl Evaluator for BatchingClient {
         &self.name
     }
     fn estimate(&mut self, game: &Game) -> Result<LeafEstimate, String> {
-        match self.query(game, false, 0)? {
+        match self.query(game, false, 0, false)? {
             InferenceOutput::Value(v) => Ok(v),
             _ => Err("wrong inference reply kind".into()),
         }
@@ -71,7 +79,13 @@ impl Evaluator for BatchingClient {
         self.evaluate_seeded(game, 0)
     }
     fn evaluate_seeded(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
-        match self.query(game, true, seed)? {
+        match self.query(game, true, seed, false)? {
+            InferenceOutput::Policy(v) => Ok(v),
+            _ => Err("wrong inference reply kind".into()),
+        }
+    }
+    fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
+        match self.query(game, true, seed, true)? {
             InferenceOutput::Policy(v) => Ok(v),
             _ => Err("wrong inference reply kind".into()),
         }
@@ -285,7 +299,7 @@ impl BatchingWorker {
         }
         let queries: Vec<_> = policies
             .iter()
-            .map(|(r, c)| (&r.game, c.clone(), r.seed))
+            .map(|(r, c)| (&r.game, c.clone(), r.seed, r.root_noise))
             .collect();
         match evaluator.policies(&queries) {
             Ok(results) => {

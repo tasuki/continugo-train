@@ -5,7 +5,7 @@ use crate::features::{FeatureExtractor, resolution};
 use continugo_rules::{COORDINATE_ACTIONS, Game};
 use ort::value::Tensor;
 use rayon::prelude::*;
-use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc, time::Instant};
 
 pub const MAX_BATCH: usize = 32;
 
@@ -78,7 +78,7 @@ impl OnnxEvaluator {
             .iter()
             .zip(&contexts)
             .filter(|(q, _)| q.1)
-            .map(|(q, c)| (q.0, Arc::clone(c), 0))
+            .map(|(q, c)| (q.0, Arc::clone(c), 0, false))
             .collect();
         let mut evaluations = self
             .policies(&policies)
@@ -329,14 +329,14 @@ impl OnnxEvaluator {
 
     pub(super) fn policies(
         &mut self,
-        queries: &[(&Game, Arc<Context>, u64)],
+        queries: &[(&Game, Arc<Context>, u64, bool)],
     ) -> Result<Vec<Evaluation>, Error> {
         if queries.len() > MAX_BATCH {
             return Err("inference batch exceeds 32 positions".into());
         }
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut result: Vec<Option<Evaluation>> = (0..queries.len()).map(|_| None).collect();
-        for (i, (_, context, _)) in queries.iter().enumerate() {
+        for (i, (_, context, _, _)) in queries.iter().enumerate() {
             groups.entry(context.resolution).or_default().push(i);
         }
         for (size, indices) in groups {
@@ -355,12 +355,24 @@ impl OnnxEvaluator {
                 .iter()
                 .flat_map(|&i| queries[i].1.spatial.iter().copied())
                 .collect();
-            let actions: Vec<_> = indices
+            // Noise is per request, never stored in the shared encoder cache.
+            let cell_weights: Vec<Cow<'_, [f32]>> = indices
                 .iter()
                 .map(|&i| {
+                    if queries[i].3 {
+                        Cow::Owned(super::root_noise::cell_weights(&queries[i].1.cells, queries[i].2))
+                    } else {
+                        Cow::Borrowed(queries[i].1.cells.as_slice())
+                    }
+                })
+                .collect();
+            let actions: Vec<_> = indices
+                .iter()
+                .enumerate()
+                .map(|(row, &i)| {
                     let selected = super::proposals::select(
                         queries[i].0,
-                        &queries[i].1.cells,
+                        &cell_weights[row],
                         self.metadata.config.top_cells,
                         self.metadata.config.exploration_cells,
                         queries[i].2,
@@ -492,8 +504,16 @@ impl OnnxEvaluator {
                     }
                 }
                 let nonempty: Vec<_> = sums.iter().map(|&sum| sum > 0.0).collect();
-                let (cell_logp, pass_logp) =
-                    super::normalization::cell_log_probs(&context.cells, context.pass, &nonempty);
+                let (cell_logp, pass_logp) = if queries[i].3 {
+                    super::normalization::cell_log_probs_with_weights(
+                        &context.cells,
+                        context.pass,
+                        &nonempty,
+                        &cell_weights[row],
+                    )
+                } else {
+                    super::normalization::cell_log_probs(&context.cells, context.pass, &nonempty)
+                };
                 let evaluation = result[i].as_mut().unwrap();
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
                     if score.is_finite() {

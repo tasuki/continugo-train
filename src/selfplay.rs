@@ -15,7 +15,7 @@ use crate::{
     action::random_move,
     inference::{Evaluator, LeafEstimate},
     profile::{GameProfile, MoveProfile},
-    search::{SearchConfig, Visit, color_sign, rollout::RolloutStats, search, search_neural},
+    search::{SearchConfig, Visit, color_sign, rollout::RolloutStats, search, search_neural_selfplay},
 };
 use continugo_analysis::GeometricAvailability;
 use continugo_rules::{Board, Color, Game, Play, Stone, sgf, territory};
@@ -107,6 +107,8 @@ struct GameComment<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     policy_search: Option<&'a PolicySearchConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    root_noise: Option<RootNoiseComment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<&'a GameProfile>,
@@ -116,6 +118,13 @@ struct GameComment<'a> {
     evaluation: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rollout_stats: Option<&'a RolloutStats>,
+}
+
+#[derive(Serialize)]
+struct RootNoiseComment {
+    domain: &'static str,
+    total_concentration: f64,
+    mixing_weight: f64,
 }
 
 /// Move temperatures are self-play settings, not part of evaluation protocols.
@@ -147,6 +156,17 @@ impl GameMetadata {
                 evaluation: self.opponent.is_some(),
             }),
             policy_search: self.config.policy_search.as_ref(),
+            root_noise: (matches!(self.config.engine, Engine::Neural)
+                && expensive_root_noise(
+                    self.config.policy_search.as_ref(),
+                    true,
+                    self.opponent.is_some(),
+                ))
+                .then_some(RootNoiseComment {
+                    domain: "coarse-placement-cells-expensive-only-v1",
+                    total_concentration: crate::inference::root_noise::TOTAL_CONCENTRATION,
+                    mixing_weight: crate::inference::root_noise::MIXING_WEIGHT,
+                }),
             model: self.model.as_deref(),
             profile: self.profile.as_ref(),
             opponent: self.opponent.as_deref(),
@@ -376,6 +396,15 @@ pub fn generate_unguided_reference_match(
     generate_inner::<false>(board, config, seed, None, None, Some(reference_color))
 }
 
+/// Fixed-budget/bootstrap play has no expensive policy-search tier.
+fn expensive_root_noise(
+    policy_search: Option<&PolicySearchConfig>,
+    train_policy: bool,
+    evaluation: bool,
+) -> bool {
+    policy_search.is_some() && train_policy && !evaluation
+}
+
 fn generate_inner<const PROFILE: bool>(
     board: Board,
     config: &SelfplayConfig,
@@ -495,7 +524,7 @@ fn generate_inner<const PROFILE: bool>(
                     (action.apply(&game)?, Some(result.policy))
                 }
                 Engine::Neural => {
-                    let result = search_neural(
+                    let result = search_neural_selfplay(
                         &game,
                         &search_config,
                         if opponent.is_some() && game.on_move() == Color::White {
@@ -504,6 +533,11 @@ fn generate_inner<const PROFILE: bool>(
                             evaluator.as_deref_mut().expect("validated evaluator")
                         },
                         &mut rng,
+                        expensive_root_noise(
+                            config.policy_search.as_ref(),
+                            train_policy,
+                            evaluation_game,
+                        ),
                     )?;
                     rollout_stats.merge(&result.rollout_stats);
                     let action = if evaluation_game {
@@ -634,6 +668,15 @@ fn generate_inner<const PROFILE: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_is_only_for_expensive_training_moves() {
+        let policy = PolicySearchConfig { simulations: 64, probability: 0.25 };
+        assert!(expensive_root_noise(Some(&policy), true, false));
+        assert!(!expensive_root_noise(Some(&policy), false, false));
+        assert!(!expensive_root_noise(Some(&policy), true, true));
+        assert!(!expensive_root_noise(None, true, false));
+    }
 
     #[test]
     fn policy_comments_use_sgf_pairs_sorted_by_visits_without_changing_search_order() {
@@ -1141,6 +1184,17 @@ mod tests {
                 })
             }
         }
+        struct NoisyCounter(usize);
+        impl Evaluator for NoisyCounter {
+            fn model_id(&self) -> &str { "pass-only" }
+            fn evaluate(&mut self, game: &Game) -> Result<crate::inference::Evaluation, String> {
+                PassOnly.evaluate(game)
+            }
+            fn evaluate_noisy_root(&mut self, game: &Game, _: u64) -> Result<crate::inference::Evaluation, String> {
+                self.0 += 1;
+                self.evaluate(game)
+            }
+        }
         let mut config = config(Engine::Neural);
         config.search.simulations = 32;
         config.policy_search = Some(PolicySearchConfig {
@@ -1149,14 +1203,18 @@ mod tests {
         });
         let mut counts = [0; 2];
         for seed in 0..16 {
+            let mut tracker = NoisyCounter(0);
             let record =
-                generate_neural(Board::new(9).unwrap(), &config, seed, &mut PassOnly).unwrap();
+                generate_neural(Board::new(9).unwrap(), &config, seed, &mut tracker).unwrap();
+            assert_eq!(tracker.0, record.metadata.policy_training.iter().filter(|&&x| x).count());
             let again =
                 generate_neural(Board::new(9).unwrap(), &config, seed, &mut PassOnly).unwrap();
             assert_eq!(record.sgf, again.sgf);
             let loaded = crate::replay::ReplayGame::load(&record.sgf).unwrap();
             let info = loaded.info(4).unwrap();
             assert!(info.labeled);
+            assert_eq!(info.root_comment.as_ref().unwrap()["root_noise"]["domain"],
+                "coarse-placement-cells-expensive-only-v1");
             assert_eq!(info.eligible_plies, vec![0, 1]);
             assert_eq!(
                 info.root_comment.as_ref().unwrap()["policy_search"]["simulations"],

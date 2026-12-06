@@ -15,6 +15,7 @@ continugo-analysis = { path = "../continugo/backend/analysis" }
 continugo-rating = { path = "../continugo/backend/rating" }
 clap = { version = "4", features = ["derive"] }
 rand = "0.9"
+rand_distr = "0.5"
 rayon = "1.11"
 mimalloc = { version = "0.1", default-features = false }
 serde = { version = "1", features = ["derive"] }

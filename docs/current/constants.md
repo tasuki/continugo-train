@@ -79,7 +79,8 @@ not filename, comments, seed or player name.
 
 Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 [search](../../src/search.rs), [self-play](../../src/selfplay.rs),
-[optional rollouts](../../src/search/rollout.rs). See [inference](inference.md).
+[optional rollouts](../../src/search/rollout.rs),
+[coarse root noise](../../src/inference/root_noise.rs). See [inference](inference.md).
 
 | Setting | Default |
 |---|---:|
@@ -91,6 +92,8 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | Progressive-widening coefficient / exponent | 3.0 / 0.5 |
 | `proposal_attempts` | 128 |
 | Independent placement exploration fraction | 0.5 |
+| Expensive self-play root Dirichlet total concentration | 11; per finite coarse cell `alpha = total / K` |
+| Root Dirichlet mixing weight | 0.25 |
 | Score fraction `score_weight` | 0.5 |
 | Neural useless-move penalty `useless_move_penalty_points` | 0.5 board points; 0 disables |
 | Bootstrap eye avoidance | Off; unguided MCTS opt-in only |
@@ -112,6 +115,17 @@ These are choices, with the following formulas and constraints:
   Placement proposals use `q = epsilon*uniform + (1-epsilon)*policy`, with
   `epsilon=0.5`, and importance weights `policy/q`. Their stratum retains the
   full placement probability; pass retains its own mass. `epsilon` must be in `(0,1]`.
+- Coarse root noise applies only to expensive, policy-training neural self-play
+  moves while randomized policy-search budgets are enabled. Cheap moves,
+  fixed-budget play (`p=0`), bootstrap MCTS and evaluation stay noise-free.
+  Draw symmetric Dirichlet noise over all finite coarse placement cells before
+  top/exploratory cell selection; mix conditional placement probabilities as
+  `(1-weight)*policy + weight*noise`. Use the same mixed weights for cell selection
+  and search priors. Pass retains its original global mass; within-cell scoring is
+  unchanged. Total concentration is board-size-independent. A query-seeded RNG
+  stream keeps noise reproducible independently of batching and cached contexts.
+  SGF root metadata records the noise contract and constants. Frozen campaign
+  binaries must be explicitly upgraded or forked to use this behavior.
 - Search utility: `(1-score_weight)*outcome + score_weight*E[f(points)]`, where
   `f(p)=p/100`. Convert normalized mean to points using `SZ²`; the scale is
   board-independent. Uncertainty does not affect the linear expectation.

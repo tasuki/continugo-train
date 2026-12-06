@@ -7,6 +7,7 @@ pub mod batching;
 mod cache;
 mod normalization;
 mod proposals;
+pub(crate) mod root_noise;
 pub use batch::InferenceOutput;
 use cache::ContextCache;
 
@@ -145,6 +146,11 @@ pub trait Evaluator {
     /// without depending on inference queue order. Test evaluators may ignore it.
     fn evaluate_seeded(&mut self, game: &Game, _seed: u64) -> Result<Evaluation, String> {
         self.evaluate(game)
+    }
+    /// Expensive self-play roots may perturb coarse cells before selection.
+    /// Non-coarse test evaluators retain their ordinary seeded behavior.
+    fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
+        self.evaluate_seeded(game, seed)
     }
     fn model_id(&self) -> &str;
     fn network_name(&self) -> &str {
@@ -514,15 +520,10 @@ impl Evaluator for OnnxEvaluator {
         }
     }
     fn evaluate_seeded(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
-        let context = self
-            .contexts(&[game])
-            .map_err(|e| format!("ONNX contexts: {e}"))?
-            .pop()
-            .unwrap();
-        self.policies(&[(game, context, seed)])
-            .map_err(|e| format!("ONNX policies: {e}"))?
-            .pop()
-            .ok_or_else(|| "missing policy".into())
+        self.evaluate_policy(game, seed, false)
+    }
+    fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
+        self.evaluate_policy(game, seed, true)
     }
     fn model_id(&self) -> &str {
         &self.metadata.checkpoint_sha256
@@ -538,5 +539,24 @@ impl Evaluator for OnnxEvaluator {
             InferenceOutput::Value(value) => Ok(value),
             InferenceOutput::Policy(_) => unreachable!(),
         }
+    }
+}
+
+impl OnnxEvaluator {
+    fn evaluate_policy(
+        &mut self,
+        game: &Game,
+        seed: u64,
+        root_noise: bool,
+    ) -> Result<Evaluation, String> {
+        let context = self
+            .contexts(&[game])
+            .map_err(|e| format!("ONNX contexts: {e}"))?
+            .pop()
+            .unwrap();
+        self.policies(&[(game, context, seed, root_noise)])
+            .map_err(|e| format!("ONNX policies: {e}"))?
+            .pop()
+            .ok_or_else(|| "missing policy".into())
     }
 }

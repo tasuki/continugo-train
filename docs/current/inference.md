@@ -237,6 +237,10 @@ those proposals receive exact legality/features. Legacy schema-4 models and
 `infer --complete-cells` analyze complete selected cells. Cells do not overlap. Exploration is seeded from each tree's RNG, so opening coverage can
 vary across games without depending on queue/batch order. Both budgets are pinned
 in model configuration (`--top-cells`, `--exploration-cells` at training/export).
+Expensive policy-training self-play roots apply
+[coarse-cell Dirichlet noise](constants.md#search-effort-and-action-selection)
+before cell selection and use those same weights for placement priors. Pass mass,
+within-cell scores, cheap moves, descendants and evaluation are unchanged.
 
 Pass retains its global coarse probability. Selected nonempty cells share the
 entire remaining placement mass, proportional to coarse cell weights and exact

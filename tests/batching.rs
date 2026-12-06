@@ -191,6 +191,18 @@ fn native_batch_parity_and_worker_lifecycle() {
     let repeat = evaluator.evaluate_seeded(&games[0], 17).unwrap();
     assert_eq!(seeded.legal, repeat.legal);
     assert_eq!(seeded.logits, repeat.logits);
+    let before_noise = evaluator.stats.encoder_positions;
+    let noisy = evaluator.evaluate_noisy_root(&games[0], 17).unwrap();
+    let noisy_repeat = evaluator.evaluate_noisy_root(&games[0], 17).unwrap();
+    assert_eq!(noisy.legal, noisy_repeat.legal);
+    assert_eq!(noisy.logits, noisy_repeat.logits);
+    assert_ne!(noisy.logits, seeded.logits);
+    close(f64::from(noisy.logits[1_000_000]), f64::from(seeded.logits[1_000_000]));
+    assert_ne!(noisy.logits, evaluator.evaluate_noisy_root(&games[0], 42).unwrap().logits);
+    // Noise never contaminates cached logits or triggers another encoder pass.
+    let clean = evaluator.evaluate_seeded(&games[0], 17).unwrap();
+    assert_eq!(clean.logits, seeded.logits);
+    assert_eq!(before_noise, evaluator.stats.encoder_positions);
     let before = evaluator.stats.encoder_positions;
     let cached = evaluator
         .evaluate_batch(&[(&games[0], false), (&games[1], false)])
@@ -274,6 +286,14 @@ fn native_batch_parity_and_worker_lifecycle() {
                 assert_eq!(a, b);
             }
         }
+        let actual_noise = client.evaluate_noisy_root(&games[0], 17).unwrap();
+        assert_eq!(actual_noise.legal, noisy.legal);
+        for (&a, &b) in actual_noise.logits.iter().zip(&noisy.logits) {
+            if a.is_finite() { close(f64::from(a), f64::from(b)); }
+            else { assert_eq!(a, b); }
+        }
+        // A subsequent clean request remains clean on the same batched worker.
+        assert_eq!(client.evaluate_seeded(&games[0], 17).unwrap().legal, seeded.legal);
         let mut handles = Vec::new();
         for game in [&games[2], &games[3]] {
             let mut client = client.clone();
@@ -294,9 +314,9 @@ fn native_batch_parity_and_worker_lifecycle() {
     });
     assert_eq!(stats.encoder_max_batch, 2);
     assert_eq!(stats.scorer_max_batch, 2);
-    assert_eq!(stats.calls, 3);
-    assert_eq!(stats.requests, 6);
-    assert_eq!(stats.cache_hits, 2);
+    assert_eq!(stats.calls, 5);
+    assert_eq!(stats.requests, 8);
+    assert_eq!(stats.cache_hits, 4);
 
     // The bounded pipeline splits four slots into batches of at most two.
     // Duplicate requests must share CPU preparation/encoding within each batch
