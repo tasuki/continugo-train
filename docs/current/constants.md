@@ -55,8 +55,8 @@ Sources: [`LoopConfig`](../../python/continugo_train/loop.py),
 | Setting | Current value / rule | Kind |
 |---|---|---|
 | Supported training board equivalents | Integers 9–19 inclusive | Limit |
-| Default sizes | `9,13,19` | Choice |
-| `size_weights` / `DEFAULT_SIZE_WEIGHTS` | `9:1,13:0,19:0`: 100% / 0% / 0%, size 9 only | Choice |
+| Default sizes | `9,11,13,15,17,19` | Choice |
+| `size_weights` / `DEFAULT_SIZE_WEIGHTS` | `9:1,11:1,13:1,15:1,17:1,19:1`: equal weights across six sizes | Choice |
 | Weight bounds | Integer 0–1000; zero excludes a size; unspecified sizes have weight 1 | Limit / rule |
 | Weighted cycle | Smooth weighted round-robin after GCD reduction; default `[9]`; maximum 4096 entries | Rule / limit |
 | `uniform` | Literal supplied size cycle; disables position-quota downsampling | Choice |

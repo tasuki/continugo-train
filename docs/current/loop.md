@@ -172,10 +172,12 @@ appear in a checkpoint. The selected corpus must contain both splits. Truncation
 each generation round needs a completed policy-labeled game. Rust validates moves,
 policy, score and job/model identity. See [training](training.md).
 
-Default `--sizes 9,13,19 --size-weights 9:1,13:0,19:0` uses **size 9 only** for
-generation, window selection and training/validation samples.
-The former 40%/40%/20% mix (`9:2,13:2,19:1`) remains an explicit option and a
-commented-out default in source. `samples_by_size` reports actual counts.
+Default `--sizes 9,11,13,15,17,19` uses ascending board order with equal weights:
+`--size-weights 9:1,11:1,13:1,15:1,17:1,19:1`. These weights apply to generation,
+window selection and training/validation sampling. Generation scheduling and
+training sampling policy are separate settings; use cg13's explicit
+`--size-schedule iteration --size-sampling available` recipe for its round-robin
+self-play and availability-capped training mixture. `samples_by_size` reports actual counts.
 `uniform` restores literal cycling; zero weights exclude a size. Explicitly
 selecting a different size also requires a positive weight for it.
 

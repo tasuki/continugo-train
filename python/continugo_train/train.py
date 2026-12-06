@@ -564,7 +564,7 @@ def train(args):
         args.data_positions = generated["data_positions"]
     restored_options = dict(saved["options"]) if saved is not None else {}
     # Old fixed-corpus checkpoints retain their original exhaustive ordering.
-    # New jobs/warm-starts use the current size-9-only default unless explicitly set.
+    # New jobs/warm-starts use the current board-mixture default unless explicitly set.
     if resuming and "size_weights" not in restored_options:
         restored_options["size_weights"] = "uniform"
     if resuming and "augmentation" not in restored_options:

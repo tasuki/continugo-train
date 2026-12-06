@@ -22,11 +22,11 @@ from .memory import GpuMemorySampler
 from .model import NetworkConfig, PolicyValueNet
 from .paths import ROOT, new_run_directory
 from .runtime import inference_environment
-from .sampling import DEFAULT_SIZES
 from .selfplay import SelfplayConfig
 from .train import Options, feature_spec, run_phase
 
-SIZES = DEFAULT_SIZES
+# Fixed diagnostic cohort, independent of campaign generation defaults.
+SIZES = (9, 13, 19)
 
 
 def sha256(path):

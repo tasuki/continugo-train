@@ -88,7 +88,7 @@ resuming a newer one restores its saved setting.
 
 ### Availability-capped mixtures and GPU microbatches
 
-The defaults below remain unchanged for historical/new size-9 recipes. Mixed-board
+Historical saved recipes retain their sampling settings. Mixed-board
 campaigns can opt into `--size-sampling available` with explicit `--size-weights`.
 This allocates `--positions-per-epoch` across positive-weight sizes, caps each share
 by its available positions, and redistributes shortfalls to sizes with spare data.
@@ -121,11 +121,12 @@ splitting is not numerically equivalent to a single larger forward pass even
 though loss denominators and optimizer cadence are preserved. This setting is
 frozen on strict resume. See [cg13's recipe](mixed-boards.md).
 
-### Board mixture: size 9 only
+### Board mixture: six equal-weight sizes
 
-New training/warm-start runs default to `--size-weights 9:1,13:0,19:0`: **100% size
-9**, excluding sizes 13 and 19. The former 40%/40%/20% mix
-(`9:2,13:2,19:1`) remains commented out in source and can be explicitly selected.
+New training/warm-start runs default to
+`--size-weights 9:1,11:1,13:1,15:1,17:1,19:1`, matching cg13's six equal-weight
+board sizes. Generation defaults to ascending order `9,11,13,15,17,19`. The old size-9-only
+mixture remains available explicitly; changing defaults does not rewrite saved runs.
 Weights control **actual positions**, not just loss multipliers. Surplus
 positions are downsampled without replacement before extracting selected-cell
 features, and homogeneous batches follow the weighted schedule. There are no
@@ -133,7 +134,8 @@ extra loss multipliers, duplicate synthetic samples or conditional action softma
 This legacy `--size-sampling downsample` policy is distinct from the optional
 availability-capped policy above.
 
-The default cycle is just `[9]`; the former mixed cycle is `9,13,19,9,13`.
+The default weights give equal position shares across the available configured
+sizes, subject to the selected sampling policy.
 For explicit mixtures, very small budgets round; unavailable sizes
 renormalize and tiny buckets retain coverage where possible. Zero weight excludes
 a size, and unlisted supported sizes have weight one. At least one positive-weight
@@ -146,7 +148,8 @@ can revisit a worker's game snapshot more often than contiguous uniform loading;
 worker queues remain bounded. `uniform` retains the original exhaustive ordering
 and dense shuffle-buffer behavior. Strict resume freezes this sampling option;
 legacy checkpoints without it restore `uniform`, rather than silently changing an
-old experiment. Warm-start/new runs use `9:1,13:0,19:0` unless otherwise specified.
+old experiment. Warm-start/new runs use the six-size equal-weight mixture unless
+otherwise specified.
 
 **Random SGFs have no MCTS policy labels.** They are not silently assigned played-
 move targets. The joint policy/value trainer uses only positions with

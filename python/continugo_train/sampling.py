@@ -3,8 +3,8 @@
 import math
 from collections import Counter
 
-DEFAULT_SIZES = (9, 13, 19)
-DEFAULT_SIZE_WEIGHTS = "9:1,13:0,19:0"
+DEFAULT_SIZES = (9, 11, 13, 15, 17, 19)
+DEFAULT_SIZE_WEIGHTS = "9:1,11:1,13:1,15:1,17:1,19:1"
 
 
 def parse_weights(text):

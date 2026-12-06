@@ -13,6 +13,18 @@ from continugo_train.train import Options
 
 
 class LoopOptionTests(unittest.TestCase):
+    def test_default_board_mixture_enables_all_six_sizes(self):
+        from continugo_train.sampling import DEFAULT_SIZES, parse_weights
+        from continugo_train.selfplay import SelfplayConfig
+
+        expected = (9, 11, 13, 15, 17, 19)
+        self.assertEqual(DEFAULT_SIZES, expected)
+        self.assertEqual(LoopConfig().sizes, expected)
+        weights = dict.fromkeys(expected, 1)
+        self.assertEqual(parse_weights(LoopConfig().size_weights), weights)
+        self.assertEqual(parse_weights(Options().size_weights), weights)
+        self.assertEqual(SelfplayConfig().native_settings()["sizes"], "9,11,13,15,17,19")
+
     def test_model_store_has_no_implicit_lineage(self):
         self.assertIsNone(LoopConfig().model_store)
         with self.assertRaisesRegex(ValueError, "--model-store is required"):
