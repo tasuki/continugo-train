@@ -270,15 +270,41 @@ fn native_batch_parity_and_worker_lifecycle() {
     assert_eq!(noisy.legal, noisy_repeat.legal);
     assert_eq!(noisy.logits, noisy_repeat.logits);
     assert_ne!(noisy.logits, seeded.logits);
-    close(
-        f64::from(noisy.logits[1_000_000]),
-        f64::from(seeded.logits[1_000_000]),
-    );
-    assert_ne!(
-        noisy.logits,
-        evaluator.evaluate_noisy_root(&games[0], 42).unwrap().logits
-    );
-    // Noise never contaminates cached logits or triggers another encoder pass.
+    // For shared candidates in one cell, coarse weights/noise cancel:
+    // fine conditional log odds must be divided by the root temperature.
+    let resolution = continugo_train::features::resolution(
+        games[0].board().diameter(),
+        evaluator.samples_per_diameter(),
+    )
+    .unwrap();
+    let temperature = 1.1
+        + 0.15 * 0.5_f64.powf(games[0].record().len() as f64 / f64::from(games[0].board().size()));
+    let mut first = vec![None; resolution * resolution];
+    let mut pairs = 0;
+    for id in 0..1_000_000 {
+        if seeded.logits[id].is_finite() && noisy.logits[id].is_finite() {
+            let cell = continugo_train::cells::cell(id as u32, resolution);
+            if let Some(previous) = first[cell] {
+                close(
+                    f64::from(noisy.logits[id]) - f64::from(noisy.logits[previous]),
+                    (f64::from(seeded.logits[id]) - f64::from(seeded.logits[previous]))
+                        / temperature,
+                );
+                pairs += 1;
+            } else {
+                first[cell] = Some(id);
+            }
+        }
+    }
+    assert!(pairs > 0);
+    // Root temperature includes pass; placement-only noise and candidate
+    // selection must preserve that tempered global pass probability.
+    assert_ne!(noisy.logits[1_000_000], seeded.logits[1_000_000]);
+    let other_noise = evaluator.evaluate_noisy_root(&games[0], 42).unwrap();
+    assert_eq!(noisy.logits[1_000_000], other_noise.logits[1_000_000]);
+    assert_ne!(noisy.logits, other_noise.logits);
+    // Neither temperature nor noise contaminates cached logits or triggers
+    // another encoder pass (ordinary roots/descendants/evaluation use this path).
     let clean = evaluator.evaluate_seeded(&games[0], 17).unwrap();
     assert_eq!(clean.logits, seeded.logits);
     assert_eq!(before_noise, evaluator.stats.encoder_positions);

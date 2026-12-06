@@ -125,11 +125,31 @@ These are choices, with the following formulas and constraints:
   Draw symmetric Dirichlet noise over all finite coarse placement cells before
   top/exploratory cell selection; mix conditional placement probabilities as
   `(1-weight)*policy + weight*noise`. Use the same mixed weights for cell selection
-  and search priors. Pass retains its original global mass; within-cell scoring is
-  unchanged. Total concentration is board-size-independent. A query-seeded RNG
+  and search priors. Pass retains its tempered global mass; noise does not alter
+  within-cell scoring. Total concentration is board-size-independent. A query-seeded RNG
   stream keeps noise reproducible independently of batching and cached contexts.
   SGF root metadata records the noise contract and constants. Frozen campaign
   binaries must be explicitly upgraded or forked to use this behavior.
+- Root policy temperature (distinct from move-selection temperature) applies only
+  to the same expensive neural self-play roots as noise. With `m` individual moves
+  already played and square board width `B`, `T = 1.1 + 0.15 * 2**(-m/B)`:
+  early **1.25**, late **1.1**, half-life **19** scaled by `B/19`.
+  Divide coarse-cell and pass logits by `T` jointly, and fine logits by `T`
+  within each cell. Apply coarse temperature before Dirichlet mixing and before
+  candidate selection; use those same mixed weights for cell priors. Candidate
+  pruning preserves the tempered pass/placement split. This is hierarchical
+  tempering, not exact tempering of the full joint action distribution (which
+  would require fine normalizers for unselected cells). It never modifies cached
+  encoder outputs. Cheap/fixed-budget searches, descendants, bootstrap and rated
+  evaluation remain unchanged; visit targets and move-selection schedules are
+  not directly transformed. SGF metadata records `root_policy_temperature`.
+  Verified against KataGo commit
+  [`52df93b`](https://github.com/lightvector/KataGo/tree/52df93bffb4d8937a2abfeafa17a152ba6a5dd01):
+  `cpp/configs/training/selfplay1.cfg` sets 1.25/1.1 and half-life 19;
+  `cpp/search/searchhelpers.cpp` (`maybeAddPolicyNoiseAndTemp`, `interpolateEarly`)
+  tempers the flat policy including pass before noise. KataGo shares its
+  move-selection half-life parameter; our root-policy half-life stays fixed at
+  19 independently of move-selection overrides.
 - Search utility: `(1-score_weight)*outcome + score_weight*E[f(points)]`, where
   `f(p)=p/100`. Convert normalized mean to points using `SZ²`; the scale is
   board-independent. Uncertainty does not affect the linear expectation.

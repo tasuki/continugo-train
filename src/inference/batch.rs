@@ -365,17 +365,47 @@ impl OnnxEvaluator {
                 .iter()
                 .flat_map(|&i| queries[i].1.spatial.iter().copied())
                 .collect();
-            // Noise is per request, never stored in the shared encoder cache.
-            let cell_weights: Vec<Cow<'_, [f32]>> = indices
+            // Root temperature and noise are per request, never cached. The
+            // existing expensive-root flag gates both; all other queries use T=1.
+            let temperatures: Vec<_> = indices
                 .iter()
                 .map(|&i| {
                     if queries[i].3 {
-                        Cow::Owned(super::root_noise::cell_weights(
-                            &queries[i].1.cells,
-                            queries[i].2,
-                        ))
+                        super::root_temperature::schedule(
+                            queries[i].0.record().len(),
+                            queries[i].0.board().size(),
+                        )
                     } else {
+                        1.0
+                    }
+                })
+                .collect();
+            let coarse: Vec<Cow<'_, [f32]>> = indices
+                .iter()
+                .enumerate()
+                .map(|(row, &i)| {
+                    if temperatures[row] == 1.0 {
                         Cow::Borrowed(queries[i].1.cells.as_slice())
+                    } else {
+                        Cow::Owned(
+                            queries[i]
+                                .1
+                                .cells
+                                .iter()
+                                .map(|&x| super::root_temperature::logit(x, temperatures[row]))
+                                .collect(),
+                        )
+                    }
+                })
+                .collect();
+            let cell_weights: Vec<Cow<'_, [f32]>> = indices
+                .iter()
+                .enumerate()
+                .map(|(row, &i)| {
+                    if queries[i].3 {
+                        Cow::Owned(super::root_noise::cell_weights(&coarse[row], queries[i].2))
+                    } else {
+                        Cow::Borrowed(coarse[row].as_ref())
                     }
                 })
                 .collect();
@@ -494,7 +524,10 @@ impl OnnxEvaluator {
                 for (row, (&i, moves)) in indices.iter().zip(&moves).enumerate() {
                     for j in 0..moves.legal.len() {
                         if moves.legal[j] != 0 {
-                            raw[row][start + j] = scores[row * width + j];
+                            raw[row][start + j] = super::root_temperature::logit(
+                                scores[row * width + j],
+                                temperatures[row],
+                            );
                             result[i].as_mut().unwrap().legal
                                 [actions[row][start + j].index() as usize] = 1;
                         }
@@ -521,8 +554,8 @@ impl OnnxEvaluator {
                 let nonempty: Vec<_> = sums.iter().map(|&sum| sum > 0.0).collect();
                 let (cell_logp, pass_logp) = if queries[i].3 {
                     super::normalization::cell_log_probs_with_weights(
-                        &context.cells,
-                        context.pass,
+                        &coarse[row],
+                        super::root_temperature::logit(context.pass, temperatures[row]),
                         &nonempty,
                         &cell_weights[row],
                     )

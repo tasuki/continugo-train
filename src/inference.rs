@@ -8,6 +8,7 @@ mod cache;
 mod normalization;
 mod proposals;
 pub(crate) mod root_noise;
+pub(crate) mod root_temperature;
 pub use batch::InferenceOutput;
 use cache::ContextCache;
 
@@ -147,7 +148,8 @@ pub trait Evaluator {
     fn evaluate_seeded(&mut self, game: &Game, _seed: u64) -> Result<Evaluation, String> {
         self.evaluate(game)
     }
-    /// Expensive self-play roots may perturb coarse cells before selection.
+    /// Expensive self-play roots temper the hierarchical policy, then perturb
+    /// coarse cells with noise before selection.
     /// Non-coarse test evaluators retain their ordinary seeded behavior.
     fn evaluate_noisy_root(&mut self, game: &Game, seed: u64) -> Result<Evaluation, String> {
         self.evaluate_seeded(game, seed)

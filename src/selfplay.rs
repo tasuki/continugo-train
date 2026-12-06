@@ -149,6 +149,8 @@ struct GameComment<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     root_noise: Option<RootNoiseComment>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    root_policy_temperature: Option<RootTemperatureComment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<&'a GameProfile>,
@@ -165,6 +167,14 @@ struct RootNoiseComment {
     domain: &'static str,
     total_concentration: f64,
     mixing_weight: f64,
+}
+
+#[derive(Serialize)]
+struct RootTemperatureComment {
+    domain: &'static str,
+    early: f64,
+    late: f64,
+    halflife: f64,
 }
 
 /// Move temperatures are self-play settings, not part of evaluation protocols.
@@ -189,6 +199,12 @@ impl Serialize for SearchComment<'_> {
 
 impl GameMetadata {
     fn comment(&self) -> GameComment<'_> {
+        let noisy_roots = matches!(self.config.engine, Engine::Neural)
+            && expensive_root_noise(
+                self.config.policy_search.as_ref(),
+                true,
+                self.opponent.is_some(),
+            );
         GameComment {
             seed: self.seed,
             search: (!matches!(self.config.engine, Engine::Random)).then_some(SearchComment {
@@ -196,16 +212,16 @@ impl GameMetadata {
                 evaluation: self.opponent.is_some(),
             }),
             policy_search: self.config.policy_search.as_ref(),
-            root_noise: (matches!(self.config.engine, Engine::Neural)
-                && expensive_root_noise(
-                    self.config.policy_search.as_ref(),
-                    true,
-                    self.opponent.is_some(),
-                ))
-            .then_some(RootNoiseComment {
+            root_noise: noisy_roots.then_some(RootNoiseComment {
                 domain: "coarse-placement-cells-expensive-only-v1",
                 total_concentration: crate::inference::root_noise::TOTAL_CONCENTRATION,
                 mixing_weight: crate::inference::root_noise::MIXING_WEIGHT,
+            }),
+            root_policy_temperature: noisy_roots.then_some(RootTemperatureComment {
+                domain: "hierarchical-coarse-pass-and-fine-before-noise-expensive-only-v1",
+                early: crate::inference::root_temperature::EARLY,
+                late: crate::inference::root_temperature::LATE,
+                halflife: crate::inference::root_temperature::HALFLIFE,
             }),
             model: self.model.as_deref(),
             profile: self.profile.as_ref(),
@@ -1276,6 +1292,14 @@ mod tests {
             assert_eq!(
                 info.root_comment.as_ref().unwrap()["root_noise"]["domain"],
                 "coarse-placement-cells-expensive-only-v1"
+            );
+            let temperature = &info.root_comment.as_ref().unwrap()["root_policy_temperature"];
+            assert_eq!(temperature["early"], 1.25);
+            assert_eq!(temperature["late"], 1.1);
+            assert_eq!(temperature["halflife"], 19.0);
+            assert_eq!(
+                temperature["domain"],
+                "hierarchical-coarse-pass-and-fine-before-noise-expensive-only-v1"
             );
             assert_eq!(info.eligible_plies, vec![0, 1]);
             assert_eq!(
