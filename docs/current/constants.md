@@ -92,6 +92,7 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | `proposal_attempts` | 128 |
 | Independent placement exploration fraction | 0.5 |
 | Score fraction `score_weight` | 0.5 |
+| Neural useless-move penalty `useless_move_penalty_points` | 0.5 board points; 0 disables |
 | Bootstrap eye avoidance | Off; unguided MCTS opt-in only |
 | Rollout move cap / pass probability | 512 / `1/32` |
 
@@ -257,7 +258,7 @@ after per-game caps. `uniform` bypasses this quota reduction.
 | Weight decay | `1e-4` |
 | Gradient-norm clip | `5.0`; 0 disables clipping |
 | Policy CE / outcome MSE coefficients | 1 / 1 |
-| Final-score MSE coefficient | `score_loss_weight=0.5` |
+| Final-score Gaussian NLL coefficient | `score_loss_weight=0.5` |
 | Ownership MSE coefficient | `ownership_loss_weight=0.5` |
 | Ownership pixel weights | Control-volume area / 1,000,000; sum to 1, not uniform pixel counts |
 | Outcome targets | Win `+1`; loss **or jigo** `-1` (`jigo-loss-v1`) |
@@ -334,7 +335,7 @@ inputs, are in [features.md](features.md), not duplicated here.
 | `value_hidden` (shared outcome/score) | 64 |
 | `value_channels` (shared spatial value/ownership) | 32 |
 | Exact scorer `chunk_size` | 65,536 coordinates |
-| `top_cells` / `exploration_cells` | 32 / 8 |
+| `top_cells` / `exploration_cells` | 32 / 16 |
 | `value_activation` | `leaky_relu`, slope 0.1; `relu` is supported |
 
 Fresh models use pre-activation residual blocks (`residual_activation="pre"`):
@@ -378,8 +379,8 @@ Sources: [geometry proposals](../../src/geometry_proposals.rs),
 | Random reservation | `slots = min(free_coordinates, clamp(budget//4, 2, 4))`; up to `4*slots` sampling attempts |
 | Source bits | Extend 1, Join 2, Hug 4, Capture 16, Random (`COVERAGE`) 32; Hug also carries Extend |
 
-Top-cell selection uses the model's 32 top + 8 distinct exploratory cells by
-default, capped by grid availability. Geometry operates only in their union;
+Top-cell selection uses the model's top-ranked and distinct exploratory cell
+budgets listed above, capped by grid availability. Geometry operates only in their union;
 multiple groups/regions can overflow the soft budget. Only the shortlist gets
 exact move features. Full coarse pass mass is preserved; placement mass is
 redistributed over selected nonempty cells, with a local legal softmax. With no

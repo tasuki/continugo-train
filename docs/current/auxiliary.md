@@ -74,11 +74,11 @@ coexist with a negative expected margin because of occasional large losses.
 
 ```
 score_NLL = mean(log(sigma) + 0.5*((final_margin - score_mean)/sigma)**2)
-loss = policy_CE + outcome_MSE + 0.5*score_NLL + 0.5*ownership_MSE
+loss = policy_CE + outcome_MSE + score_loss_weight*score_NLL + ownership_loss_weight*ownership_MSE
 ```
 
 `--score-loss-weight` and `--ownership-loss-weight` configure the last two factors
-and are saved in training options. Both fresh-training defaults are **0.5**.
+and are saved in training options; see [objective defaults](constants.md#optimizer-and-objective).
 Per the user's instruction, cg9 keeps its inherited score coefficient **1.0** and
 ownership coefficient **0.25**. For identical errors, cg9 gives score loss twice
 and ownership loss half the influence of the new defaults. These ratios describe
@@ -86,7 +86,7 @@ the individual loss terms and their gradients, not the total loss/gradient.
 The score coefficient now weights Gaussian NLL rather than MSE, so inherited
 coefficients are not directly comparable. NLL omits its constant and may be negative.
 Targets and predictions keep the same normalized scale. This is independent of
-search's `score_weight=0.5` below; raw loss scales and shared-trunk gradient
+search's `score_weight` below; raw loss scales and shared-trunk gradient
 interactions matter, so no coefficient is automatically better.
 
 Ownership MSE is weighted by physical cell
@@ -111,11 +111,11 @@ loss or geometry calculation inside search. Existing weights only need re-export
 ```
 score_utility = score_mean * board_size**2 / 100  # expected margin in points / 100
 utility = (1 - score_weight)*outcome + score_weight*score_utility
-score_weight = 0.5  # default; 1 = score utility only, 0 = outcome only
+# score_weight: 1 = score utility only, 0 = outcome only
 ```
 
 Outcome is `P(win)-P(loss)`, with draws contributing zero, not raw win probability.
-At the default, outcome and expected score utility have equal coefficients. Displayed win
+See [search settings](constants.md#search-effort-and-action-selection) for the default blend. Displayed win
 percentage is an affine transform of outcome, not a number directly averaged with
 raw SGF points. Neural leaves, root initialization, completed rollouts and exact
 terminal backups share this utility and side-to-move sign flips.
@@ -130,7 +130,7 @@ Weights must be finite and in [0,1]. The scale is fixed at 100 board points per
 score utility unit, independent of board size and raster resolution. Each point
 contributes 0.01 score utility at every margin. There is no clipping, saturation
 or dynamic centering; combined utility can exceed [-1,1]. Losing by 100 rather
-than 50 costs 0.5 score utility (0.25 at the default blend), on every board size.
+than 50 costs 0.5 score utility before blending, on every board size.
 
 The linear expectation uses the mean exactly, regardless of uncertainty; no
 Gaussian integration is needed. The uncertainty head remains trained and exposed

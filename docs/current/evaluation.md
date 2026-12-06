@@ -3,8 +3,8 @@
 Training saves models; the **one shared evaluator** rates them independently.
 For this campaign only **cg5 rounds 1–100** are included. cg1–4 are not imported.
 
-Ordinary arena/rated games default to fixed **komi 7** for both colour-swapped games
-and write root `KM[7]`. Explicit cross-lineage comparisons may choose another fixed
+Ordinary arena/rated games use [fixed rated komi](constants.md#coordinates-and-inputs)
+for both colour-swapped games and record it in root `KM`. Explicit cross-lineage comparisons may choose another fixed
 komi (see below). Training variation never applies to ratings. Historical results
 remain unchanged; the frozen arena binary hash distinguishes the new scoring
 protocol. See [komi](komi.md).
@@ -91,11 +91,11 @@ Match reports contain counts, scores and truncation bounds, not a generic
 requirements above decide challenge continuation and champion replacement.
 Historical reports remain evidence; legacy `acceptance_rate` config is ignored.
 
-All neural turns use **128 simulations** by default, including random calibration
-and historical matches. The random bot is direct random play, not MCTS. This budget
-is half cg5's expensive policy-training budget of 256. Evaluation never randomizes
-its search budget. New shared evaluators cap both neural matches and direct-random
-reference matches at **1024 moves**. Existing evaluators retain their frozen caps.
+All neural turns use the [fixed evaluation search budget](constants.md#search-effort-and-action-selection),
+including random calibration and historical matches. The random bot is direct random
+play, not MCTS. Evaluation never randomizes its search budget. New shared evaluators
+use the [evaluation move caps](constants.md#6-evaluation-champions-and-ratings)
+for both neural and direct-random reference matches. Existing evaluators retain their frozen caps.
 A cap is a safety limit, **not** a forced-scoring rule.
 
 Draws and truncations are **non-wins for promotion**. The denominators stay 10 and

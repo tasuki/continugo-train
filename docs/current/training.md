@@ -19,8 +19,8 @@ occupancy, three recent-move location markers (enemy, friendly, enemy), connecte
 group size, per-group liberty area, liberty-center/footprint unions and borders.
 Nine exact fields include binary `splits_friendly_region`; legality is a separate
 mask. Two global scalars add raster width and side-to-move-relative komi.
-Self-play defaults to half-point Gaussian komi around 7 (σ=2, capped 0–14);
-`--komi-stddev 0` fixes it. Rated games use 7. See [komi](komi.md).
+Self-play uses randomized komi; `--komi-stddev 0` fixes it. Rated games use fixed
+komi. See [komi semantics](komi.md) and [current settings](constants.md#coordinates-and-inputs).
 Start a fresh checkpoint and regenerate derived caches. Schemas 4/5/6 keep
 their original inference/viewer contracts, not resume/warm-start compatibility.
 See the [feature contract](features.md#schema-7-contract). Training starts only
@@ -49,13 +49,12 @@ directory rather than allocating a new one. `--device auto` chooses CUDA when av
 otherwise CPU; `--device cpu` forces CPU. Inspect options with
 `mise run train -- --help`. Architecture options include `--channels`, `--blocks`, `--policy-hidden`,
 `--value-channels`, `--value-hidden`, `--gpool-every`, `--gpool-channels`, and
-`--chunk-size`. Defaults are the 64-channel/8-block network with 16 global-context
-channels in every third residual block, 32 shared value spatial channels and
-64 shared dense units. These widths default only for fresh networks; checkpoint-based
-runs retain their saved architecture. `--gpool-every 0` disables trunk global pooling. Models
-require the `global-pooling-v1` trunk contract; start fresh training. Other defaults
-are SGD lr 0.01 / momentum 0.9 / weight decay 1e-4, gradient norm clipping at 5,
-batch size 64, and six feature workers. Execution is FP32 eager;
+`--chunk-size`. See [architecture defaults](constants.md#architecture-choices-for-a-new-model),
+[optimizer settings](constants.md#optimizer-and-objective) and
+[sampling and worker budgets](constants.md#how-much-of-the-selected-corpus-is-used).
+Architecture defaults apply only to fresh networks; checkpoint-based runs retain
+their saved architecture. `--gpool-every 0` disables trunk global pooling. Models
+require the `global-pooling-v1` trunk contract; start fresh training. Execution is FP32 eager;
 memory use depends on batch size, feature buffers, and resolution. `--workers`
 remains configurable; checkpoint-based runs retain saved worker settings unless
 explicitly overridden.
@@ -68,8 +67,9 @@ subset each training epoch. `--validation-positions-per-game` chooses a fixed
 seeded subset per held-out game. `--positions-per-epoch` uniformly samples a
 global budget of training position references without replacement, before loading
 features; sampling is seeded and refreshes each epoch. Zero (the standalone
-default) disables it, and smaller pools are exhausted. The self-play loop defaults
-to 65,536 positions per epoch, independently of its larger eligible replay window.
+default) disables it, and smaller pools are exhausted. The self-play loop uses a
+[per-epoch position budget](constants.md#how-much-of-the-selected-corpus-is-used),
+independently of its larger eligible replay window.
 Validation is never capped by this option. `--steps-per-epoch` additionally caps
 optimizer batches; otherwise an epoch exhausts the sampled stream. Final partial
 batches are retained.
@@ -263,8 +263,8 @@ early epoch termination closes readers and reaps Rust processes.
 The current policy format is `cells-v1`, recorded in checkpoint feature metadata
 and both ONNX graphs. Old dense-policy checkpoints/bundles are incompatible:
 start a fresh training run and export new models. Validated old SGF training data
-can still be used. `--top-cells` (default 32) and `--exploration-cells` (default 8)
-are positive architecture settings pinned by the checkpoint/export.
+can still be used. `--top-cells` and `--exploration-cells` are positive
+architecture settings pinned by the checkpoint/export; see [defaults](constants.md).
 
 An epoch produces `epoch-0001.pt`, etc., plus atomic `latest.pt` and `best.pt`.
 Best means the lowest held-out **joint loss** (policy CE + outcome MSE + weighted

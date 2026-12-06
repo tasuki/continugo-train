@@ -8,8 +8,9 @@ It never automatically promotes a network; accepted publication follows the
 
 ## Three independent roles (v6)
 
-New loops require score/ownership checkpoints and record `--score-weight` (default
-0.5, the linear score fraction). See [auxiliary supervision](auxiliary.md).
+New loops require score/ownership checkpoints and record `--score-weight`, the
+linear score fraction. See [search defaults](constants.md#search-effort-and-action-selection)
+and [auxiliary supervision](auxiliary.md).
 
 | Role | Behaviour | Location |
 |---|---|---|
@@ -45,15 +46,12 @@ New loops reserve `runs/YYYYMMDD-HHMMSS-loop` (UTC, collision-safe). Explicit
 read-only and reports roles, cumulative progress, metrics, phase, disk and live logs.
 
 Use `mise run loop -- --help` or the [constants and formulas inventory](constants.md)
-for defaults. New loops default to 32 concurrent games / batch limit 32 /
-collection wait two ms; active slots are capped by `--games-per-iteration`.
-Training batch size is 64; `--positions-per-epoch` defaults to
-65,536, sampled uniformly without replacement from the eligible replay window
-before feature loading, with a fresh seeded sample each iteration/epoch. Smaller
-pools are exhausted; zero disables sampling. The default is one training epoch
-per iteration (1,024 batches for a full sample). Per-game and step caps default
-to zero; validation remains exhaustive and uncapped by this sampling budget. Feature
-caches are required by default. See [inference batching](inference.md#cross-game-batching).
+for concurrency, training and cache defaults. Active slots are capped by
+`--games-per-iteration`. `--positions-per-epoch` samples uniformly without
+replacement from the eligible replay window before feature loading, with a fresh
+seeded sample each iteration/epoch. Smaller pools are exhausted; zero disables
+sampling. Validation remains exhaustive and uncapped by this sampling budget.
+See [inference batching](inference.md#cross-game-batching).
 `--device cpu` selects CPU. Play, training and export are separate supervised
 processes; export verification uses CPU.
 
@@ -92,24 +90,22 @@ mise run rate-saved -- --model-store artifacts/LINEAGE --family cg5
 mise run rate-saved -- --model-store artifacts/LINEAGE --resume
 ```
 
-The standalone evaluator owns its protocol, 10+30-game champion challenges and
-post-promotion history calibration: 50 games each against up to three opponents
-(the defeated champion plus other available historical opponents, including random).
-There is no separate mandatory random calibration batch.
-Seven wins in ten permit continuation; 28 wins
-in forty **automatically replace the evaluation champion**, initially the random
-bot. Rated neural moves use 128 simulations by default. Publication is still a
-separate user decision. The shared evaluator state/log and champion lineage live under `artifacts/ratings/`;
+The standalone evaluator owns champion challenges and post-promotion history
+calibration against the defeated champion and other available historical opponents,
+including random. There is no separate mandatory random calibration batch.
+Successful challenges **automatically replace the evaluation champion**, initially
+the random bot; publication is still a separate user decision. See
+[evaluator budgets and thresholds](constants.md#6-evaluation-champions-and-ratings). The shared evaluator state/log and champion lineage live under `artifacts/ratings/`;
 SGFs live under `artifacts/sgfs/SS/YYYY-MM-DD/` (zero-padded board size `SS`), with no duplicate game ledger. See
 [evaluation](evaluation.md). Ratings never affect training or actor selection.
 
 ## Randomized policy-search budget
 
-New loops default to **100 simulations on 75% of moves and 500 on 25%**:
-`--simulations 100 --policy-simulations 500 --policy-search-probability 0.25`.
+`--simulations`, `--policy-simulations` and `--policy-search-probability` configure
+the cheap and expensive search budgets and their mixture; see
+[search defaults and expected-work formula](constants.md#search-effort-and-action-selection).
 The cap is sampled before search from a separate per-game seeded RNG, independent
-of position evaluation, search RNG consumption and worker scheduling. Expected
-work is 175 simulations/move, not a wall-time guarantee.
+of position evaluation, search RNG consumption and worker scheduling.
 
 Only expensive positions contribute policy cross-entropy. Cheap positions retain
 outcome, final-score and ownership supervision, subject to sampling caps and natural
@@ -118,7 +114,8 @@ validates their correspondence. Logs report `samples` and `policy_samples` separ
 
 `--policy-search-probability 0` restores fixed-budget, all-policy self-play; `1`
 searches/trains policy at the expensive budget every move. When enabled, cheap
-simulations must be at least 32 and expensive simulations at least the cheap budget.
+simulations must meet the [minimum search budget](constants.md#search-effort-and-action-selection)
+and expensive simulations must be at least the cheap budget.
 Existing loops missing these settings resume with randomization disabled. Budgets
 remain frozen. Legacy/bootstrap games retain their original policy supervision.
 See [randomized search](inference.md#randomized-policy-search-caps).
@@ -136,12 +133,8 @@ completed epoch**, not a loss-selected promotion. Training always starts from th
 latest candidate.
 
 Training uses **KataGo's combined position window**, based on `d` after the
-current self-play round:
-
-```text
-W = min(d, 250_000 + (0.4 * 250_000**0.35 / 0.65)
-        * (max(d, 250_000)**0.65 - 250_000**0.65))
-```
+current self-play round. The [window formula and parameters](constants.md#katago-position-window-the-default)
+define its capacity `W`.
 
 Round `W` up to an integer position. Select the **combined window first**, without
 consulting train/validation labels. Divide `ceil(W)` into per-size position budgets
@@ -154,7 +147,8 @@ candidates, and canonical duplicates count once. Fixed game/iteration limits do
 not cap this mode. This retention weighting does not change training-sample weights.
 Frozen runtimes and already selected windows retain their original selection.
 
-**Split the selected window afterward**, using `validation_fraction` (default 2%)
+**Split the selected window afterward**, using `validation_fraction`
+(see [split defaults](constants.md#katago-position-window-the-default))
 and permanent game-level holdouts stratified by resolution. Existing assignments,
 including inherited pool pins, never change. Only selected unseen games get new
 assignments; there is no separately filled validation window and no pulling older

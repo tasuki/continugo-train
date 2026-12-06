@@ -129,7 +129,7 @@ CPU feature extraction and GPU execution alternate without pipelining.
 
 ## Search semantics
 
-Search defaults to `--score-weight 0.5`, using
+Search uses `--score-weight` (see [search defaults](constants.md#search-effort-and-action-selection)) in
 `(1-weight)*outcome + weight*expected_points/100`.
 Convert normalized score mean to points using board area. The 100-point scale
 is fixed across board sizes. Uncertainty does not affect a linear expectation.
@@ -152,7 +152,8 @@ random reference's eye filter by default.
 
 ### Useless move penalty
 
-Neural search defaults to `--useless-move-penalty-points 0.5` (zero disables it).
+`--useless-move-penalty-points` configures the neural search penalty (zero disables
+it); see [penalty defaults](constants.md).
 Ownership is a heuristic for uselessness, not proof; this applies at any game stage.
 For each placement, the cost in board points is
 `maximum * clamp((abs(root ownership) - 0.95) / 0.05, 0, 1)`.
@@ -229,8 +230,9 @@ compares unguided search against the direct reference without ONNX.
 
 ### Huge-action-space adaptation
 
-Expanded nodes select **32 top coarse cells plus 8 exploratory cells** by default,
-then generate direct geometric proposals inside them for schema-5/6/7 models. Only
+Expanded nodes select top-ranked coarse cells plus exploratory cells (see
+[cell-count defaults](constants.md)), then generate direct geometric proposals
+inside them for schema-5/6/7 models. Only
 those proposals receive exact legality/features. Legacy schema-4 models and
 `infer --complete-cells` analyze complete selected cells. Cells do not overlap. Exploration is seeded from each tree's RNG, so opening coverage can
 vary across games without depending on queue/batch order. Both budgets are pinned
@@ -248,8 +250,8 @@ using stratified importance sampling ([Sampled MuZero](https://arxiv.org/abs/210
 
 1. Let `P` be placement mass and `r(a) = p(a)/P` its conditional policy.
 2. Draw a bounded reservoir from `q(a) = epsilon/L + (1-epsilon)*r(a)`, where `L`
-   is the selected legal-coordinate count. `--independent-exploration` defaults to 0.5,
-   configurable in `(0,1]`.
+   is the selected legal-coordinate count. `--independent-exploration` configures
+   `epsilon`; see [search defaults and bounds](constants.md#search-effort-and-action-selection).
 3. Sample with replacement; merge duplicates but retain multiplicity. Candidate
    weight is `multiplicity * r(a)/q(a)`. Deduplicating without counts changes the law.
 4. Admit candidates in first-sampled order under progressive widening. Their priors
@@ -266,7 +268,8 @@ coordinates omitted by geometry proposals.
 ### Geometry proposals
 
 Schema-5/6/7 models default to direct **Extend (including Hug) / Join / Capture /
-Random** proposals (`geometry-v2-frontier`), with soft budget 16. This applies to
+Random** proposals (`geometry-v2-frontier`), with a
+[soft per-cell budget](constants.md#candidate-domain-choices). This applies to
 neural self-play, arena and `infer`. `infer --geometry-budget N` changes the budget;
 `infer --complete-cells` restores complete-cell analysis for reference comparisons.
 Legacy schema-4 models retain complete-cell behavior. Coarse top/exploratory cells are unchanged; no proposal can leave
@@ -337,17 +340,19 @@ hover passthrough, and overlay alignment after resizing/offsetting the board.
 
 ### Randomized policy-search caps
 
-The training loop enables randomized 100/400 budgets by default. Standalone
-self-play retains fixed-budget behavior unless explicitly enabled:
+The training loop and standalone self-play share
+[randomized-budget defaults](constants.md#search-effort-and-action-selection).
+For an explicit custom mixture:
 
 ```sh
 mise run neural-selfplay -- --model scratch/model-001 --simulations 100 \
   --policy-simulations 400 --policy-search-probability 0.25 --output scratch/mixed-budget
 ```
 
-The expensive budget is the **total**, not 400 additional simulations. A separate
-seeded RNG chooses each cap before search. Cheap moves still have at least 32
-simulations, preserve their actual visit counts in SGF, and train only the
+The expensive budget is the **total**, not additional simulations. A separate
+seeded RNG chooses each cap before search. Cheap moves must meet the
+[minimum budget](constants.md#search-effort-and-action-selection), preserve their
+actual visit counts in SGF, and train only the
 value/score/ownership heads. Only expensive moves supply policy supervision.
 Zero probability disables randomization and keeps ordinary all-policy training.
 The same options work for bootstrap MCTS, but not direct random play; evaluation
@@ -356,9 +361,10 @@ and [SGF masks](features.md#sgf-replay-and-labels).
 
 ## Cross-game batching
 
-Neural self-play and new loops default to 32 active games, a 32-request
-batch limit and a two-ms collection wait. Actual concurrency is capped by the
-number of games requested; request at least 32 games to use all slots:
+Neural self-play and new loops share the
+[concurrency, batch-limit and collection-wait defaults](constants.md#parallelism-and-memory-limits).
+Actual concurrency is capped by the number of games requested; request enough
+games to use all configured slots. For example:
 
 ```sh
 mise run neural-selfplay -- --model scratch/model-001 --games 64 --concurrent-games 32 --inference-batch-size 32 --inference-batch-wait-ms 2 --output scratch/batched-001
@@ -367,14 +373,16 @@ mise run neural-selfplay -- --model scratch/model-001 --games 64 --concurrent-ga
 See the [concurrency measurements](../history/2026-11-04-concurrency.md) for the
 fixed workload, parity checks and memory costs. The later
 [cg10 pilot](../history/2026-11-18-cg10-concurrency.md) motivated the approved
-32/32 defaults. These are hardware/model-specific, not a universal optimum;
+current concurrency and batch-limit defaults. These are hardware/model-specific, not a universal optimum;
 override them when appropriate.
 Training feature workers are separate and unchanged. Random/unguided self-play
 remains sequential. Existing loops restore their frozen configuration.
 
-- `--concurrent-games`: 1..64, neural default 32; capped by games requested.
-- `--inference-batch-size`: 1..32, default 32; capped by active game slots.
-- `--inference-batch-wait-ms`: 0..1000, default 2. Zero drains immediately available
+See [resource defaults and bounds](constants.md#parallelism-and-memory-limits) for these options:
+
+- `--concurrent-games`: capped by games requested.
+- `--inference-batch-size`: capped by active game slots.
+- `--inference-batch-wait-ms`: zero drains immediately available
   requests; a single active game never waits to collect a batch. The bound covers
   collection, not queueing/execution latency. Batch-one concurrency is a control
   for overlap without neural batching. Use `--concurrent-games 1` for a sequential
@@ -387,8 +395,7 @@ one shared feature pool serves both coarse and exact work. There is no intra-tre
 parallelism or virtual loss. Baseline random/unguided engines bypass this scheduler.
 
 To leave requests available to both stages, actual execution batches are capped at
-`min(inference_batch_size, ceil(active_game_slots / 2))`: the default 32 games /
-batch limit 32 normally executes batches of up to 16. The user setting remains a
+`min(inference_batch_size, ceil(active_game_slots / 2))`. The user setting remains a
 maximum, not a required batch size. No pipelining opt-in or alternative scheduler
 is retained. See the [pipeline measurements](../history/2026-11-18-inference-pipeline.md).
 

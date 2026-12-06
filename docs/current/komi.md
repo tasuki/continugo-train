@@ -1,20 +1,20 @@
 # Komi
 
-New self-play defaults to mean **7**, Gaussian standard deviation **2**. Once per
-actual game, sample `N(komi, komi_stddev²)`, round to the nearest half point, then
-clamp to **[0,14]** (clipping, not rejection sampling). A separate seeded RNG stream
+New self-play uses the [komi distribution settings](constants.md#coordinates-and-inputs).
+Once per actual game, sample `N(komi, komi_stddev²)`, round to the nearest half
+point, then clamp to the configured range (clipping, not rejection sampling). A separate seeded RNG stream
 makes the sample independent of search, move selection and batching.
 
 `--komi 7 --komi-stddev 0` disables variation. The training loop exposes the same
-`komi` and `komi_stddev` configuration fields. Arena games default to fixed
-**7**, with `--komi VALUE` selecting another fixed value for both games of a
-colour-swapped pair; no Gaussian variation applies there. Champion challenges
-remain fixed at 7. Explicit cross-lineage comparisons can use 0.
+`komi` and `komi_stddev` configuration fields. Arena games and champion challenges
+use the [fixed rated komi](constants.md#coordinates-and-inputs), with `--komi VALUE`
+selecting another fixed value for both games of a colour-swapped pair; no Gaussian
+variation applies there. Explicit cross-lineage comparisons can choose another value.
 Existing rated results are not rescored.
 
 Komi awards White board points, where the whole board is `SZ²` points, not stone
 area units. Shared Rust `Game::with_komi` stores a finite `f64`. Half-point rounding and
-[0,14] clipping apply only to randomized training sampling, not storage, SGF,
+range clipping apply only to randomized training sampling, not storage, SGF,
 or fixed-komi settings. Immutable/prepared
 children retain it. Equality includes komi, so inference cache
 entries and duplicate batch openings cannot cross komi values. Low-level

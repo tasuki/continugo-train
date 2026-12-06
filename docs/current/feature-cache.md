@@ -29,8 +29,8 @@ epoch 1. Warm-starting a new job uses the new default rather than inheriting its
 parent's cache I/O policy. Strict resume restores the saved policy unless explicitly
 overridden. Cache mode alone does not change SGD/batch settings.
 
-Self-play controls: `--no-feature-cache`, `--feature-cache-workers N` (default 4),
-`--feature-cache-density N` (default 4). Standalone binaries use `CONTINUGO_PYTHON`
+Self-play controls: `--no-feature-cache`, `--feature-cache-workers N` and
+`--feature-cache-density N`; see [cache build defaults](constants.md#durable-formats-and-caches). Standalone binaries use `CONTINUGO_PYTHON`
 and `CONTINUGO_FEATURE_BIN` if set, otherwise the project's Python and release feature
 binary. Loops pass their actual Python/feature binary, density and cache opt-out.
 `loop --feature-cache off` disables both creation during generation and cached

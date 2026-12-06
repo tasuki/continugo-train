@@ -20,29 +20,31 @@ this config field retain head-only conditioning. Komi is a separate ONNX encoder
 input, not a spatial plane. Pre-komi
 schema-7 checkpoints/exports must be discarded; start fresh.
 
-`PolicyValueNet` defaults to 64 channels and eight **pre-activation** residual blocks:
+`PolicyValueNet` uses **pre-activation** residual blocks; see
+[architecture defaults](constants.md#architecture-choices-for-a-new-model) for widths,
+block count and pooling configuration:
 `BN → ReLU → Conv → BN → ReLU → Conv → add shortcut`, with no activation
 following the addition. A bare 3×3 stem precedes the blocks; final BN/ReLU
 precedes the heads. `residual_activation="pre"` is saved
 in the network config; older checkpoints without it retain post-activation behavior,
 including on resume/warm-start. Train fresh to use the new default.
-Blocks **3 and 6** additionally use learned global pooling (`global-pooling-v1`).
+Periodically, blocks additionally use learned global pooling (`global-pooling-v1`).
 From the first BN/ReLU output, a parallel 3×3 convolution → BatchNorm → ReLU
-produces **16 global channels**; concatenated spatial mean/max are linearly
-projected to 64 channels and broadcast across the local branch, after its second
+produces global features; concatenated spatial mean/max are linearly
+projected to the trunk width and broadcast across the local branch, after its second
 BatchNorm and before ReLU and the second convolution. Later spatial
 layers can therefore condition local decisions on whole-board context, rather
 than leaving global information only to the output heads.
 
-`--gpool-every 3` and `--gpool-channels 16` configure the interval and width;
+`--gpool-every` and `--gpool-channels` configure the interval and width;
 `--gpool-every 0` disables trunk pooling for ablations. Block numbering is one-based.
 This follows KataGo's pool/project/broadcast mechanism, not its exact architecture:
 we omit the board-size-scaled mean, since raster dimensions also depend on feature
 density. No board padding/mask is needed; training batches share raster dimensions.
 One set of weights handles multiple spatial resolutions; batches group matching
-resolutions. A shared value/score branch projects the trunk to 16 spatial channels
-with leaky-ReLU, concatenates spatial mean/mean-square/max, and maps 48 pooled
-features to 32 hidden units. Separate scalar outputs predict side-to-move outcome,
+resolutions. A shared value/score branch projects the trunk to its configured
+spatial width with leaky-ReLU, concatenates spatial mean/mean-square/max, and
+maps the pooled features to its configured dense width. Separate scalar outputs predict side-to-move outcome,
 score mean and score standard deviation. Ownership projects the shared spatial
 features to one channel. Pass independently uses global trunk pooling.
 
@@ -70,16 +72,17 @@ completed-game targets. Score predicts a mean and uncertainty; ownership has the
 resolution and is training-only. See [auxiliary supervision](auxiliary.md) for
 labels, losses, search utility and diagnostics.
 
-The coarse raster has four intervals per stone diameter by default: 38/54/78
-samples per side for 9/13/19. **Each sample owns the integer coordinates nearest
+The coarse raster resolution follows the
+[feature-density setting](constants.md#coordinates-and-inputs). **Each sample owns the integer coordinates nearest
 it**, giving non-overlapping cells; edge cells are half-width. For an axis
 coordinate `x`, its cell index is `(x * (resolution - 1) + 499) // 999`.
 This partitions coordinates 0..999 exactly, including board margins; rules decide
-which placements are legal. Cell spacing is roughly a quarter stone diameter.
+which placements are legal. Cell spacing follows the configured feature density.
 
-A cheap learned head scores every cell. Inference selects **32 top cells plus 8
-pseudorandom remaining cells**, configurable with training/export architecture
-options `--top-cells` and `--exploration-cells` (both positive). Exploration uses
+A cheap learned head scores every cell. Inference selects top-ranked cells plus
+pseudorandom remaining cells, configurable with training/export architecture
+options `--top-cells` and `--exploration-cells` (both positive; see
+[cell-count defaults](constants.md)). Exploration uses
 the game's search RNG seed and position, independent of batching/cache order.
 Thus different games can explore different cells even at the same opening.
 
@@ -98,10 +101,8 @@ area integration or raster dilation. This is a learned geometric input, not an
 explicit eye reward or proof of life. Exact features are never interpolated. Pass is always
 available. Legacy schema-4 models retain ten exact features.
 
-With default widths and schema-7 inputs, the network has **629,543 trainable
-parameters**: trunk 624,384 (including 22,592 for pooled global context), plus 128 for scalar conditioning; policy branches including pass 2,307; shared value
-spatial/dense branch 2,608; outcome/score mean/score stdev outputs 33 each;
-ownership 17.
+Parameter counts depend on the checkpoint's configured widths and feature schema;
+use the model benchmark below to inspect a particular configuration.
 Region indices are shared within a position; exact captured-survivor indices use
 a bounded cache. See the [feature definition](features.md#binary-splitting-predicate)
 and [replacement costs](../history/2026-11-08-friendly-region-splitting.md).
@@ -143,8 +144,9 @@ Training uses genuine sparse MCTS visit counts and natural game outcomes:
 - Value MSE has equal configured weight to total coarse-plus-local policy CE.
   Randomized-budget SGFs mask cheap positions out of policy CE only, normalizing
   over enabled positions per batch (zero when none). Value uses all sampled
-  positions; Gaussian score NLL and area-weighted ownership MSE do too, each with
-  weight 0.5 by default. See [loop budgets](loop.md#randomized-policy-search-budget).
+  positions; Gaussian score NLL and area-weighted ownership MSE do too, using the
+  [objective coefficients](constants.md#optimizer-and-objective).
+  See [loop budgets](loop.md#randomized-policy-search-budget).
 
 `joint_loss` adds the auxiliary terms to `hierarchical_policy_value_loss`, which
 implements this factorized proposal objective.
