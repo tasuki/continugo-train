@@ -183,20 +183,21 @@ policy, score and job/model identity. See [training](training.md).
 Default `--sizes 9,11,13,15,17,19` uses ascending board order with equal weights:
 `--size-weights 9:1,11:1,13:1,15:1,17:1,19:1`. These weights apply to generation,
 window selection and training/validation sampling. Generation scheduling and
-training sampling policy are separate settings; use cg13's explicit
-`--size-schedule iteration --size-sampling available` recipe for its round-robin
-self-play and availability-capped training mixture. `samples_by_size` reports actual counts.
+training sampling policy are separate settings. Generation defaults to one size
+per iteration in ascending order (9/11/13/15/17/19); cg13's explicit recipe uses
+its own order and `--size-sampling available` for an availability-capped training mixture. `samples_by_size` reports actual counts.
 `uniform` restores literal cycling; zero weights exclude a size. Explicitly
 selecting a different size also requires a positive weight for it.
 
 ## One board size per generation iteration
 
-`--size-schedule iteration` cycles through `--sizes` in the supplied order, one
+Generation cycles through `--sizes` in the supplied order, one
 size per self-play iteration. It does **not** change the replay/training mix.
 `--games-by-size 9:150,11:123,13:104,15:90,17:79,19:71` supplies positive game
 counts for every size; if omitted, `--games-per-iteration` applies to each size.
-Sizes must be unique and have positive training weights. The default `mixed`
-schedule preserves the original weighted within-iteration generation behavior.
+Sizes must be unique and have positive training weights. By default, each round
+has 150 games of one size, with 32 concurrent games sharing batched inference
+(up to 32 queries per batch). There is no generation-schedule option.
 
 Seed ranges follow cumulative **planned game counts**, not iteration count times
 a fixed count. Partial attempts keep their original size/seed/index on recovery;

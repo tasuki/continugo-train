@@ -25,6 +25,18 @@ class LoopOptionTests(unittest.TestCase):
         self.assertEqual(parse_weights(Options().size_weights), weights)
         self.assertEqual(SelfplayConfig().native_settings()["sizes"], "9,11,13,15,17,19")
 
+    def test_default_generation_cycles_sizes_with_batched_selfplay(self):
+        from continugo_train.selfplay import SelfplayConfig
+
+        config = LoopConfig()
+        config.validate()
+        self.assertEqual(
+            [config.iteration_size(i) for i in range(1, 13)],
+            [9, 11, 13, 15, 17, 19] * 2,
+        )
+        self.assertEqual(config.inference(), SelfplayConfig().inference())
+        self.assertEqual((config.concurrent_games, config.inference_batch_size), (32, 32))
+
     def test_model_store_has_no_implicit_lineage(self):
         self.assertIsNone(LoopConfig().model_store)
         with self.assertRaisesRegex(ValueError, "--model-store is required"):

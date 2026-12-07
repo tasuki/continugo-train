@@ -60,15 +60,17 @@ Sources: [`LoopConfig`](../../python/continugo_train/loop.py),
 | Weight bounds | Integer 0–1000; zero excludes a size; unspecified sizes have weight 1 | Limit / rule |
 | Weighted cycle | Smooth weighted round-robin after GCD reduction; default `[9]`; maximum 4096 entries | Rule / limit |
 | `uniform` | Literal supplied size cycle; disables position-quota downsampling | Choice |
+| Loop generation order | One size per round, cycling supplied sizes; default 9 → 11 → 13 → 15 → 17 → 19 | Choice |
 | Games per loop iteration | 150; standalone self-play defaults to 1 game | Choice |
 | Engine | Standalone `mcts`; loop explicitly uses `neural` | Choice |
 | Game move cap | 1024 plies | Choice |
 | Initial seed | 0 | Choice |
 | Loop iteration target | 1 for a new loop unless supplied; total target, not additional rounds | Choice |
 
-For loop round `r` (one-based) and game index `i` (zero-based), let
-`o = (r - 1) * games_per_iteration + i`. The size is `cycle[o % len(cycle)]`
-and the game seed is `seed + o`. The cycle continues across round boundaries.
+Round `r` (one-based) uses
+`sizes[(r - 1) % len(sizes)]` for every game. With fixed games per iteration and
+game index `i` (zero-based), let `o = (r - 1) * games_per_iteration + i`;
+the game seed is `seed + o`.
 Seeds must fit u64; native game counts and simulation counts fit positive u32.
 
 A move cap is a safety cap, **not a scoring rule**: truncated games do not acquire

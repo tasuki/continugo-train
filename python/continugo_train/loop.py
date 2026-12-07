@@ -43,7 +43,6 @@ class LoopConfig(SelfplayConfig):
     sizes: tuple[int, ...] = DEFAULT_SIZES
     size_weights: str = DEFAULT_SIZE_WEIGHTS
     games_per_iteration: int = 150
-    size_schedule: str = "mixed"
     games_by_size: str = ""
     size_sampling: str = "downsample"
     microbatch_size_9: int = 0
@@ -77,21 +76,18 @@ class LoopConfig(SelfplayConfig):
                 or not math.isfinite(self.komi_stddev) or self.komi_stddev < 0):
             raise ValueError("komi must be finite; stddev must be finite and nonnegative")
         weighted_sizes(self.sizes, self.size_weights)
-        if self.size_schedule not in ("mixed", "iteration"):
-            raise ValueError("size_schedule must be mixed or iteration")
         if self.size_sampling not in ("downsample", "available"):
             raise ValueError("size_sampling must be downsample or available")
         if self.games_by_size:
             counts = parse_weights(self.games_by_size)
-            if (self.size_schedule != "iteration" or counts is None
-                    or set(counts) != set(self.sizes) or any(n <= 0 for n in counts.values())):
+            if (counts is None or set(counts) != set(self.sizes)
+                    or any(n <= 0 for n in counts.values())):
                 raise ValueError("games_by_size needs a positive count for every iteration size")
-        if self.size_schedule == "iteration":
-            weights = parse_weights(self.size_weights)
-            if len(set(self.sizes)) != len(self.sizes) or (
-                weights is not None and any(weights.get(size, 1) <= 0 for size in self.sizes)
-            ):
-                raise ValueError("iteration sizes must be unique and have positive training weights")
+        weights = parse_weights(self.size_weights)
+        if len(set(self.sizes)) != len(self.sizes) or (
+            weights is not None and any(weights.get(size, 1) <= 0 for size in self.sizes)
+        ):
+            raise ValueError("iteration sizes must be unique and have positive training weights")
         if not self.sizes or any(size not in range(9, 20) for size in self.sizes):
             raise ValueError("sizes must be nonempty and in 9..19")
         if not 1 <= self.games_per_iteration < 2**32 or not 1 <= self.simulations < 2**32:
@@ -205,14 +201,12 @@ class LoopConfig(SelfplayConfig):
         return self.sizes[(number - 1) % len(self.sizes)]
 
     def game_count(self, number):
-        if self.size_schedule == "mixed" or not self.games_by_size:
+        if not self.games_by_size:
             return self.games_per_iteration
         return parse_weights(self.games_by_size)[self.iteration_size(number)]
 
     def seed_offset(self, number):
         """Number of planned games before this round, including incomplete jobs."""
-        if self.size_schedule == "mixed":
-            return (number - 1) * self.games_per_iteration
         cycles, remainder = divmod(number - 1, len(self.sizes))
         counts = [self.game_count(i + 1) for i in range(len(self.sizes))]
         return cycles * sum(counts) + sum(counts[:remainder])
@@ -621,12 +615,7 @@ class LoopRunner:
         }
 
     def plan(self, iteration, index):
-        cycle = weighted_sizes(self.config.sizes, self.config.size_weights)
-        size = (
-            self.config.iteration_size(iteration["number"])
-            if self.config.size_schedule == "iteration"
-            else cycle[(self.config.seed_offset(iteration["number"]) + index) % len(cycle)]
-        )
+        size = self.config.iteration_size(iteration["number"])
         seed = self.config.seed + self.config.seed_offset(iteration["number"]) + index
         return size, seed
 
@@ -718,13 +707,7 @@ class LoopRunner:
             attempt = {"path": relative, "indices": indices, "status": "running", "adopted": False}
             iteration["selfplay_attempts"].append(attempt)
             self.save()
-            cycle = weighted_sizes(self.config.sizes, self.config.size_weights)
-            rotation = (self.config.seed_offset(iteration["number"]) + indices[0]) % len(cycle)
-            sizes = (
-                [self.config.iteration_size(iteration["number"])]
-                if self.config.size_schedule == "iteration"
-                else cycle[rotation:] + cycle[:rotation]
-            )
+            sizes = [self.config.iteration_size(iteration["number"])]
             _, seed = self.plan(iteration, indices[0])
             library, environment = inference_environment(
                 self.config.device, self.config.ort_library
@@ -1267,7 +1250,7 @@ def run_loop(args):
                     "policy_chosen_move_temperature_halflife",
                 }:
                     state["config"].setdefault(field.name, None)
-                if field.name in {"size_schedule", "games_by_size", "size_sampling", "microbatch_size_9"}:
+                if field.name in {"games_by_size", "size_sampling", "microbatch_size_9"}:
                     state["config"].setdefault(field.name, field.default)
                 # Preserve frozen generation settings of older campaigns.
                 if field.name in {"chosen_move_temperature_early", "chosen_move_temperature"}:

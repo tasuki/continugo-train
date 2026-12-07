@@ -64,7 +64,6 @@ The local recipe can be recreated as follows:
   "rating_every": 5,
   "overrides": {
     "sizes": [9, 13, 17, 11, 15, 19],
-    "size_schedule": "iteration",
     "games_by_size": "9:150,11:123,13:104,15:90,17:79,19:71",
     "size_weights": "9:1,11:1,13:1,15:1,17:1,19:1",
     "size_sampling": "available",

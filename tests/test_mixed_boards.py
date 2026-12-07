@@ -22,7 +22,7 @@ COUNTS = "9:150,11:123,13:104,15:90,17:79,19:71"
 
 def config():
     return LoopConfig(
-        sizes=SIZES, size_weights=WEIGHTS, size_schedule="iteration",
+        sizes=SIZES, size_weights=WEIGHTS,
         games_by_size=COUNTS, size_sampling="available", microbatch_size_9=64,
     )
 
@@ -74,25 +74,28 @@ class MixedBoardTests(unittest.TestCase):
         # Partial-job adoption uses the original index, never reseeds remaining games.
         self.assertEqual(runner.plan({"number": 2}, 17), (13, 167))
         args = parse_args([
-            "--sizes", ",".join(map(str, SIZES)), "--size-schedule", "iteration",
+            "--sizes", ",".join(map(str, SIZES)),
             "--games-by-size", COUNTS, "--size-sampling", "available",
         ])
         self.assertEqual(args.sizes, SIZES)
         self.assertEqual(args.games_by_size, COUNTS)
         for invalid in (
             replace(c, games_by_size="9:150"), replace(c, games_by_size="uniform"),
-            replace(c, size_schedule="mixed"), replace(c, size_weights="9:1,13:0"),
+            replace(c, sizes=(9, 9)), replace(c, size_weights="9:1,13:0"),
             replace(c, microbatch_size_9=-1), replace(c, size_sampling="bad"),
         ):
             with self.assertRaises(ValueError):
                 invalid.validate()
 
-    def test_old_mixed_generation_is_unchanged(self):
-        c = LoopConfig(sizes=(9, 13, 19), size_weights="9:2,13:2,19:1", games_per_iteration=3)
+    def test_training_weights_do_not_change_generation_order(self):
+        c = LoopConfig(
+            sizes=(9, 13, 19), size_weights="9:2,13:2,19:1",
+            games_per_iteration=3,
+        )
         runner = object.__new__(LoopRunner)
         runner.config = c
         planned = [runner.plan({"number": n}, i) for n in (1, 2) for i in range(3)]
-        self.assertEqual(planned, list(zip((9, 13, 19, 9, 13, 9), range(6))))
+        self.assertEqual(planned, list(zip((9, 9, 9, 13, 13, 13), range(6))))
 
     def test_capped_equal_shares_redistribute_and_reach_equal_target(self):
         self.assertEqual(available_position_quotas({9: 1000}, WEIGHTS, 60), {9: 60})
@@ -195,7 +198,7 @@ class MixedLoopRecoveryTests(LoopHarness):
         with self.assertRaises(KeyboardInterrupt):
             self.run_loop(output)
         state = torch.load(output / "loop.pt", weights_only=True)
-        for name in ("size_schedule", "games_by_size", "size_sampling", "microbatch_size_9"):
+        for name in ("games_by_size", "size_sampling", "microbatch_size_9"):
             del state["config"][name]
         torch.save(state, output / "loop.pt")
         epoch = next(output.glob("iteration-*/train-attempt-*/epoch-0001.pt"))
@@ -206,7 +209,6 @@ class MixedLoopRecoveryTests(LoopHarness):
         calls = len(self.stage_calls("continugo_train.train"))
         resumed = self.run_loop(output, resume=True)
         self.assertTrue(resumed["iterations"][0]["completed"])
-        self.assertEqual(resumed["config"]["size_schedule"], "mixed")
         self.assertEqual(resumed["config"]["size_sampling"], "downsample")
         self.assertEqual(len(self.stage_calls("continugo_train.train")), calls)
 
@@ -216,7 +218,7 @@ class MixedLoopRecoveryTests(LoopHarness):
         output = self.root / "mixed"
         extra = [
             "--iterations", "6", "--sizes", ",".join(map(str, SIZES)),
-            "--size-weights", WEIGHTS, "--size-schedule", "iteration",
+            "--size-weights", WEIGHTS,
             "--games-by-size", "9:3,11:2,13:2,15:2,17:2,19:2",
             "--size-sampling", "available", "--microbatch-size-9", "2",
         ]
@@ -238,7 +240,7 @@ class MixedLoopRecoveryTests(LoopHarness):
         self.run_loop(output, resume=True)
         self.assertEqual(len(self.jobs.calls), calls)
         with self.assertRaisesRegex(ValueError, "conflicting override"):
-            self.run_loop(output, resume=True, extra=["--size-schedule", "mixed"])
+            self.run_loop(output, resume=True, extra=["--sizes", "9"])
 
 
 if __name__ == "__main__":

@@ -947,7 +947,7 @@ class LoopTests(LoopHarness):
                 info = inspect_game(output / game["path"])
                 self.assertTrue(info["labeled"], (number, game["path"]))
                 self.assertTrue(info["eligible_plies"], (number, game["path"]))
-            self.assertEqual({g["board_size"] for g in iteration["games"]}, {9, 13, 19})
+            self.assertEqual({g["board_size"] for g in iteration["games"]}, {(9, 13, 19)[number - 1]})
             saved = loop.load_training(output / iteration["checkpoint"]["path"])
             self.assertEqual(
                 saved["initialization"]["source"]["sha256"],
