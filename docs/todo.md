@@ -4,6 +4,47 @@ This is a living document.
 Remove tasks when implemented.
 Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
+## Training efficiency experiments — next priority
+
+- [ ] **Investigate policy-target contamination by mandatory exploration:** Neural
+  progressive widening gives every newly admitted coordinate one mandatory visit;
+  `3*sqrt(N)` admits about 68 placements at 500 playouts, roughly 13.6% of the
+  budget, not necessarily that much erroneous target mass. Measure policy-target
+  mass on single-visit moves and otherwise uncompetitive exploration, restricted
+  to policy-eligible positions and split by search budget, board size, game phase
+  and admission time. Record root Q, priors and selection scores to distinguish
+  rejected candidates from late arrivals with insufficient opportunity for a
+  revisit; visit counts alone do not establish contamination. Study and cite a
+  pinned KataGo policy-target pruning implementation, then propose an adaptation
+  accounting for progressive admission if measurements warrant it. Do not blindly
+  subtract one visit from every move or automatically discard singletons. Preserve
+  original counts for search and move selection; any pruning must produce separate
+  training targets. Compare target-only pruning against baseline on matched budgets,
+  held-out learning and paired playing strength per wall-clock hour. Coordinate
+  with the policy-surprise experiment below, since exploration can inflate surprise.
+
+- [ ] **Test KataGo-style policy surprise weighting before larger architecture
+  experiments:** Investigate whether reallocating training exposure improves
+  playing strength per wall-clock hour; do not assume high surprise means a
+  better target. Study and cite a pinned KataGo implementation, including its
+  reference prior, target processing, normalization and cheap-search handling.
+  Start with KL divergence from the MCTS policy target to the actor's clean
+  neural policy, aggregated over coarse cells plus pass. Distinguish raw,
+  temperature-adjusted, Dirichlet-mixed and candidate-renormalized priors;
+  measure how noise, mandatory exploration, cell selection and progressive
+  widening inflate surprise. Coarse aggregation reduces within-cell candidate
+  artifacts but misses within-cell corrections and does not remove cell-selection
+  bias. Compare a half-baseline / half-surprise-proportional allocation against
+  baseline sampling, preserving existing base weights and policy eligibility
+  (cheap-search positions still train critics, not policy, under randomized
+  budgets). Specify normalization scope and a zero-surprise fallback. Explicitly
+  distinguish resampling from loss weighting and decide how value, score and
+  ownership losses are affected; avoid accidental double weighting or unintended
+  changes in critic exposure. Keep total training weight, processed positions,
+  optimizer steps and self-play search budgets matched; report wall time and
+  overhead as well. Compare held-out learning curves and paired playing-strength
+  evaluations, preferably across multiple seeds. Retain only measured gains.
+
 ## Architecture experiments
 
 - [ ] **Test a multiresolution trunk:** Keep a high-resolution path for precise
