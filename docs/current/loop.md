@@ -193,11 +193,13 @@ selecting a different size also requires a positive weight for it.
 
 Generation cycles through `--sizes` in the supplied order, one
 size per self-play iteration. It does **not** change the replay/training mix.
-`--games-by-size 9:150,11:123,13:104,15:90,17:79,19:71` supplies positive game
-counts for every size; if omitted, `--games-per-iteration` applies to each size.
-Sizes must be unique and have positive training weights. By default, each round
-has 150 games of one size, with 32 concurrent games sharing batched inference
-(up to 32 queries per batch). There is no generation-schedule option.
+Game counts default to `round(150 * 9 / size)`: **150, 123, 104, 90, 79, 71**
+for sizes 9, 11, 13, 15, 17, 19. No recipe overrides are needed.
+Explicit `--games-per-iteration N` uses a fixed count instead;
+`--games-by-size` overrides both with positive counts for every supplied size.
+Sizes must be unique and have positive training weights. Self-play uses 32
+concurrent games sharing batched inference (up to 32 queries per batch).
+There is no generation-schedule option.
 
 Seed ranges follow cumulative **planned game counts**, not iteration count times
 a fixed count. Partial attempts keep their original size/seed/index on recovery;

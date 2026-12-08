@@ -34,6 +34,12 @@ class LoopOptionTests(unittest.TestCase):
             [config.iteration_size(i) for i in range(1, 13)],
             [9, 11, 13, 15, 17, 19] * 2,
         )
+        self.assertEqual([config.game_count(i) for i in range(1, 7)], [150, 123, 104, 90, 79, 71])
+        self.assertEqual(config.seed_offset(7), 617)
+        self.assertIsNone(config.games_per_iteration)
+        self.assertEqual(loop.parse_args(["--games-per-iteration", "10"]).games_per_iteration, 10)
+        fixed = LoopConfig(games_per_iteration=10)
+        self.assertEqual([fixed.game_count(i) for i in range(1, 7)], [10] * 6)
         self.assertEqual(config.inference(), SelfplayConfig().inference())
         self.assertEqual((config.concurrent_games, config.inference_batch_size), (32, 32))
 

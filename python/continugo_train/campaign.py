@@ -212,19 +212,36 @@ def prepare(root, run, recipe, lock_fd=None):
         return receipt
     if recipe.get("fresh"):
         return prepare_fresh(root, run, recipe, hashes, lock_fd)
-    source = root / recipe["source_loop"]
-    state = torch.load(source / "loop.pt", map_location="cpu", weights_only=True)
-    iteration = state["iterations"][recipe["source_round"] - 1]
-    if not iteration["completed"]:
-        raise ValueError("Parent round is not complete")
-    record = iteration["checkpoint"]
-    parent_path = source / record["path"]
-    if record["sha256"] != recipe["parent_sha256"] or sha(parent_path) != recipe["parent_sha256"]:
-        raise ValueError("Parent checkpoint changed")
-    parent = torch.load(parent_path, map_location="cpu", weights_only=True)
+    standalone = "source_checkpoint" in recipe
+    if standalone:
+        from dataclasses import asdict
+
+        source = root
+        parent_path = root / recipe["source_checkpoint"]
+        if sha(parent_path) != recipe["parent_sha256"]:
+            raise ValueError("Parent checkpoint changed")
+        parent = loop.load_training(parent_path)
+        records = [
+            {"path": row["path"], "sha256": row["file_sha256"],
+             "game_id": row["game_id"], "eligible_positions": len(row["plies"])}
+            for row in sorted(parent["manifest"], key=lambda row: row["path"])
+        ]
+        config = asdict(loop.LoopConfig())
+    else:
+        source = root / recipe["source_loop"]
+        state = torch.load(source / "loop.pt", map_location="cpu", weights_only=True)
+        iteration = state["iterations"][recipe["source_round"] - 1]
+        if not iteration["completed"]:
+            raise ValueError("Parent round is not complete")
+        record = iteration["checkpoint"]
+        parent_path = source / record["path"]
+        if record["sha256"] != recipe["parent_sha256"] or sha(parent_path) != recipe["parent_sha256"]:
+            raise ValueError("Parent checkpoint changed")
+        parent = torch.load(parent_path, map_location="cpu", weights_only=True)
+        records = iteration["replay"]
+        config = dict(loop.training_config(state["config"]))
     if parent["progress"]["family"] == recipe["family"]:
         raise ValueError("Fork requires a new model family")
-    records = iteration["replay"]
     if len({r["game_id"] for r in records}) != len(records):
         raise ValueError("Duplicate seed games")
     history = checkpoint_splits(parent)
@@ -254,7 +271,7 @@ def prepare(root, run, recipe, lock_fd=None):
             }
         )
     print(f"Preparing {len(provenance)} seed caches with the frozen feature extractor", flush=True)
-    pool = ThreadPoolExecutor(max_workers=max(1, state["config"]["workers"]))
+    pool = ThreadPoolExecutor(max_workers=max(1, config["workers"]))
     try:
 
         def cache(record):
@@ -271,15 +288,14 @@ def prepare(root, run, recipe, lock_fd=None):
     derived = run / "parent.pt"
     expected = fork_checkpoint(parent, recipe["family"], parent_path, recipe["parent_sha256"])
     atomic_checkpoint(derived, expected)
-    config = dict(loop.training_config(state["config"]))
-    config.update(recipe["overrides"])
+    config.update(recipe.get("overrides", {}))
     config.update(
         selfplay_binary=str(run / "bin/continugo-train"),
         feature_binary=str(run / "bin/features"),
         model_store=str(
             root / "artifacts" / recipe["lineage"]
             if "lineage" in recipe
-            else state["config"]["model_store"]
+            else config["model_store"]
         ),
         warm_start_optimizer="keep",
     )
@@ -292,7 +308,7 @@ def prepare(root, run, recipe, lock_fd=None):
         "source_checkpoint": str(parent_path),
         "source_sha256": recipe["parent_sha256"],
         "boundary_checkpoint_sha256": sha(derived),
-        "config": config,
+        "config": dict(config, sizes=list(config["sizes"])),
         "initial_replay_counts": counts,
         "runtime_hashes": hashes,
         "rating_every": recipe["rating_every"],
@@ -310,7 +326,10 @@ def prepare(root, run, recipe, lock_fd=None):
 def rating_arguments(store, family, every):
     """Initialize a new lineage evaluator; resume only after its state exists."""
     store = Path(store)
-    mode = ["--resume"] if (store / "ratings/evaluator.pt").is_file() else ["--family", family]
+    mode = (
+        ["--resume"] if (store / "ratings/evaluator.pt").is_file()
+        else ["--family", family, "--sizes", "9"]
+    )
     return [
         *mode,
         "--model-store", str(store),

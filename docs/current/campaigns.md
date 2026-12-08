@@ -84,6 +84,21 @@ shared ratings retain their frozen evaluation protocol. Resume after termination
 run an old campaign launcher concurrently. Logs/status are under the recipe's
 output directory, including `run.pid`, `status.json`, `loop/loop.log` and stage logs.
 
+## Standalone checkpoint continuations
+
+A recipe can use `source_checkpoint` and `parent_sha256` instead of
+`source_loop` / `source_round`. It also supplies `family`, `lineage`, `output`,
+`iterations` and `rating_every`. Preparation imports the checkpoint's complete
+manifest corpus and permanent split ledger, preserving weights, BatchNorm,
+optimizer and cumulative counters. Source checkpoint and every SGF are hash-checked;
+compatible feature caches are reused read-only. Loop settings come directly from
+current `LoopConfig` defaults, not from an ancestral campaign. No tuning overrides
+are necessary. Preparation freezes everything before generation starts.
+
+New campaign evaluators use 9×9, independently of training sizes. Existing shared
+evaluators retain their frozen protocol. Standalone `rate-saved --sizes 9` can
+explicitly choose the board mix when initializing an evaluator, not on resume.
+
 ## Iteration timing
 
 New campaigns automatically maintain **`timing.png`** beside `metrics.png` (both

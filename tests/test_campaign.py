@@ -60,6 +60,56 @@ class CampaignTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Frozen campaign file changed"):
                     campaign.freeze(root, run, recipe)
 
+    def test_standalone_checkpoint_uses_defaults_and_preserves_corpus_and_state(self):
+        from dataclasses import asdict
+
+        from continugo_train.train import Options
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "runs/continued"
+            run.mkdir(parents=True)
+            rows = []
+            for i, split in enumerate(("train", "validation")):
+                path = root / f"game-{i}.sgf"
+                path.write_text(f"game {i}")
+                rows.append({"path": str(path), "game_id": str(i) * 64,
+                             "file_sha256": campaign.sha(path), "plies": (0, 1), "split": split})
+            saved = {
+                "progress": {"family": "scratch", "samples_seen": 123, "data_positions": 456},
+                "model": {"weight": torch.tensor([1.0])},
+                "optimizer": {"state": {0: {"momentum_buffer": torch.tensor([2.0])}}},
+                "options": asdict(Options()), "manifest": rows,
+            }
+            source = root / "source.pt"
+            torch.save(saved, source)
+            recipe = {"source_checkpoint": "source.pt", "parent_sha256": campaign.sha(source),
+                      "family": "cg14", "lineage": "new", "rating_every": 5}
+            campaign.dump(run / "runtime.json", {"hashes": {}})
+            with patch.object(loop, "load_training", return_value=saved), patch.object(
+                campaign, "seed_cache", return_value="cache"
+            ):
+                receipt = campaign.prepare(root, run, recipe)
+                actual = torch.load(run / "parent.pt", weights_only=True)
+                self.assertEqual(actual["progress"], dict(saved["progress"], family="cg14"))
+                self.assertTrue(torch.equal(actual["model"]["weight"], saved["model"]["weight"]))
+                self.assertTrue(torch.equal(
+                    actual["optimizer"]["state"][0]["momentum_buffer"],
+                    saved["optimizer"]["state"][0]["momentum_buffer"],
+                ))
+                self.assertEqual(actual["manifest"], rows)
+                defaults = asdict(loop.LoopConfig())
+                for key in defaults.keys() - {"selfplay_binary", "feature_binary", "model_store", "sizes"}:
+                    self.assertEqual(receipt["config"][key], defaults[key], key)
+                self.assertEqual(receipt["initial_replay_counts"], {
+                    split: {"games": 1, "positions": 2} for split in ("train", "validation")
+                })
+                self.assertEqual(campaign.prepare(root, run, recipe), receipt)
+            source.write_bytes(b"changed")
+            (run / "launch.json").unlink()
+            with self.assertRaisesRegex(ValueError, "Parent checkpoint changed"):
+                campaign.prepare(root, run, recipe)
+
     def test_incompatible_seed_cache_is_rebuilt_locally(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -176,6 +226,7 @@ class CampaignTests(unittest.TestCase):
             first = parse_args(campaign.rating_arguments(store, "cg11", 5))
             self.assertFalse(first.resume)
             self.assertEqual(first.family, "cg11")
+            self.assertEqual(first.sizes, (9,))
             self.assertEqual(first.include_family, "cg11")
             self.assertEqual(first.family_evaluation_every, 5)
             self.assertEqual(first.model_store, store)

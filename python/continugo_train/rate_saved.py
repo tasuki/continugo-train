@@ -187,6 +187,8 @@ def initialize(store, args):
     config = replace(
         base,
         model_store=str(store),
+        sizes=args.sizes if args.sizes is not None else base.sizes,
+        size_weights="uniform" if args.sizes is not None else base.size_weights,
         gate_games=POLICY["screen_games"],
         reference_games=POLICY["history_games"],
         gate_simulations=(
@@ -529,7 +531,7 @@ def run(args):
         if args.resume:
             if any(
                 getattr(args, name) is not None
-                for name in ["family", "simulations", "seed", "device"]
+                for name in ["family", "simulations", "seed", "device", "sizes"]
             ):
                 raise ValueError("resume restores frozen settings")
             state = torch.load(path, map_location="cpu", weights_only=True)
@@ -567,6 +569,10 @@ def parse_args(argv=None):
     parser.add_argument(
         "--simulations", type=int,
         help=f"fixed simulations per neural move (default {EvaluationConfig.gate_simulations})"
+    )
+    parser.add_argument(
+        "--sizes", type=lambda text: tuple(int(size) for size in text.split(",")),
+        help="evaluation board sizes (default: inherit source); uniform weights when supplied",
     )
     parser.add_argument("--seed", type=int)
     parser.add_argument("--device", choices=["cpu", "cuda"])

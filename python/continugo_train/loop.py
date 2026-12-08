@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class LoopConfig(SelfplayConfig):
     sizes: tuple[int, ...] = DEFAULT_SIZES
     size_weights: str = DEFAULT_SIZE_WEIGHTS
-    games_per_iteration: int = 150
+    games_per_iteration: int | None = None
     games_by_size: str = ""
     size_sampling: str = "downsample"
     microbatch_size_9: int = 0
@@ -90,7 +90,9 @@ class LoopConfig(SelfplayConfig):
             raise ValueError("iteration sizes must be unique and have positive training weights")
         if not self.sizes or any(size not in range(9, 20) for size in self.sizes):
             raise ValueError("sizes must be nonempty and in 9..19")
-        if not 1 <= self.games_per_iteration < 2**32 or not 1 <= self.simulations < 2**32:
+        if (self.games_per_iteration is not None
+                and not 1 <= self.games_per_iteration < 2**32
+                or not 1 <= self.simulations < 2**32):
             raise ValueError("game count and simulations must fit positive native u32 limits")
         if (
             not 1 <= self.policy_simulations < 2**32
@@ -127,7 +129,6 @@ class LoopConfig(SelfplayConfig):
             if value is not None and (not isinstance(value, int) or value < (0 if "exploration" in name else 1)):
                 raise ValueError(f"invalid {name}")
         positive = [
-            "games_per_iteration",
             "simulations",
             "max_moves",
             "proposal_attempts",
@@ -201,9 +202,12 @@ class LoopConfig(SelfplayConfig):
         return self.sizes[(number - 1) % len(self.sizes)]
 
     def game_count(self, number):
-        if not self.games_by_size:
+        size = self.iteration_size(number)
+        if self.games_by_size:
+            return parse_weights(self.games_by_size)[size]
+        if self.games_per_iteration is not None:
             return self.games_per_iteration
-        return parse_weights(self.games_by_size)[self.iteration_size(number)]
+        return round(150 * 9 / size)
 
     def seed_offset(self, number):
         """Number of planned games before this round, including incomplete jobs."""
@@ -1189,6 +1193,8 @@ def parse_args(argv=None):
             kind = (
                 float
                 if field.name == "lr"
+                else int
+                if field.name == "games_per_iteration"
                 else str
                 if field.default is None
                 else type(field.default)
@@ -1198,7 +1204,11 @@ def parse_args(argv=None):
                 dest=field.name,
                 type=kind,
                 metavar=field.name.upper(),
-                help=f"default: {field.default}",
+                help=(
+                    "fixed games per iteration (default: round(150 * 9 / board size))"
+                    if field.name == "games_per_iteration"
+                    else f"default: {field.default}"
+                ),
             )
     return parser.parse_args(argv)
 

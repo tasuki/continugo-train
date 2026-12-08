@@ -102,6 +102,16 @@ class ChampionTests(helpers.LoopHarness):
     def saved_state(self):
         return torch.load(self.store / "ratings/evaluator.pt", weights_only=True)
 
+    def test_explicit_evaluation_sizes_are_independent_of_training(self):
+        (self.store / "ratings").mkdir(exist_ok=True)
+        state = rate_saved.initialize(self.store, rate_saved.parse_args([
+            "--model-store", str(self.store), "--family", "test1", "--sizes", "9",
+        ]))
+        self.assertEqual(self.state["config"]["sizes"], (13,))
+        self.assertEqual(state["config"]["sizes"], (9,))
+        self.assertEqual(state["config"]["size_weights"], "uniform")
+        self.assertEqual(state["rating_protocol"]["board_mix"], {"9": 1})
+
     def test_extra_match_can_skip_neural_reports(self):
         self.evaluate()
         state = self.saved_state()
