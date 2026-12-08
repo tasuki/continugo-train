@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 BINARIES = ("continugo-train", "features", "arena", "rating")
+CONTINUING_LINEAGE = "20261122"
 
 
 def sha(path):
@@ -226,7 +227,7 @@ def prepare(root, run, recipe, lock_fd=None):
              "game_id": row["game_id"], "eligible_positions": len(row["plies"])}
             for row in sorted(parent["manifest"], key=lambda row: row["path"])
         ]
-        config = asdict(loop.LoopConfig())
+        config = asdict(loop.LoopConfig(model_store=str(root / "artifacts" / CONTINUING_LINEAGE)))
     else:
         source = root / recipe["source_loop"]
         state = torch.load(source / "loop.pt", map_location="cpu", weights_only=True)

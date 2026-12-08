@@ -84,7 +84,7 @@ class CampaignTests(unittest.TestCase):
             source = root / "source.pt"
             torch.save(saved, source)
             recipe = {"source_checkpoint": "source.pt", "parent_sha256": campaign.sha(source),
-                      "family": "cg14", "lineage": "new", "rating_every": 5}
+                      "family": "cg14", "rating_every": 5}
             campaign.dump(run / "runtime.json", {"hashes": {}})
             with patch.object(loop, "load_training", return_value=saved), patch.object(
                 campaign, "seed_cache", return_value="cache"
@@ -98,6 +98,7 @@ class CampaignTests(unittest.TestCase):
                     saved["optimizer"]["state"][0]["momentum_buffer"],
                 ))
                 self.assertEqual(actual["manifest"], rows)
+                self.assertEqual(receipt["config"]["model_store"], str(root / "artifacts/20261122"))
                 defaults = asdict(loop.LoopConfig())
                 for key in defaults.keys() - {"selfplay_binary", "feature_binary", "model_store", "sizes"}:
                     self.assertEqual(receipt["config"][key], defaults[key], key)

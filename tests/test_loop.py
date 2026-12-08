@@ -832,6 +832,41 @@ class LoopTests(LoopHarness):
                 loop.run_process(["fake"], output / "child.log", descriptor)
             kill.assert_called_once_with(1234, signal.SIGINT)
 
+    def test_first_selfplay_interrupt_drains_without_signalling_child(self):
+        output = self.root / "draining"
+        output.mkdir()
+        stop = output / "selfplay.stop"
+
+        def wait(timeout=None):
+            if not stop.exists():
+                raise KeyboardInterrupt
+            return 0
+
+        with (
+            patch.object(loop.subprocess, "Popen") as popen,
+            patch.object(loop.os, "killpg") as kill,
+        ):
+            popen.return_value.wait.side_effect = wait
+            with self.assertRaises(KeyboardInterrupt):
+                loop.run_process(["native", "--engine", "neural"], output / "selfplay.log", ())
+            kill.assert_not_called()
+            self.assertIn("--stop-file", popen.call_args.args[0])
+            self.assertFalse(stop.exists())
+
+    def test_second_selfplay_interrupt_forces_child_cleanup(self):
+        output = self.root / "force-draining"
+        output.mkdir()
+        with (
+            patch.object(loop.subprocess, "Popen") as popen,
+            patch.object(loop.os, "killpg") as kill,
+        ):
+            popen.return_value.pid = 1234
+            popen.return_value.wait.side_effect = [KeyboardInterrupt, KeyboardInterrupt, 0]
+            with self.assertRaises(KeyboardInterrupt):
+                loop.run_process(["native", "--engine", "neural"], output / "selfplay.log", ())
+            kill.assert_called_once_with(1234, signal.SIGINT)
+            self.assertFalse((output / "selfplay.stop").exists())
+
     @unittest.skipUnless(
         importlib.util.find_spec("onnx") and importlib.util.find_spec("onnxruntime"),
         "install inference extra",

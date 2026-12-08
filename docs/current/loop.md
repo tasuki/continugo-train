@@ -223,8 +223,23 @@ and resumes contiguous completed epochs with optimizer, holdouts and counters in
 Partial epochs are not saved. Training/actor state is restored from run-owned files,
 never interpreted as publication permission.
 
-Ctrl-C interrupts the child process group and waits/escalates for cleanup. Inherited
-OS locks prevent racing a live child. Never unlink `.loop.lock` or a live/malformed
+During self-play, the first Ctrl-C (or SIGTERM to the supervisor) requests a
+**graceful drain**: stop launching games, let every active game finish normally,
+save its SGF and finish its feature cache, then exit without starting training.
+There is no drain timeout; large-board games can take hours. A second interrupt
+forces child-process-group cleanup and may discard unfinished games. Completed
+games form a contiguous index/seed prefix, so normal graceful recovery needs only
+one remaining tail batch rather than many singleton gap attempts.
+
+This applies to newly frozen runtimes. Existing frozen campaigns keep their old
+interrupt behavior until explicitly upgraded; changing source does not upgrade a
+running process. Other stages (training, evaluation, export) retain their normal
+interrupt/cleanup behavior. Direct native self-play supports `--stop-file PATH`:
+creating that file requests the same drain; direct native signals are not a drain
+request. Statistics distinguish actually generated games from `requested_games`
+and mark `stopped_early`; unstarted games are not counted as truncated.
+
+Inherited OS locks prevent racing a live child. Never unlink `.loop.lock` or a live/malformed
 `.train.lock` to bypass it. This is process-interruption safety, not end-to-end
 power-loss or bitwise GPU reproducibility. Window limits bound active selection,
 not total disk use or the ancestral holdout ledger.

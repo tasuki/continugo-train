@@ -14,7 +14,7 @@ use continugo_train::{
     selfplay::{
         Engine, GameRecord, PolicySearchConfig, SelfplayConfig, generate, generate_neural,
         generate_profiled,
-        parallel::{ParallelConfig, generate_parallel},
+        parallel::{ParallelConfig, generate_parallel_with_stop},
     },
 };
 use std::{
@@ -126,6 +126,9 @@ struct Args {
     /// Write machine-readable run totals and inference stages to a new JSON file.
     #[arg(long)]
     stats_json: Option<PathBuf>,
+    /// If this file appears, stop launching games and finish/save active games.
+    #[arg(long)]
+    stop_file: Option<PathBuf>,
     #[command(flatten)]
     nn_view: NnHtmlArgs,
     #[command(flatten)]
@@ -246,6 +249,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut stdout = io::stdout().lock();
     let started = Instant::now();
     let mut total_moves = 0;
+    let mut generated = 0;
     let mut completed = 0;
     let mut draws = 0;
     let mut cacheable_games = 0;
@@ -254,6 +258,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     generation_seconds: f64|
      -> Result<(), String> {
         total_moves += record.metadata.policies.len();
+        generated += 1;
         completed += usize::from(record.metadata.result.is_some());
         if matches!(record.metadata.result, Some(territory::Outcome::Draw)) {
             draws += 1;
@@ -309,15 +314,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(())
     };
     let parallel_stats = if parallel.concurrent_games.min(args.games as usize) > 1 {
-        Some(generate_parallel(
+        Some(generate_parallel_with_stop(
             &boards,
             &config,
             evaluator.take().unwrap(),
             parallel,
+            || args.stop_file.as_ref().is_some_and(|path| path.exists()),
             &mut emit,
         )?)
     } else {
         for index in 0..args.games {
+            if args.stop_file.as_ref().is_some_and(|path| path.exists()) {
+                break;
+            }
             let board = boards[index as usize % boards.len()];
             let seed = args.seed.wrapping_add(u64::from(index));
             let game_started = Instant::now();
@@ -335,7 +344,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let elapsed = started.elapsed().as_secs_f64();
     eprintln!(
         "{} games ({} completed), {} moves in {:.3}s ({:.2} moves/s)",
-        args.games,
+        generated,
         completed,
         total_moves,
         elapsed,
@@ -343,8 +352,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     eprintln!(
         "outcomes: draws={draws} truncated={}",
-        args.games as usize - completed
+        generated - completed
     );
+    if generated < args.games as usize {
+        eprintln!(
+            "graceful stop: saved {generated}/{} games; active games drained",
+            args.games
+        );
+    }
     if let Some(stats) = &parallel_stats {
         eprintln!("native inference: {stats:?}");
     } else if let Some(evaluator) = &evaluator {
@@ -355,8 +370,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             .as_ref()
             .or_else(|| evaluator.as_ref().map(|e| &e.stats));
         let summary = serde_json::json!({
-            "games": args.games, "completed": completed, "draws": draws,
-            "truncated": args.games as usize - completed, "moves": total_moves,
+            "games": generated, "requested_games": args.games,
+            "stopped_early": generated < args.games as usize,
+            "completed": completed, "draws": draws,
+            "truncated": generated - completed, "moves": total_moves,
             "seconds": elapsed, "moves_per_second": total_moves as f64 / elapsed,
             "inference": stats,
         });

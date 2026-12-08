@@ -3,6 +3,11 @@
 Campaign recipes live in their ignored campaign directories under `runs/`.
 Only common orchestration is committed, in `python/continugo_train/campaign.py`.
 
+The continuing artifact lineage is **`20261122`**, including cg14 and future
+families. Standalone-checkpoint continuations default to that store; an explicit
+`lineage: "20261122"` is also valid. Reuse its existing evaluator and champion history. Date-stamped campaign directories do not imply new artifact
+lineages. Create a separate lineage only on explicit user request.
+
 From the repository root:
 
 ```sh
@@ -87,8 +92,9 @@ output directory, including `run.pid`, `status.json`, `loop/loop.log` and stage 
 ## Standalone checkpoint continuations
 
 A recipe can use `source_checkpoint` and `parent_sha256` instead of
-`source_loop` / `source_round`. It also supplies `family`, `lineage`, `output`,
-`iterations` and `rating_every`. Preparation imports the checkpoint's complete
+`source_loop` / `source_round`. It also supplies `family`, `output`,
+`iterations` and `rating_every`; `lineage` defaults to the continuing `20261122`
+store. Preparation imports the checkpoint's complete
 manifest corpus and permanent split ledger, preserving weights, BatchNorm,
 optimizer and cumulative counters. Source checkpoint and every SGF are hash-checked;
 compatible feature caches are reused read-only. Loop settings come directly from

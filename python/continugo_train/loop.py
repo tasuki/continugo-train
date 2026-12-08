@@ -293,7 +293,28 @@ def loop_lock(directory):
         yield stream.fileno()
 
 
+def interrupt_process(process):
+    # SIGINT lets the trainer close feature workers and release its lock.
+    for sig, timeout in [(signal.SIGINT, 20), (signal.SIGTERM, 5), (signal.SIGKILL, None)]:
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=timeout)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def run_process(command, logfile, lock_fd, environment=None):
+    # Native self-play checks this only between games. The supervisor must not
+    # forward its first interrupt to the process group: that would kill games.
+    stop_file = logfile.with_suffix(".stop").resolve() if "--engine" in command else None
+    if stop_file is not None:
+        if stop_file.exists():
+            raise ValueError(f"stale self-play stop request: {stop_file}")
+        command = [*command, "--stop-file", str(stop_file)]
     with logfile.open("a") as stream:
         stream.write(f"command={command!r}\n")
         stream.flush()
@@ -308,19 +329,23 @@ def run_process(command, logfile, lock_fd, environment=None):
         )
         try:
             code = process.wait()
-        except BaseException:
-            # SIGINT lets the trainer close feature workers and release its lock.
-            for sig, timeout in [(signal.SIGINT, 20), (signal.SIGTERM, 5), (signal.SIGKILL, None)]:
+        except BaseException as error:
+            if stop_file is not None and isinstance(error, KeyboardInterrupt):
                 try:
-                    os.killpg(process.pid, sig)
-                except ProcessLookupError:
-                    pass
-                try:
-                    process.wait(timeout=timeout)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
+                    stop_file.touch()
+                    message = "Stopping self-play: finishing active games and caches; interrupt again to force stop."
+                    print(message, file=sys.stderr, flush=True)
+                    stream.write(message + "\n")
+                    stream.flush()
+                    process.wait()  # No timeout: larger-board games can take hours.
+                except BaseException:
+                    interrupt_process(process)
+            else:
+                interrupt_process(process)
             raise
+        finally:
+            if stop_file is not None:
+                stop_file.unlink(missing_ok=True)
     if code:
         raise RuntimeError(f"stage exited {code}; see {logfile}")
 
@@ -1452,6 +1477,10 @@ def run_loop(args):
 
 
 def main(argv=None):
+    def stop(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
     try:
         run_loop(parse_args(argv))
     except KeyboardInterrupt:

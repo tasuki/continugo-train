@@ -84,6 +84,61 @@ fn arena_shares_models_and_drains_both_pipelines() {
 
 #[test]
 #[ignore = "requires CONTINUGO_TEST_MODEL and ORT_DYLIB_PATH; run by Python inference tests"]
+fn selfplay_stop_drains_admitted_games_without_starting_the_queue() {
+    use continugo_train::selfplay::{
+        Engine, SelfplayConfig,
+        parallel::{ParallelConfig, generate_parallel_with_stop},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let model = PathBuf::from(std::env::var_os("CONTINUGO_TEST_MODEL").unwrap());
+    let device = if std::env::var("CONTINUGO_TEST_DEVICE").as_deref() == Ok("cuda") {
+        InferenceDevice::Cuda
+    } else {
+        InferenceDevice::Cpu
+    };
+    let config = SelfplayConfig {
+        engine: Engine::Neural,
+        max_moves: 2,
+        komi: 7.0,
+        komi_stddev: 0.0,
+        search: support::search_config(),
+        policy_search: None,
+    };
+    for admitted in [0, 4] {
+        let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
+        evaluator.configure_features(2, 64).unwrap();
+        let admissions = AtomicUsize::new(0);
+        let mut indices = Vec::new();
+        generate_parallel_with_stop(
+            &[Board::new(9).unwrap()],
+            &config,
+            evaluator,
+            ParallelConfig {
+                games: 20,
+                seed: 7,
+                concurrent_games: 4,
+                batching: BatchingConfig {
+                    max_batch: 4,
+                    max_wait: Duration::from_millis(2),
+                },
+            },
+            || admissions.fetch_add(1, Ordering::SeqCst) >= admitted,
+            |index, record, _| {
+                assert_eq!(record.metadata.seed, 7 + u64::from(index));
+                assert_eq!(record.metadata.policies.len(), 2);
+                indices.push(index);
+                Ok(())
+            },
+        )
+        .unwrap();
+        indices.sort_unstable();
+        assert_eq!(indices, (0..admitted as u32).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+#[ignore = "requires CONTINUGO_TEST_MODEL and ORT_DYLIB_PATH; run by Python inference tests"]
 fn per_search_cells_share_contexts_but_not_policy_selection() {
     let model = PathBuf::from(std::env::var_os("CONTINUGO_TEST_MODEL").unwrap());
     let device = if std::env::var("CONTINUGO_TEST_DEVICE").as_deref() == Ok("cuda") {

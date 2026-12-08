@@ -39,6 +39,19 @@ pub fn generate_parallel(
     config: &SelfplayConfig,
     evaluator: OnnxEvaluator,
     options: ParallelConfig,
+    emit: impl FnMut(u32, GameRecord, f64) -> Result<(), String>,
+) -> Result<InferenceStats, String> {
+    generate_parallel_with_stop(boards, config, evaluator, options, || false, emit)
+}
+
+/// Cooperatively stop admitting games, while completing and emitting every
+/// in-flight game. The predicate is checked only between games, never mid-search.
+pub fn generate_parallel_with_stop(
+    boards: &[Board],
+    config: &SelfplayConfig,
+    evaluator: OnnxEvaluator,
+    options: ParallelConfig,
+    stop_requested: impl Fn() -> bool + Sync,
     mut emit: impl FnMut(u32, GameRecord, f64) -> Result<(), String>,
 ) -> Result<InferenceStats, String> {
     options.validate()?;
@@ -65,8 +78,9 @@ pub fn generate_parallel(
             let sender = sender.clone();
             let next = &next;
             let cancelled = &cancelled;
+            let stop_requested = &stop_requested;
             games.push(scope.spawn(move || {
-                while !cancelled.load(Ordering::Relaxed) {
+                while !cancelled.load(Ordering::Relaxed) && !stop_requested() {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= options.games as usize {
                         break;

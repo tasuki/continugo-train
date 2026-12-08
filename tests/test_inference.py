@@ -652,6 +652,49 @@ class NativeInferenceTests(unittest.TestCase):
     def test_native_batched_outputs_and_worker_lifecycle(self):
         self.check_batches()
 
+    def test_selfplay_stop_file_drains_games_and_keeps_a_contiguous_prefix(self):
+        import subprocess
+        import time
+
+        from continugo_train.selfplay import SelfplayConfig, arguments
+
+        output = self.root / "drained-selfplay"
+        stop = self.root / "drained-selfplay.stop"
+        stats = self.root / "drained-selfplay.json"
+        command = [
+            str(ROOT / "target/release/continugo-train"),
+            *arguments(SelfplayConfig(policy_search_probability=0.0).native_settings()),
+            "--engine", "neural", "--model", str(self.bundle),
+            "--ort-library", str(self.library), "--device", "cpu",
+            "--games", "1000", "--sizes", "9", "--size-weights", "uniform",
+            "--seed", "8120", "--simulations", "2", "--max-moves", "2",
+            "--concurrent-games", "4", "--inference-batch-size", "4",
+            "--no-feature-cache", "--output", str(output),
+            "--stop-file", str(stop), "--stats-json", str(stats),
+        ]
+        with (self.root / "drained-selfplay.log").open("w") as log:
+            process = subprocess.Popen(command, stdout=log, stderr=log)
+            try:
+                deadline = time.monotonic() + 30
+                while not list(output.glob("*.sgf")):
+                    self.assertIsNone(process.poll(), "self-play exited before saving a game")
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.002)
+                stop.touch()
+                self.assertEqual(process.wait(timeout=30), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        records = sorted(output.glob("*.sgf"))
+        self.assertTrue(0 < len(records) < 1000)
+        self.assertEqual([int(p.name.split("-")[1]) for p in records], list(range(1, len(records) + 1)))
+        summary = json.loads(stats.read_text())
+        self.assertEqual(summary["games"], len(records))
+        self.assertEqual(summary["requested_games"], 1000)
+        self.assertTrue(summary["stopped_early"])
+        self.assertEqual(summary["truncated"], len(records) - summary["completed"])
+
     @unittest.skipUnless(GPU_READY, "requires setup-gpu and an NVIDIA GPU")
     def test_cuda_batched_outputs_and_worker_lifecycle(self):
         library, environment = inference_environment("cuda", gpu_library())
