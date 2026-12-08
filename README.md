@@ -24,6 +24,11 @@ Winning passes are not forced: they compete with continuations on the same utili
 
 ## Current operating policy
 
+**Continue artifact lineage `20261122` across campaign families.** A new family
+(such as cg14) does not create a new lineage, evaluator or champion history. Use
+`artifacts/20261122/` unless the user explicitly requests a separate lineage;
+never derive a new artifact lineage from the campaign's date.
+
 Experimental actors may advance independently, but accepted networks require
 [explicit hash-pinned approval](docs/current/model-store.md#approval-operation)
 and convincing strength against the reference. The [loop](docs/current/loop.md)

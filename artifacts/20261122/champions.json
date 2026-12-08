@@ -344,8 +344,32 @@
       "total_wins": 1,
       "complete": true,
       "recorded_at": "2026-12-02T14:46:31.389447+00:00"
+    },
+    "cg14-r0005": {
+      "decision": "screen-failed",
+      "opponent": "cg12-r0060",
+      "screen_wins": 5,
+      "total_wins": 5,
+      "complete": true,
+      "recorded_at": "2026-12-08T11:19:01.597494+00:00"
+    },
+    "cg14-r0010": {
+      "decision": "screen-failed",
+      "opponent": "cg12-r0060",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-08T11:28:50.065086+00:00"
+    },
+    "cg14-r0015": {
+      "decision": "screen-failed",
+      "opponent": "cg12-r0060",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-08T18:55:37.441620+00:00"
     }
   },
   "pending": null,
-  "next_seed": 97003840
+  "next_seed": 97003855
 }

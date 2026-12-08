@@ -259,7 +259,10 @@ def _refresh(root, feature_binary):
         {
             "lineage": "" if name == ratings.REFERENCE_ID else catalog[name]["lineage"],
             "network": "random" if name == ratings.REFERENCE_ID else name,
-            **{key: states[name][key] for key in COLUMNS if key != "network"},
+            **{
+                key: round(states[name][key]) if key in ("rating", "deviation") else states[name][key]
+                for key in COLUMNS if key != "network"
+            },
         }
         for name in order
         if name in states

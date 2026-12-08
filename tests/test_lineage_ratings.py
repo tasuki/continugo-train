@@ -154,7 +154,10 @@ class LineageRatingsTests(unittest.TestCase):
         self.assertEqual(self.refresh(), (states, 0))
         rows = lineage_ratings.overlay(self.root)
         self.assertEqual(list(rows), [("", "random"), ("11", "a"), ("22", "b")])
-        self.assertEqual(float(rows["11", "a"]["rating"]), states["a"]["rating"])
+        for (lineage, name), row in rows.items():
+            identity = ratings.REFERENCE_ID if not lineage else name
+            for key in ("rating", "deviation"):
+                self.assertEqual(row[key], str(round(states[identity][key])))
         champion_wins.update(self.root)
         self.assertIn("a,1,,2", (self.root / "champion-wins.csv").read_text())
         records = [
@@ -183,7 +186,8 @@ class LineageRatingsTests(unittest.TestCase):
             with (self.root / lineage / "networks09.csv").open(newline="") as stream:
                 rows = list(csv.DictReader(stream))
             self.assertEqual([row["network"] for row in rows], ["random", name])
-            self.assertEqual(float(rows[1]["rating"]), states[name]["rating"])
+            for key in ("rating", "deviation"):
+                self.assertEqual(rows[1][key], str(round(states[name][key])))
             self.assertEqual(int(rows[1]["games"]), 2)
         # Publishing another game's evidence changes both views, not only its caller.
         before = states["b"]["rating"]
@@ -192,7 +196,7 @@ class LineageRatingsTests(unittest.TestCase):
         self.assertNotEqual(states["b"]["rating"], before)
         with (self.root / "22/networks09.csv").open(newline="") as stream:
             row = list(csv.DictReader(stream))[1]
-        self.assertEqual(float(row["rating"]), states["b"]["rating"])
+        self.assertEqual(row["rating"], str(round(states["b"]["rating"])))
 
     def test_wrong_komi_or_runtime_or_seed_is_rejected(self):
         path = self.shared / "a-vs-b-seed100.sgf"

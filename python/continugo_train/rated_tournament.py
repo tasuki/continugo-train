@@ -44,6 +44,9 @@ def refresh(runner):
             continue  # Do not invent ratings for unplayed networks.
         values = dict(estimates[key])
         values["rating"] += state["anchor_rating"] - 100
+        # Round only the exported view, not the fitted estimates or anchor.
+        for key in ("rating", "deviation"):
+            values[key] = round(values[key])
         rows.append({"network": name, **values})
     size = state["board_size"]
     ratings._atomic_csv(runner.root / f"networks{size:02d}.csv", columns, rows)

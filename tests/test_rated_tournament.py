@@ -62,9 +62,13 @@ class TournamentRatingsTests(unittest.TestCase):
             with (store / "networks13.csv").open() as stream:
                 rows = {r["network"]: r for r in csv.DictReader(stream)}
             self.assertEqual(set(rows), {ANCHOR, "cg13-r0005"})
-            self.assertEqual(float(rows[ANCHOR]["rating"]), 1824.3)
+            self.assertEqual(rows[ANCHOR]["rating"], "1824")
+            self.assertEqual(state["anchor_rating"], 1824.3)
             self.assertEqual(float(rows[ANCHOR]["deviation"]), 0)
-            self.assertAlmostEqual(float(rows["cg13-r0005"]["rating"]), 1824.3)
+            self.assertEqual(rows["cg13-r0005"]["rating"], "1824")
+            for row in rows.values():
+                for key in ("rating", "deviation"):
+                    self.assertEqual(row[key], str(int(row[key])))
             self.assertGreater(float(rows["cg13-r0005"]["deviation"]), 0)
             self.assertEqual(int(rows[ANCHOR]["games"]), 2)
             self.assertEqual(nine.read_text(), "unchanged nine ratings")
