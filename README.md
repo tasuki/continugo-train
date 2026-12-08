@@ -127,6 +127,10 @@ Games are saved in completion order, with stable paired seeds, colors, and filen
 Existing running/frozen evaluators are unchanged; using the new arena in a frozen
 evaluator requires the explicit runtime-upgrade workflow.
 
+Native feature extraction and inference use [reusable host buffers](docs/current/memory-pools.md).
+Idle buffer retention defaults to 24 GiB maximum; set `CONTINUGO_BUFFER_POOL_BYTES`
+to adjust it, or `0` to disable reuse. Storage grows on demand, not at startup.
+
 To see what the network sees, use the [neural game microscope](docs/current/nn-viewer.md):
 `mise run nn-view` for existing training/rated SGFs, or add
 `--nn-html --nn-checkpoint FILE` to neural self-play/arena. Each `.nn.html` is a

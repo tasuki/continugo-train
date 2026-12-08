@@ -54,8 +54,8 @@ pub(super) fn build<const PROFILE: bool>(
     let area = n * n;
     let edges = crate::targets::raster_bounds(n);
     let grid = spatial::Grid::with_bridge_radius(&edges, 0.30);
-    extractor.coarse = vec![0.0; COARSE_PLANES.len() * area];
-    let mut sizes: [Option<Vec<f32>>; 2] = [None, None];
+    extractor.coarse = crate::buffer_pool::Buffer::filled(COARSE_PLANES.len() * area, 0.0);
+    let mut sizes: [Option<crate::buffer_pool::Buffer<f32>>; 2] = [None, None];
     let mut liberties = [Vec::new(), Vec::new()];
     let mut geometry = retain_geometry.then(Geometry::default);
     for color in [game.on_move(), game.on_move().other()] {

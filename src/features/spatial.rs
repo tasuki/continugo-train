@@ -45,8 +45,8 @@ impl<'a> Grid<'a> {
         }
     }
 
-    pub fn canvas(&self) -> Vec<f32> {
-        vec![0.0; self.axis.len().pow(2)]
+    pub fn canvas(&self) -> crate::buffer_pool::Buffer<f32> {
+        crate::buffer_pool::Buffer::filled(self.axis.len().pow(2), 0.0)
     }
 
     fn indices(&self, low: f64, high: f64) -> std::ops::Range<usize> {
@@ -146,9 +146,9 @@ impl<'a> Grid<'a> {
         self.group_values(&mut [canvas], board, stones, members, [value]);
     }
 
-    pub fn reduce(&self, canvas: &[f32]) -> Vec<f32> {
+    pub fn reduce(&self, canvas: &[f32]) -> crate::buffer_pool::Buffer<f32> {
         let n = self.resolution;
-        let mut result = vec![0.0; n * n];
+        let mut result = crate::buffer_pool::Buffer::filled(n * n, 0.0);
         for y in 0..n {
             for x in 0..n {
                 if self.edges[x + 1] <= self.edges[x] || self.edges[y + 1] <= self.edges[y] {
@@ -167,7 +167,11 @@ impl<'a> Grid<'a> {
     }
 
     /// Union of stone-radius capsules swept over exact source row spans.
-    pub fn footprints(&self, spans: &[LibertySpan], radius: i32) -> Vec<f32> {
+    pub fn footprints(
+        &self,
+        spans: &[LibertySpan],
+        radius: i32,
+    ) -> crate::buffer_pool::Buffer<f32> {
         footprint_raster::rasterize(self, spans, radius)
     }
 
@@ -274,9 +278,9 @@ pub(super) fn union_spans(mut spans: Vec<LibertySpan>) -> Vec<LibertySpan> {
 }
 
 /// Exact coverage of unit squares about integer liberty-center coordinates.
-pub(super) fn centers(spans: &[LibertySpan], edges: &[f64]) -> Vec<f32> {
+pub(super) fn centers(spans: &[LibertySpan], edges: &[f64]) -> crate::buffer_pool::Buffer<f32> {
     let n = edges.len() - 1;
-    let mut result = vec![0.0f64; n * n];
+    let mut result = crate::buffer_pool::Buffer::filled(n * n, 0.0f64);
     let indices = |low: f64, high: f64| {
         edges
             .partition_point(|&p| p <= low)
@@ -299,10 +303,11 @@ pub(super) fn centers(spans: &[LibertySpan], edges: &[f64]) -> Vec<f32> {
             }
         }
     }
-    result
-        .into_iter()
-        .map(|v| v.clamp(0.0, 1.0) as f32)
-        .collect()
+    let mut output = crate::buffer_pool::Buffer::filled(n * n, 0.0f32);
+    for (out, &v) in output.iter_mut().zip(result.iter()) {
+        *out = v.clamp(0.0, 1.0) as f32;
+    }
+    output
 }
 
 #[cfg(test)]

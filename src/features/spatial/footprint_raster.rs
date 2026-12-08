@@ -84,10 +84,15 @@ fn insert(intervals: &mut Vec<(f64, f64)>, mut left: f64, mut right: f64) {
     }
 }
 
-pub(super) fn rasterize(grid: &Grid<'_>, spans: &[LibertySpan], radius: i32) -> Vec<f32> {
+pub(super) fn rasterize(
+    grid: &Grid<'_>,
+    spans: &[LibertySpan],
+    radius: i32,
+) -> crate::buffer_pool::Buffer<f32> {
     let n = grid.resolution;
+    let mut output = crate::buffer_pool::Buffer::filled(n * n, 0.0);
     if spans.is_empty() {
-        return vec![0.0; n * n];
+        return output;
     }
     let table = if spans[0].y >= 0 && spans.last().unwrap().y < COORD_RANGE {
         kernel(grid, radius)
@@ -95,8 +100,9 @@ pub(super) fn rasterize(grid: &Grid<'_>, spans: &[LibertySpan], radius: i32) -> 
         None
     };
     let radius = f64::from(radius);
-    let mut counts = vec![0u32; n * n];
-    let mut intervals = Vec::new();
+    let mut counts = crate::buffer_pool::Buffer::filled(n * n, 0u32);
+    let mut intervals = crate::buffer_pool::Buffer::filled(32, (0.0f64, 0.0f64));
+    intervals.clear();
     for (y, &coordinate) in grid.axis.iter().enumerate() {
         let first = spans.partition_point(|s| f64::from(s.y) < coordinate - radius);
         let last = spans.partition_point(|s| f64::from(s.y) <= coordinate + radius);
@@ -138,16 +144,11 @@ pub(super) fn rasterize(grid: &Grid<'_>, spans: &[LibertySpan], radius: i32) -> 
             }
         }
     }
-    counts
-        .into_iter()
-        .enumerate()
-        .map(|(i, count)| {
-            let (x, y) = (i % n, i / n);
-            if grid.edges[x + 1] <= grid.edges[x] || grid.edges[y + 1] <= grid.edges[y] {
-                0.0
-            } else {
-                (f64::from(count) / grid.samples.pow(2) as f64) as f32
-            }
-        })
-        .collect()
+    for (i, &count) in counts.iter().enumerate() {
+        let (x, y) = (i % n, i / n);
+        if grid.edges[x + 1] > grid.edges[x] && grid.edges[y + 1] > grid.edges[y] {
+            output[i] = (f64::from(count) / grid.samples.pow(2) as f64) as f32;
+        }
+    }
+    output
 }

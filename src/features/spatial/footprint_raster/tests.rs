@@ -163,8 +163,8 @@ fn profile_real_footprints() {
                 .collect();
             for s in &spans {
                 assert_eq!(
-                    grid.footprints_reference(s, radius),
-                    rasterize(&grid, s, radius)
+                    grid.footprints_reference(s, radius).as_slice(),
+                    rasterize(&grid, s, radius).as_slice()
                 );
             }
             let mut pairs = Vec::new();
@@ -178,7 +178,9 @@ fn profile_real_footprints() {
                         .iter()
                         .map(|s| {
                             if mode == 0 {
-                                grid.footprints_reference(black_box(s), radius)
+                                crate::buffer_pool::Buffer::from(
+                                    grid.footprints_reference(black_box(s), radius),
+                                )
                             } else {
                                 rasterize(&grid, black_box(s), radius)
                             }

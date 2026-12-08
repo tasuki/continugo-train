@@ -1,7 +1,10 @@
 //! Resolution-bucketed encoding and selective exact scoring. Schema 5 defaults
 //! to direct geometric proposals; complete cells remain a reference/legacy mode.
 use super::{Evaluation, LeafEstimate, OnnxEvaluator, cache::Context};
-use crate::features::{FeatureExtractor, resolution};
+use crate::{
+    buffer_pool::Buffer,
+    features::{FeatureExtractor, resolution},
+};
 use continugo_rules::{COORDINATE_ACTIONS, Game};
 use ort::value::Tensor;
 use rayon::prelude::*;
@@ -28,7 +31,7 @@ type PolicyQuery<'a> = (
 );
 
 pub(super) type CoarseRaster = (
-    Vec<f32>,
+    Buffer<f32>,
     crate::features::CoarseProfile,
     Option<Arc<crate::geometry_proposals::Geometry>>,
 );
@@ -211,10 +214,12 @@ impl OnnxEvaluator {
                 }
             };
             let planes = self.metadata.feature_spec.coarse.len();
-            let mut coarse = Vec::with_capacity(indices.len() * planes * size * size);
+            let mut coarse = Buffer::filled(indices.len() * planes * size * size, 0.0);
+            let mut offset = 0;
             let mut geometries = Vec::with_capacity(indices.len());
             for (raster, stages, geometry) in rasters? {
-                coarse.extend(raster);
+                coarse[offset..offset + raster.len()].copy_from_slice(&raster);
+                offset += raster.len();
                 self.stats.coarse_stages.merge(&stages);
                 geometries.push(geometry);
             }
@@ -223,9 +228,10 @@ impl OnnxEvaluator {
             self.stats.feature_seconds += seconds;
             let tick = Instant::now();
             let batch = indices.len();
-            let inputs = ort::inputs![
-                "coarse" => Tensor::from_array(([batch, planes, size, size], coarse))?
-            ]?;
+            let inputs: Vec<(Cow<'_, str>, ort::session::SessionInputValue<'_>)> = vec![(
+                "coarse".into(),
+                coarse.tensor([batch, planes, size, size])?.into(),
+            )];
             let encoded = if schema == 7 {
                 let komi: Vec<f32> = indices
                     .iter()
@@ -361,10 +367,11 @@ impl OnnxEvaluator {
             let seconds = tick.elapsed().as_secs_f64();
             self.stats.feature_seconds += seconds;
             self.stats.move_seconds += seconds;
-            let spatial: Vec<f32> = indices
-                .iter()
-                .flat_map(|&i| queries[i].1.spatial.iter().copied())
-                .collect();
+            let stride = self.metadata.config.policy_hidden * size * size;
+            let mut spatial = Buffer::filled(batch * stride, 0.0);
+            for (row, &i) in indices.iter().enumerate() {
+                spatial[row * stride..(row + 1) * stride].copy_from_slice(&queries[i].1.spatial);
+            }
             // Root temperature and noise are per request, never cached. The
             // existing expensive-root flag gates both; all other queries use T=1.
             let temperatures: Vec<_> = indices
@@ -499,8 +506,8 @@ impl OnnxEvaluator {
                     None => (0..batch).map(extract).collect(),
                 }?;
                 let fields = self.metadata.feature_spec.moves.len();
-                let mut exact = vec![0.0; batch * width * fields];
-                let mut ids = vec![0i64; batch * width];
+                let mut exact = Buffer::filled(batch * width * fields, 0.0);
+                let mut ids = Buffer::filled(batch * width, 0i64);
                 for (row, moves) in moves.iter().enumerate() {
                     let offset = row * width * fields;
                     exact[offset..offset + moves.exact.len()].copy_from_slice(&moves.exact);
@@ -512,11 +519,17 @@ impl OnnxEvaluator {
                 self.stats.feature_seconds += seconds;
                 self.stats.move_seconds += seconds;
                 let tick = Instant::now();
-                let output = self.scorer.run(ort::inputs![
-                    "spatial" => Tensor::from_array(([batch, self.metadata.config.policy_hidden, size, size], spatial.as_slice()))?,
-                    "exact" => Tensor::from_array(([batch, width, fields], exact))?,
-                    "actions" => Tensor::from_array(([batch, width], ids))?
-                ]?)?;
+                let inputs: Vec<(Cow<'_, str>, ort::session::SessionInputValue<'_>)> = vec![
+                    (
+                        "spatial".into(),
+                        spatial
+                            .tensor([batch, self.metadata.config.policy_hidden, size, size])?
+                            .into(),
+                    ),
+                    ("exact".into(), exact.tensor([batch, width, fields])?.into()),
+                    ("actions".into(), ids.tensor([batch, width])?.into()),
+                ];
+                let output = self.scorer.run(inputs)?;
                 let (shape, scores) = output["logits"].try_extract_raw_tensor::<f32>()?;
                 if shape != [batch as i64, width as i64] || scores.iter().any(|v| !v.is_finite()) {
                     return Err("invalid scorer outputs".into());
@@ -539,12 +552,12 @@ impl OnnxEvaluator {
             }
             for (row, &i) in indices.iter().enumerate() {
                 let context = &queries[i].1;
-                let mut maxima = vec![f64::NEG_INFINITY; size * size];
+                let mut maxima = Buffer::filled(size * size, f64::NEG_INFINITY);
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
                     let cell = crate::cells::cell(action.index(), size);
                     maxima[cell] = maxima[cell].max(f64::from(score));
                 }
-                let mut sums = vec![0.0f64; size * size];
+                let mut sums = Buffer::filled(size * size, 0.0f64);
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
                     if score.is_finite() {
                         let cell = crate::cells::cell(action.index(), size);

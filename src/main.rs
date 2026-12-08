@@ -365,6 +365,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else if let Some(evaluator) = &evaluator {
         eprintln!("native inference: {:?}", evaluator.stats);
     }
+    eprintln!(
+        "reusable buffers: {}",
+        continugo_train::buffer_pool::stats()
+    );
     if let Some(path) = &args.stats_json {
         let stats = parallel_stats
             .as_ref()
@@ -376,6 +380,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "truncated": generated - completed, "moves": total_moves,
             "seconds": elapsed, "moves_per_second": total_moves as f64 / elapsed,
             "inference": stats,
+            "buffer_pool": continugo_train::buffer_pool::stats(),
         });
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         serde_json::to_writer_pretty(file, &summary)?;

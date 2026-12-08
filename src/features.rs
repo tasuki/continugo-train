@@ -190,8 +190,8 @@ fn schema45_count_feature(count: usize) -> f32 {
 pub struct MoveFeatures {
     /// Candidate-major [N, fields]: schema 4 has 10, schema 5 has 11, schemas 6/7 have 9.
     /// Illegal tactical/splitting columns are zero.
-    pub exact: Vec<f32>,
-    pub legal: Vec<u8>,
+    pub exact: crate::buffer_pool::Buffer<f32>,
+    pub legal: crate::buffer_pool::Buffer<u8>,
 }
 
 pub struct FeatureExtractor<'a> {
@@ -201,7 +201,7 @@ pub struct FeatureExtractor<'a> {
     splitting: splitting::Cache,
     pub resolution: usize,
     /// Plane-major [planes, H, W]: schemas 4/5 have 12, schema 6 has 14, schema 7 has 17.
-    pub coarse: Vec<f32>,
+    pub coarse: crate::buffer_pool::Buffer<f32>,
     /// Opt-in exact per-group source geometry, before colour union/rasterization.
     pub geometry: Option<std::sync::Arc<Geometry>>,
 }
@@ -281,14 +281,14 @@ impl<'a> FeatureExtractor<'a> {
         let area = resolution * resolution;
         let tick = PROFILE.then(Instant::now);
         let planes = coarse_planes(schema)?.len();
-        this.coarse = vec![0.0; planes * resolution * resolution];
+        this.coarse = crate::buffer_pool::Buffer::filled(planes * resolution * resolution, 0.0);
         if let Some(tick) = tick {
             profile.painting.record(tick);
             profile.raster.allocation.record(tick);
         }
         let grid = (schema == schema6::VERSION).then(|| spatial::Grid::new(&edges));
-        let mut sizes: [Option<Vec<f32>>; 2] = [None, None];
-        let mut group_areas: [Option<Vec<f32>>; 2] = [None, None];
+        let mut sizes: [Option<crate::buffer_pool::Buffer<f32>>; 2] = [None, None];
+        let mut group_areas: [Option<crate::buffer_pool::Buffer<f32>>; 2] = [None, None];
         let mut liberties = [Vec::new(), Vec::new()];
         let mut geometry = retain_geometry.then(Geometry::default);
         for color in [game.on_move(), game.on_move().other()] {
@@ -484,7 +484,7 @@ impl<'a> FeatureExtractor<'a> {
             move_fields: move_features(schema)?.len(),
             splitting: splitting::Cache::default(),
             resolution: 0,
-            coarse: Vec::new(),
+            coarse: crate::buffer_pool::Buffer::new(),
             geometry: None,
         })
     }
@@ -539,8 +539,8 @@ impl<'a> FeatureExtractor<'a> {
     /// 0..1,000,000; pass has a separate pooled head and is never a feature row.
     pub fn moves(&self, actions: &[Action]) -> Result<MoveFeatures, String> {
         let mut result = MoveFeatures {
-            exact: vec![0.0; actions.len() * self.move_fields],
-            legal: vec![0; actions.len()],
+            exact: crate::buffer_pool::Buffer::filled(actions.len() * self.move_fields, 0.0),
+            legal: crate::buffer_pool::Buffer::filled(actions.len(), 0),
         };
         self.fill_moves(actions, &mut result.exact, &mut result.legal)?;
         Ok(result)
@@ -555,8 +555,8 @@ impl<'a> FeatureExtractor<'a> {
     ) -> Result<MoveFeatures, String> {
         const CHUNK: usize = 4096;
         let mut result = MoveFeatures {
-            exact: vec![0.0; actions.len() * self.move_fields],
-            legal: vec![0; actions.len()],
+            exact: crate::buffer_pool::Buffer::filled(actions.len() * self.move_fields, 0.0),
+            legal: crate::buffer_pool::Buffer::filled(actions.len(), 0),
         };
         pool.install(|| {
             result
