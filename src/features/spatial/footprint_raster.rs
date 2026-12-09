@@ -37,15 +37,21 @@ impl Kernel {
     }
 }
 
-/// Three bounded immutable geometry tables for default density-4 model grids.
+/// Six bounded immutable geometry tables for default density-4 model grids.
 /// Equality of the actual sample axes is checked, never assumed from dimensions.
 fn kernel(grid: &Grid<'_>, radius: i32) -> Option<&'static Kernel> {
     static N9: OnceLock<Kernel> = OnceLock::new();
+    static N11: OnceLock<Kernel> = OnceLock::new();
     static N13: OnceLock<Kernel> = OnceLock::new();
+    static N15: OnceLock<Kernel> = OnceLock::new();
+    static N17: OnceLock<Kernel> = OnceLock::new();
     static N19: OnceLock<Kernel> = OnceLock::new();
     let slot = match (radius, grid.resolution, grid.samples) {
         (55, 38, 8) => &N9,
+        (45, 46, 8) => &N11,
         (38, 54, 8) => &N13,
+        (33, 62, 8) => &N15,
+        (29, 70, 8) => &N17,
         (26, 78, 8) => &N19,
         _ => return None,
     };

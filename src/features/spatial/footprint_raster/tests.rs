@@ -5,10 +5,14 @@ use rand::{Rng, SeedableRng};
 #[test]
 fn immutable_kernels_match_scalar_bits_and_reject_other_axes() {
     let mut storage_bytes = 0;
-    for (radius, n) in [(55, 38), (38, 54), (26, 78)] {
+    for size in [9, 11, 13, 15, 17, 19] {
+        let board = continugo_rules::Board::new(size).unwrap();
+        let radius = board.stone_radius();
+        let n = crate::features::resolution(board.diameter(), 4).unwrap();
         let edges = raster_bounds(n);
         let grid = Grid::new(&edges);
         let table = kernel(&grid, radius).unwrap();
+        assert!(std::ptr::eq(table, kernel(&grid, radius).unwrap()));
         storage_bytes += table.values.capacity() * std::mem::size_of::<f64>()
             + table.axis.capacity() * std::mem::size_of::<f64>()
             + table.rows.capacity() * std::mem::size_of::<KernelRow>()
@@ -36,6 +40,10 @@ fn immutable_kernels_match_scalar_bits_and_reject_other_axes() {
             right: 700,
         }];
         assert_eq!(
+            rasterize(&grid, &spans, radius),
+            grid.footprints_reference(&spans, radius)
+        );
+        assert_eq!(
             rasterize(&altered, &spans, radius),
             altered.footprints_reference(&spans, radius)
         );
@@ -57,7 +65,7 @@ fn immutable_kernels_match_scalar_bits_and_reject_other_axes() {
         );
     }
     assert!(
-        storage_bytes < 1024 * 1024,
+        storage_bytes < 2 * 1024 * 1024,
         "immutable tables: {storage_bytes} bytes"
     );
 }
@@ -66,8 +74,8 @@ fn immutable_kernels_match_scalar_bits_and_reject_other_axes() {
 fn matches_original_on_fragmented_rows_and_grid_boundaries() {
     let mut rng = rand::rngs::StdRng::seed_from_u64(885522);
     for trial in 0..128 {
-        let n = [3, 8, 38, 54, 78, 129][trial % 6];
-        let r = [1, 3, 26, 38, 55, 100, 500][trial % 7];
+        let n = [3, 8, 38, 46, 54, 62, 70, 78, 129][trial % 9];
+        let r = [1, 3, 26, 29, 33, 38, 45, 55, 100, 500][trial % 10];
         let mut spans = Vec::new();
         for _ in 0..trial {
             let left = rng.random_range(0..1000);
