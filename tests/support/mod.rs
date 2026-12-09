@@ -23,7 +23,7 @@ pub fn arguments(arena: bool) -> Vec<&'static str> {
         "--independent-exploration", "0.5", "--score-weight", "0.5",
         "--inference-threads", "1", "--concurrent-games", "1",
         "--inference-batch-size", "8", "--inference-batch-wait-ms", "2",
-        "--feature-threads", "6", "--cache-positions", "64",
+        "--feature-threads", "6", "--cache-bytes", "25769803776",
     ];
     if arena {
         args.extend(["--games", "20"]);

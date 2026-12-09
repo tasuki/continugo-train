@@ -112,20 +112,25 @@ opt-in checkpoint replay includes ownership and all intermediate feature views.
   This is separate from ONNX `--inference-threads` / diagnostic `--threads`, whose
   default is one. Native self-play and `infer` use mimalloc. The standalone feature
   exporter remains serial per process; training uses multiple loader processes.
-- `--cache-positions 64`: host-side LRU of encoded spatial context, cell logits,
+- `--cache-bytes 25769803776` (24 GiB by default): host-side LRU of encoded spatial context, cell logits,
   pass logit, value, ownership and exact per-group proposal geometry. A value query populates
   context reusable for subsequent value/policy work without generating proposals.
   Keys use exact immutable Game equality, including record/turn/pass history,
   within one frozen model/backend/density. Reconfiguration clears it; terminal
   queries are rejected before lookup. There is no approximate or cross-model reuse.
-- Spatial, cell-logit, ownership and retained geometry payloads are capped at 32 MiB; game keys/scalars/allocator overhead are
-  separate and bounded by entry count. Oversized contexts are not cached; zero
-  positions disables caching. Raw coarse rasters, dense exact rows, and million-
-  action logits are not cached. Search retains only small candidate reservoirs.
+- There is **no entry-count limit**. Spatial, cell-logit, ownership and retained
+  geometry payloads count against `--cache-bytes` and a process-wide retention
+  budget shared with reusable buffers (24 GiB by default, controlled by
+  `CONTINUGO_RETAINED_MEMORY_BYTES`). Hash-indexed lookup still verifies exact
+  Game equality; LRU links and metadata slots are reused. Game keys, metadata,
+  unpooled working allocations and allocator overhead are outside this accounting.
+  Oversized contexts are not cached; `--cache-bytes 0` disables caching. Raw
+  coarse rasters, dense exact rows, and million-action logits are not cached.
 
 Warmup retains cache contents, so repeated queries may report zero encoder calls.
-Use `--cache-positions 0` for uncached timings. Encoded context stays host-side;
-CPU feature extraction and GPU execution alternate without pipelining.
+Use `--cache-bytes 0` for uncached timings. Encoded context stays host-side;
+CPU preparation and model execution use a bounded pipeline. See
+[memory pools](memory-pools.md) for shared-budget accounting and diagnostics.
 
 ## Search semantics
 

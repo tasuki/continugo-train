@@ -26,7 +26,11 @@ fn budget() -> usize {
     })
 }
 
-type Bins<T> = BTreeMap<usize, Vec<Vec<T>>>;
+pub struct Idle<T> {
+    data: Vec<T>,
+    _reservation: crate::retained_memory::Reservation,
+}
+type Bins<T> = BTreeMap<usize, Vec<Idle<T>>>;
 pub trait Element: Copy + Send + 'static {
     fn bins() -> &'static Mutex<Bins<Self>>;
 }
@@ -48,10 +52,10 @@ element!(u32);
 element!((f64, f64));
 
 #[derive(Debug)]
-pub struct Buffer<T: Element>(Vec<T>);
+pub struct Buffer<T: Element>(Vec<T>, Option<crate::retained_memory::Reservation>);
 impl<T: Element> Buffer<T> {
     pub fn new() -> Self {
-        Self(Vec::new())
+        Self(Vec::new(), None)
     }
     pub fn filled(len: usize, value: T) -> Self {
         REQUESTS.fetch_add(1, Ordering::Relaxed);
@@ -74,17 +78,25 @@ impl<T: Element> Buffer<T> {
                 .range_mut(class..=class.saturating_mul(2))
                 .find_map(|(_, buffers)| buffers.pop())
         };
-        let mut data = if let Some(data) = cached {
-            RETAINED.fetch_sub(data.capacity() * size_of::<T>(), Ordering::Relaxed);
+        let (mut data, reservation) = if let Some(idle) = cached {
+            RETAINED.fetch_sub(idle.data.capacity() * size_of::<T>(), Ordering::Relaxed);
             REUSES.fetch_add(1, Ordering::Relaxed);
-            data
+            // Keep the reservation while borrowed: a filling encoder cache
+            // must not steal working buffers' slots and force allocation churn.
+            (idle.data, Some(idle._reservation))
         } else {
             let data = Vec::with_capacity(class);
-            FRESH_BYTES.fetch_add(data.capacity() * size_of::<T>(), Ordering::Relaxed);
-            data
+            let bytes = data.capacity() * size_of::<T>();
+            FRESH_BYTES.fetch_add(bytes, Ordering::Relaxed);
+            let reservation = if budget() == 0 {
+                None
+            } else {
+                crate::retained_memory::reserve(bytes)
+            };
+            (data, reservation)
         };
         data.resize(len, value);
-        Self(data)
+        Self(data, reservation)
     }
 }
 impl<T: Element> AsRef<[T]> for Buffer<T> {
@@ -99,7 +111,12 @@ impl<T: Element + PartialEq, R: AsRef<[T]>> PartialEq<R> for Buffer<T> {
 }
 impl<T: Element> From<Vec<T>> for Buffer<T> {
     fn from(data: Vec<T>) -> Self {
-        Self(data)
+        let reservation = if budget() == 0 {
+            None
+        } else {
+            crate::retained_memory::reserve(data.capacity() * size_of::<T>())
+        };
+        Self(data, reservation)
     }
 }
 impl<T: Element> Default for Buffer<T> {
@@ -134,6 +151,18 @@ impl<T: Element> Drop for Buffer<T> {
         if let Ok(previous) = RETAINED.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
             n.checked_add(bytes).filter(|&v| v <= budget())
         }) {
+            let reservation = match self.1.take() {
+                Some(reservation) if reservation.bytes() == bytes => Some(reservation),
+                // A caller may have grown the Vec while holding the lease.
+                old => {
+                    drop(old);
+                    crate::retained_memory::reserve(bytes)
+                }
+            };
+            let Some(reservation) = reservation else {
+                RETAINED.fetch_sub(bytes, Ordering::Relaxed);
+                return;
+            };
             PEAK.fetch_max(previous + bytes, Ordering::Relaxed);
             let mut data = std::mem::take(&mut self.0);
             data.clear();
@@ -142,7 +171,10 @@ impl<T: Element> Drop for Buffer<T> {
                 .unwrap()
                 .entry(data.capacity())
                 .or_default()
-                .push(data);
+                .push(Idle {
+                    data,
+                    _reservation: reservation,
+                });
         }
     }
 }
@@ -174,6 +206,25 @@ impl<T: Element + ort::tensor::PrimitiveTensorElementType + std::fmt::Debug> Buf
         // buffer cannot be resized, dropped, or returned to the pool meanwhile.
         unsafe { ort::value::TensorRefMut::from_raw(info, self.as_mut_ptr().cast(), shape) }
     }
+}
+
+/// Yield idle backing storage if a cache cannot otherwise obtain a reservation.
+pub(crate) fn trim_idle() {
+    fn trim<T: Element>() {
+        let mut bins = T::bins().lock().unwrap();
+        for buffers in bins.values_mut() {
+            for idle in buffers.drain(..) {
+                RETAINED.fetch_sub(idle.data.capacity() * size_of::<T>(), Ordering::Relaxed);
+                drop(idle);
+            }
+        }
+    }
+    trim::<f32>();
+    trim::<f64>();
+    trim::<i64>();
+    trim::<u8>();
+    trim::<u32>();
+    trim::<(f64, f64)>();
 }
 
 pub fn stats() -> serde_json::Value {

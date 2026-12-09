@@ -297,7 +297,7 @@ def main(argv=None):
                 str(args.feature_threads),
                 "--threads",
                 str(args.threads),
-                "--cache-positions",
+                "--cache-bytes",
                 "0",
                 "--profile-json",
                 "--warmup",

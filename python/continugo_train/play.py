@@ -75,7 +75,7 @@ def main():
     config = SelfplayConfig(simulations=args.simulations, independent_exploration=0.5)
     command += arguments(config.evaluation_search() | {
         name: getattr(config, name)
-        for name in ("inference_threads", "feature_threads", "cache_positions")
+        for name in ("inference_threads", "feature_threads", "cache_bytes")
     })
     with subprocess.Popen(command, env=environment, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, bufsize=1) as worker:

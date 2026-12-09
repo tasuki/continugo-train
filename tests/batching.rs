@@ -21,7 +21,7 @@ fn arena_shares_models_and_drains_both_pipelines() {
     };
     let load = || {
         let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
-        evaluator.configure_features(2, 64).unwrap();
+        evaluator.configure_features(2, 1 << 30).unwrap();
         evaluator
     };
     let mut config = SelfplayConfig {
@@ -107,7 +107,7 @@ fn selfplay_stop_drains_admitted_games_without_starting_the_queue() {
     };
     for admitted in [0, 4] {
         let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
-        evaluator.configure_features(2, 64).unwrap();
+        evaluator.configure_features(2, 1 << 30).unwrap();
         let admissions = AtomicUsize::new(0);
         let mut indices = Vec::new();
         generate_parallel_with_stop(
@@ -147,7 +147,7 @@ fn per_search_cells_share_contexts_but_not_policy_selection() {
         InferenceDevice::Cpu
     };
     let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
-    evaluator.configure_features(2, 64).unwrap();
+    evaluator.configure_features(2, 1 << 30).unwrap();
     let game = Game::new(Board::new(9).unwrap());
     let mut expected = Vec::new();
     for (noise, exploration) in [(false, 8), (true, 16)] {
@@ -224,7 +224,7 @@ fn native_batch_parity_and_worker_lifecycle() {
         InferenceDevice::Cpu
     };
     let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
-    evaluator.configure_features(4, 64).unwrap();
+    evaluator.configure_features(4, 1 << 30).unwrap();
     let mut games = Vec::new();
     for size in [9, 13, 19] {
         let game = Game::new(Board::new(size).unwrap())
@@ -237,7 +237,7 @@ fn native_batch_parity_and_worker_lifecycle() {
         .iter()
         .map(|g| evaluator.evaluate(g).unwrap())
         .collect();
-    evaluator.configure_features(4, 64).unwrap();
+    evaluator.configure_features(4, 1 << 30).unwrap();
     evaluator.stats = Default::default();
     evaluator.profile_coarse = true;
     let queries: Vec<_> = games
@@ -418,7 +418,7 @@ fn native_batch_parity_and_worker_lifecycle() {
         close(actual.value, expected);
     }
 
-    evaluator.configure_features(4, 64).unwrap();
+    evaluator.configure_features(4, 1 << 30).unwrap();
     evaluator.stats = Default::default();
     let (worker, mut client) = BatchingWorker::new(
         evaluator,

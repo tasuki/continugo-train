@@ -1,60 +1,73 @@
-# Native reusable memory pools
+# Native reusable memory and encoder cache
+
+## Shared byte budget
+
+`CONTINUGO_RETAINED_MEMORY_BYTES` is the process-wide budget for **cached encoder
+payloads plus pooled backing buffers** (idle or checked out), across all models.
+Default: `25769803776` bytes (24 GiB). There is **no cache entry-count limit**.
+The cache fills as real states are evaluated; storage is not allocated at startup.
+
+This is not a process RSS limit: game keys, slab/hash metadata, unpooled working
+allocations, temporary vector growth, externally held references to evicted contexts, allocator overhead,
+ONNX Runtime and GPU allocations are outside retained-payload accounting. Leave
+RAM for those allocations and other processes. Shared reservations are released
+when entries are removed, caches are cleared/dropped, or pooled backing storage
+is actually released. Checked-out pool buffers keep their reservation, so a filling
+cache cannot steal their capacity and force repeated allocation.
+
+## Encoder cache
+
+`--cache-bytes` sets a per-model payload limit, additionally bounded by the shared
+budget. Python selfplay/play/arena defaults to 24 GiB. `--cache-bytes 0` disables
+caching. There is no `--cache-positions` option or corresponding config field.
+
+The host cache retains spatial/cell encoder outputs, ownership, scalar estimates
+and optional proposal geometry. Hash-indexed lookup narrows candidates, but exact
+Game equality (including history and komi) determines a hit. Hash collisions cannot
+return another state's context. LRU updates and slab slot reuse avoid linked-list
+node allocations and linear scans over the cache. Hashing still reads game history.
+Duplicate insertions replace the existing entry rather than consuming another slot.
+
+On budget pressure the cache evicts its least-recently-used entries. If it has no
+entries left to evict, it can release idle pool storage before retrying. It never
+retains oversized contexts. Clearing a cache retains reusable slab/hash capacity,
+but releases context reservations and game keys.
+
+## Reusable buffers
 
 Feature extraction and batched inference borrow size-classed host buffers from
-process-wide, per-element-type pools. Buffer leases return their allocations on
-drop, including error/unwind paths. Every checkout initializes the requested
-region, including padding; old feature values cannot leak into subsequent work.
-Live leases have exclusive ownership and cannot alias another checkout.
+process-wide, per-element-type pools. Leases return storage on drop, including
+error/unwind paths. Every checkout initializes the requested region and padding;
+live leases have exclusive ownership and cannot alias another checkout.
 
 Backing storage uses power-of-two size classes, at least 64 KiB, and can reuse a
 block up to twice the requested class. Shape changes can grow a vector; the grown
 allocation is retained for later reuse. Empty buffers do not allocate.
 
-## Budget
+`CONTINUGO_BUFFER_POOL_BYTES` independently caps idle buffer capacity (default
+24 GiB), still subject to the shared budget. `0` disables reuse. Pool returns that
+cannot fit either budget release their storage. Environment limits are read once.
 
-`CONTINUGO_BUFFER_POOL_BYTES` is read once per process:
+Pooled storage includes coarse rasters, supersampled group canvases, reduced raster
+planes, liberty/footprint scratch, candidate move features/legal masks, encoder
+coarse inputs, scorer spatial/exact/action-ID inputs and normalization scratch.
 
-- Default: `25769803776` bytes (24 GiB).
-- `0`: disable retention, useful for comparisons.
-- Other nonnegative integer: maximum **combined idle backing-buffer capacity**
-  across all pooled element types.
+ONNX inputs use lifetime-bound mutable tensor views rather than the slice-input
+constructor (which copies the entire slice in our binding). The buffer cannot be
+resized or recycled until its view is dropped. Execution is synchronous.
 
-This is neither a startup reservation nor a process RSS limit. Active leases,
-allocator metadata, game/search state, cached encoder contexts, ONNX Runtime and
-GPU allocations are outside the idle-retention budget. Idle blocks remain until
-process exit; returns that would exceed the budget release their storage instead.
-A small workload will retain much less than 24 GiB.
-
-## Coverage
-
-Pooled storage currently includes:
-
-- Coarse feature rasters and supersampled group canvases.
-- Reduced raster planes, liberty-center accumulation and footprint counts,
-  footprint interval scratch and output planes.
-- Per-candidate move-feature rows and legal masks.
-- Batched encoder coarse inputs and scorer spatial/exact/action-ID inputs.
-- Policy normalization scratch.
-
-The ONNX inputs use lifetime-bound mutable tensor views rather than the
-slice-input constructor (which copies the entire slice in our ONNX binding).
-The buffer cannot be resized or recycled until its view is dropped. Execution is
-synchronous; this is not an asynchronous transfer-buffer implementation.
-
-This does **not** eliminate every small allocation. Prepared rule analyses,
-geometry objects, collection metadata, search nodes, final policy arrays and
-encoded-context cache entries still have their existing allocation strategies.
-It also does not implement incremental parent-to-child feature updates or enlarge
-the separate exact-state encoder cache.
+This does **not** eliminate every small allocation, implement incremental
+parent-to-child feature updates, or pool the storage inside cached encoder contexts.
 
 ## Diagnostics and validation
 
-Selfplay prints `reusable buffers` totals and includes `buffer_pool` in
-`--stats-json`: requests, reuses, cumulative fresh checkout capacity, current idle
-capacity, peak idle capacity, and configured budget. These counters cover pooled
-checkout sites, not every allocation in the process (including later vector growth).
+Selfplay prints reusable-buffer counters and includes `buffer_pool` and
+`retained_host_memory` in `--stats-json`. The latter reports the shared budget,
+current accounted retention and peak accounted retention. Pool counters report
+requests, reuses and cumulative fresh checkout capacity; they do not count every
+allocation or later vector growth. Cache occupancy/hits/misses/evictions are in
+`inference`. High buffer reuse avoids allocation, not encoder computation.
 
-The 9x9 comparison driver and raw results live in
-`scratch/20261209-memory-pools/`; cache request-trace analysis is separate in
-`scratch/20261209-cache-study/`. Frozen/running campaign executables are not updated
-by source edits or builds.
+9x9 drivers and results: `scratch/20261209-memory-pools/`,
+`scratch/20261209-cache-study/`, and `scratch/20261209-byte-cache/`.
+Frozen/running campaign executables are not updated by source edits or builds.

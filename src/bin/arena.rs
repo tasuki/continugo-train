@@ -90,7 +90,7 @@ struct Args {
     #[arg(long)]
     feature_threads: usize,
     #[arg(long)]
-    cache_positions: usize,
+    cache_bytes: usize,
     #[command(flatten)]
     nn_view: NnHtmlArgs,
 }
@@ -161,10 +161,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
     if let Some(candidate) = &mut candidate {
-        candidate.configure_features(args.feature_threads, args.cache_positions)?;
+        candidate.configure_features(args.feature_threads, args.cache_bytes)?;
     }
     if let Some(incumbent) = &mut incumbent {
-        incumbent.configure_features(args.feature_threads, args.cache_positions)?;
+        incumbent.configure_features(args.feature_threads, args.cache_bytes)?;
     }
     if args.check_models {
         return Ok(());

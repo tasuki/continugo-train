@@ -115,9 +115,9 @@ struct Args {
     /// Bounded CPU pool for exact coordinate features (1 = serial).
     #[arg(long)]
     feature_threads: usize,
-    /// Maximum cached coarse-network contexts; 0 disables, payload capped at 32 MiB.
+    /// Maximum cached encoder payload bytes; 0 disables. Shares the host retention budget.
     #[arg(long)]
-    cache_positions: usize,
+    cache_bytes: usize,
     #[arg(long, value_enum, default_value = "cuda")]
     device: InferenceDevice,
     /// Time random-engine stages and moves; embed diagnostics in SGF comments.
@@ -214,15 +214,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => None,
     };
     if let Some(evaluator) = &mut evaluator {
-        evaluator.configure_features(args.feature_threads, args.cache_positions)?;
+        evaluator.configure_features(args.feature_threads, args.cache_bytes)?;
         evaluator.profile_coarse = args.stats_json.is_some();
         eprintln!(
-            "ONNX device={} model={} threads={} feature_threads={} cache_positions={} concurrent_games={} batch_size={} batch_wait_ms={} proposal_policy={} geometry_budget={:?}",
+            "ONNX device={} model={} threads={} feature_threads={} cache_bytes={} concurrent_games={} batch_size={} batch_wait_ms={} proposal_policy={} geometry_budget={:?}",
             evaluator.device.name(),
             evaluator.model_id(),
             args.inference_threads,
             args.feature_threads,
-            args.cache_positions,
+            args.cache_bytes,
             parallel.concurrent_games,
             parallel.batching.max_batch,
             args.inference_batch_wait_ms,
@@ -381,6 +381,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "seconds": elapsed, "moves_per_second": total_moves as f64 / elapsed,
             "inference": stats,
             "buffer_pool": continugo_train::buffer_pool::stats(),
+            "retained_host_memory": continugo_train::retained_memory::stats(),
         });
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         serde_json::to_writer_pretty(file, &summary)?;
@@ -442,7 +443,7 @@ mod tests {
             "inference_batch_wait_ms",
             "inference_threads",
             "feature_threads",
-            "cache_positions",
+            "cache_bytes",
         ] {
             let arg = command
                 .get_arguments()

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 fn geometry_policy_preserves_pass_cache_batching_and_value_only_semantics() {
     let model = PathBuf::from(std::env::var_os("CONTINUGO_GEOMETRY_MODEL").unwrap());
     let mut evaluator = OnnxEvaluator::load(&model, None, 1, InferenceDevice::Cpu).unwrap();
-    evaluator.configure_features(1, 4).unwrap();
+    evaluator.configure_features(1, 1 << 30).unwrap();
     let game = Game::new(Board::new(9).unwrap())
         .play(Spot { x: 300, y: 400 })
         .unwrap()
@@ -77,7 +77,7 @@ fn geometry_policy_preserves_pass_cache_batching_and_value_only_semantics() {
         }
     }
     assert_eq!(evaluator.stats.encoder_positions, 1); // estimate -> policy reuses geometry
-    evaluator.configure_features(4, 4).unwrap();
+    evaluator.configure_features(4, 1 << 30).unwrap();
     let batch = evaluator
         .evaluate_batch(&[(&game, true), (&game, true), (&game, false)])
         .unwrap();

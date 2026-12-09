@@ -36,7 +36,7 @@ class SelfplayConfig:
     inference_batch_wait_ms: int = 2
     inference_threads: int = 1
     feature_threads: int = 6
-    cache_positions: int = 64
+    cache_bytes: int = 24 * 1024**3
 
     def search(self):
         return {name: getattr(self, name) for name in (
@@ -66,7 +66,7 @@ class SelfplayConfig:
     def inference(self):
         return {name: getattr(self, name) for name in (
             "concurrent_games", "inference_batch_size", "inference_batch_wait_ms",
-            "inference_threads", "feature_threads", "cache_positions",
+            "inference_threads", "feature_threads", "cache_bytes",
         )}
 
     def native_settings(self, *, neural=True):
@@ -86,7 +86,7 @@ def diagnostic_settings():
     return {k: v for k, v in config.evaluation_search().items() if k != "simulations"} | {
         "threads": config.inference_threads,
         "feature_threads": config.feature_threads,
-        "cache_positions": config.cache_positions,
+        "cache_bytes": config.cache_bytes,
     }
 
 

@@ -32,7 +32,7 @@ struct Args {
     #[arg(long)]
     feature_threads: usize,
     #[arg(long)]
-    cache_positions: usize,
+    cache_bytes: usize,
 }
 
 #[derive(Deserialize)]
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.inference_threads,
         args.device,
     )?;
-    evaluator.configure_features(args.feature_threads, args.cache_positions)?;
+    evaluator.configure_features(args.feature_threads, args.cache_bytes)?;
     let mut rng = StdRng::from_os_rng();
     eprintln!("Model ready");
     for line in io::stdin().lock().lines() {

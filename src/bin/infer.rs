@@ -26,7 +26,7 @@ struct Args {
     #[arg(long)]
     feature_threads: usize,
     #[arg(long)]
-    cache_positions: usize,
+    cache_bytes: usize,
     #[arg(long, value_enum, default_value = "cuda")]
     device: InferenceDevice,
     #[arg(long)]
@@ -95,7 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.threads,
         args.device,
     )?;
-    evaluator.configure_features(args.feature_threads, args.cache_positions)?;
+    evaluator.configure_features(args.feature_threads, args.cache_bytes)?;
     if args.complete_cells {
         evaluator.configure_geometry(None)?;
     } else if let Some(budget) = args.geometry_budget {

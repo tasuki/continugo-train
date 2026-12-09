@@ -12,6 +12,7 @@ pub mod nn_html;
 pub mod profile;
 pub mod proposal_view;
 pub mod replay;
+pub mod retained_memory;
 pub mod sampling;
 pub mod score_utility;
 pub mod search;

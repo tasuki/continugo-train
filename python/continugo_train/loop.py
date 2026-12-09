@@ -148,7 +148,7 @@ class LoopConfig(SelfplayConfig):
             "validation_positions_per_game",
             "workers",
             "shuffle_buffer",
-            "cache_positions",
+            "cache_bytes",
             "save_model_every",
             "microbatch_size_9",
         ]
@@ -788,7 +788,7 @@ class LoopRunner:
                         "inference_batch_wait_ms",
                         "inference_threads",
                         "feature_threads",
-                        "cache_positions",
+                        "cache_bytes",
                     ]
                 },
             }

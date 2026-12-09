@@ -450,7 +450,7 @@ selected legal placement, pass probability is 1. See [proposal details](geometry
 | Exact feature pool | 6 threads default; 1 = serial |
 | Parallel exact extraction chunk | 4096 coordinates |
 | Native scorer width for batch size `b` | `min(model.chunk_size, 65,536, floor(262,144/b))` |
-| Encoded-context LRU | 64 positions default; 0 disables; 32 MiB accounted payload cap |
+| Encoded-context LRU | Byte-limited only, no entry cap; `--cache-bytes` defaults to 24 GiB, 0 disables; shares process-wide 24 GiB retention budget with pooled buffers |
 | Captured-survivor splitting-index cache | 16 states and 4 MiB accounted index/key payload per extractor |
 | Loader sample queues | One queued sample per worker; active workers `min(workers, plans)` |
 | CUDA device / arena limit | Device 0 / 2 GiB ONNX allocator limit |

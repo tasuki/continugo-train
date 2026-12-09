@@ -303,11 +303,7 @@ impl OnnxEvaluator {
 
     /// A single bounded CPU pool, reused for every position. Reconfiguration
     /// clears the per-model context cache, never mutating the model or rules.
-    pub fn configure_features(
-        &mut self,
-        threads: usize,
-        cache_positions: usize,
-    ) -> Result<(), String> {
+    pub fn configure_features(&mut self, threads: usize, cache_bytes: usize) -> Result<(), String> {
         if threads == 0 {
             return Err("feature thread count must be positive".into());
         }
@@ -324,8 +320,7 @@ impl OnnxEvaluator {
         };
         self.feature_pool = pool.map(Arc::new);
         self.cache = Arc::new(Mutex::new(ContextCache::new(
-            cache_positions,
-            32 * 1024 * 1024,
+            cache_bytes.min(crate::retained_memory::limit()),
         )));
         self.stats.cache_entries = 0;
         self.stats.cache_bytes = 0;
@@ -518,10 +513,7 @@ impl OnnxEvaluator {
             metadata,
             device,
             feature_pool: None,
-            cache: Arc::new(Mutex::new(ContextCache::new(
-                0, // Cache capacity is configured explicitly by the caller.
-                32 * 1024 * 1024,
-            ))),
+            cache: Arc::new(Mutex::new(ContextCache::new(0))),
             stats: InferenceStats::default(),
             profile_coarse: false,
             geometry_budget,

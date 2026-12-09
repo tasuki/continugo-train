@@ -281,7 +281,7 @@ strength improvement. Historical footprint comparison conclusions remain in the
 `mise run infer -- ... --profile-json` adds `seconds`, `iterations`, and structured
 `stats` to its usual JSON output; ordinary output remains unchanged. Warmup/model
 load/replay and diagnostic output summarization are excluded from query timing.
-Warmup retains cache contents: use `--cache-positions 0` to measure uncached work.
+Warmup retains cache contents: use `--cache-bytes 0` to measure uncached work.
 
 `--profile-json` also enables per-group coarse clocks; ordinary queries avoid
 those clocks. Self-play's `--stats-json NEW_FILE` enables the same clocks and
