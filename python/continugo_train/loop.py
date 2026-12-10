@@ -22,7 +22,7 @@ from pathlib import Path
 
 import torch
 
-from . import archive, plot_metrics, plot_timing, promote, timing
+from . import archive, plot_metrics, plot_timing, plot_volume, promote, timing
 from .data import inspect_corpus, merge_split_assignments, scan_corpus
 from .features import feature_binary, inspect_game
 from .model import NetworkConfig, PolicyValueNet
@@ -1058,6 +1058,8 @@ class LoopRunner:
             with measurement:
                 destination = save_round(self.root, self.state, iteration)
                 self.log(f"SAVED MODEL: {destination}")
+        if iteration["number"] == self.state["iterations"][-1]["number"]:
+            plot_volume.update(self.root, state=self.state)
 
     def finish_iteration(self, iteration):
         number = iteration["number"]

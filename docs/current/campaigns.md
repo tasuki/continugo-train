@@ -89,6 +89,14 @@ shared ratings retain their frozen evaluation protocol. Resume after termination
 run an old campaign launcher concurrently. Logs/status are under the recipe's
 output directory, including `run.pid`, `status.json`, `loop/loop.log` and stage logs.
 
+## Lineage volume
+
+Newly frozen loops append completed-iteration volume to
+`artifacts/<lineage>/volume.csv` and regenerate `volume.png` after every iteration,
+independently of model-saving/rating cadence. Gold stars mark the oldest source
+iteration still in the latest training window for each board size, using actual
+training-split replay membership. See [volume reporting](volume.md).
+
 ## Empty-board reports
 
 Newly frozen campaign supervisors refresh the [empty-board reports](empty-board.md)

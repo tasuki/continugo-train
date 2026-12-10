@@ -299,6 +299,7 @@ class LoopHarness(unittest.TestCase):
             patch.object(loop, "run_process", self.jobs),
             patch.object(loop, "verify_export", self.jobs.bundle),
             patch.object(loop.plot_timing, "update"),
+            patch.object(loop.plot_volume, "update"),
             redirect_stdout(io.StringIO()),
         ):
             return loop.run_loop(self.args(output, resume, extra))
