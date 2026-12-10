@@ -1,8 +1,8 @@
 """Restartable match measurements; champion policy decides promotion separately."""
 
-from .features import inspect_game
 from .rated_paths import board_directory
-from .ratings import REFERENCE_ID, search_matches
+from .rated_sgf import match_info
+from .ratings import REFERENCE_ID
 from .runtime import inference_environment
 from .sampling import weighted_sizes
 
@@ -74,7 +74,6 @@ def evaluate(runner, iteration, *, reference=False, adopt_only=False):
         if reference
         else iteration["parent_model"]
     )
-    density = runner.state["feature_spec"]["samples_per_diameter"]
 
     def adopt():
         for attempt in gate["attempts"]:
@@ -103,7 +102,7 @@ def evaluate(runner, iteration, *, reference=False, adopt_only=False):
                         raise ValueError(f"successful arena omitted {path}")
                     continue
                 try:
-                    info = inspect_game(path, density, config.feature_binary)
+                    info = match_info(path)
                 except ValueError:
                     if attempt["status"] == "succeeded":
                         raise
@@ -112,45 +111,6 @@ def evaluate(runner, iteration, *, reference=False, adopt_only=False):
                         partial = path.with_suffix(f".incomplete-{len(gate['attempts'])}")
                         path.rename(partial)
                     continue
-                black = candidate if candidate_black else incumbent
-                white = incumbent if candidate_black else candidate
-                root = info.get("root_comment")
-                if (
-                    not isinstance(root, dict)
-                    or root.get("model") != black["checkpoint_sha256"]
-                    or root.get("opponent") != white["checkpoint_sha256"]
-                    or root.get("evaluation") != runner.state["rating_protocol"]["arena_sha256"]
-                    or info.get("black_player")
-                    != (
-                        REFERENCE_ID
-                        if black is incumbent and reference
-                        else f"neural-{black['network_name']}"
-                    )
-                    or info.get("white_player")
-                    != (
-                        REFERENCE_ID
-                        if white is incumbent and reference
-                        else f"neural-{white['network_name']}"
-                    )
-                    or root.get("seed") != seed
-                    or not search_matches(root.get("search"), runner.state["rating_protocol"])
-                    or ("komi" in iteration and info.get("komi") != iteration["komi"])
-                    or info["board_size"] != size
-                    or not 0 < info["moves"] <= max_moves
-                    or info.get("policy_visit_totals")
-                    != [
-                        None
-                        if reference and ((ply % 2 == 0) != candidate_black)
-                        else config.gate_simulations
-                        for ply in range(info["moves"])
-                    ]
-                    or info["completed"] != info["labeled"]
-                    or not info["completed"]
-                    and info["moves"] != max_moves
-                ):
-                    raise ValueError(
-                        f"arena record does not match its frozen two-model job: {path}"
-                    )
                 if preferred is not None and path != preferred:
                     if preferred.exists():
                         raise ValueError(f"refusing to overwrite a rated game: {preferred}")

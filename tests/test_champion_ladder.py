@@ -190,15 +190,15 @@ class ChampionTests(helpers.LoopHarness):
         self.assertTrue((Path(state["runtime_changes"][-1]["backup"]) / "evaluator.pt").is_file())
         self.assertEqual(len(state["runtime_changes"]), 1)
         cache, _ = rating_store.refresh(self.store, runner.config, visualize=False)
-        self.assertEqual(len(cache["protocols"]), 2)
-        self.assertEqual(len(cache["records"]), len(before_state["rating_cache"]["records"]))
+        self.assertEqual(set(cache), {"states"})
+        self.assertEqual(cache["states"], before_state["rating_cache"]["states"])
         sgf = next((self.store / "sgfs").glob("*/*/*.sgf"))
         original = sgf.read_text()
         old_hash = before_state["rating_protocol"]["arena_sha256"]
         self.assertIn(old_hash, original)
         sgf.write_text(original.replace(old_hash, "0" * 64))
-        with self.assertRaisesRegex(ValueError, "unregistered evaluation runtime"):
-            rating_store.refresh(self.store, runner.config, visualize=False)
+        changed, _ = rating_store.refresh(self.store, runner.config, visualize=False)
+        self.assertEqual(changed, cache)
         sgf.write_text(original)
         rate_saved.upgrade_runtime(runner, registry, directory)
         self.assertEqual(len(state["runtime_changes"]), 1)
@@ -221,11 +221,8 @@ class ChampionTests(helpers.LoopHarness):
         cache["states"][self.ids[0]]["rating"] = -99999
         _, cached = rating_store.refresh(self.store, config, cache, visualize=False)
         self.assertEqual(cached, expected)
-        legacy = {
-            "protocol": cache["protocol"],
-            "groups": cache["groups"],
-            "states": cache["states"],
-        }
+        legacy = {"protocol": {"obsolete": True}, "groups": [], "records": [],
+                  "states": cache["states"]}
         _, rebuilt = rating_store.refresh(self.store, config, legacy, visualize=False)
         self.assertEqual(rebuilt, expected)
 

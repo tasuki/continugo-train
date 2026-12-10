@@ -14,10 +14,10 @@ import torch
 
 from . import archive, gate, lineage_ratings, plot_ratings, ratings, viewer_jobs
 from .evaluation import EvaluationConfig, EvaluationRunner
+from .features import inspect_game
 from .loop import LoopRunner
 from .paths import utc_now
 from .rate_saved import champion_lock, model_references
-from .rated_paths import game_paths
 from .runtime import inference_environment
 from .sampling import weighted_sizes
 from .saved_models import saved_sources
@@ -69,50 +69,6 @@ class ComparisonRunner(EvaluationRunner):
             stream.write(text + "\n")
 
 
-def historical_inspectors(root, catalog, current, overrides=()):
-    """Find a rules inspector that preserves each lineage's recorded scores."""
-    from .champion_wins import root_properties
-
-    explicit = {}
-    for value in overrides:
-        lineage, separator, path = value.partition("=")
-        if not separator or not path:
-            raise ValueError("historical inspector must be LINEAGE=PATH")
-        explicit[lineage] = Path(path).resolve()
-    chosen = {}
-    for registry in sorted(root.glob("*/champions.json")):
-        lineage = registry.parent.name
-        samples = {}
-        for path in game_paths(registry.parent):
-            if path.name.startswith("game-"):
-                continue
-            metadata = json.loads(root_properties(path)["C"][0])
-            samples.setdefault(metadata["evaluation"], path)
-        candidates = [Path(current)]
-        for source in catalog.values():
-            context = source.get("source_context")
-            if source["lineage"] == lineage and context:
-                candidates.append(Path(context["config"]["feature_binary"]))
-        if lineage in explicit:
-            candidates = [explicit[lineage]]
-        for binary in dict.fromkeys(candidates):
-            if not binary.is_file():
-                continue
-            try:
-                for path in samples.values():
-                    ratings.inspect_game(path, binary=binary)
-            except (ValueError, OSError):
-                continue
-            chosen[lineage] = binary.resolve()
-            break
-        else:
-            raise ValueError(
-                f"no compatible historical inspector for {lineage}; "
-                "supply --historical-inspector LINEAGE=PATH"
-            )
-    return chosen
-
-
 def prepare(root, args, state_path):
     if state_path.exists():
         raise ValueError("comparison already exists; use run --name to resume")
@@ -155,9 +111,6 @@ def prepare(root, args, state_path):
     ).stdout
     if any(flag not in help_text for flag in ("--komi", "--check-models", "--cache-bytes")):
         raise ValueError("rebuild arena: runtime needs --komi, --check-models and --cache-bytes")
-    inspectors = historical_inspectors(
-        root, catalog, native / "features", args.historical_inspector
-    )
     runtime = root / "ratings/comparisons" / f"{args.name}-runtime"
     if runtime.exists():
         raise ValueError(f"orphan runtime directory; inspect before retrying: {runtime}")
@@ -166,13 +119,6 @@ def prepare(root, args, state_path):
         shutil.copy2(native / binary, runtime / binary)
         archive.seal_file(runtime / binary)
         (runtime / binary).chmod(0o555)
-    frozen_inspectors = {}
-    for lineage, binary in inspectors.items():
-        target = runtime / f"historical-{lineage}-features"
-        shutil.copy2(binary, target)
-        archive.seal_file(target)
-        target.chmod(0o555)
-        frozen_inspectors[lineage] = {"path": str(target), "sha256": archive.digest(target)}
     config = replace(
         base,
         # Older evaluators list disabled sizes too; retain only the effective mix.
@@ -274,7 +220,6 @@ def prepare(root, args, state_path):
             "selfplay": archive.digest(config.selfplay_binary),
             "features": archive.digest(config.feature_binary),
         },
-        "historical_inspectors": frozen_inspectors,
         "prepared_at": utc_now().isoformat(),
         "jobs": jobs,
         "complete": False,
@@ -316,19 +261,7 @@ def run(root, state, state_path, lock_fd):
             path = runner.check(record)
             output = path.with_suffix(".nn.html")
             if not output.exists():
-                info = ratings.inspect_game(path, binary=runner.config.feature_binary)
-                ratings._inspect(
-                    path,
-                    state["rating_protocol"],
-                    {
-                        checksum: {f"neural-{state['models'][name]['network_name']}"}
-                        for name, checksum in (
-                            (n, state["checkpoints"][n]["sha256"]) for n in state["models"]
-                        )
-                    },
-                    runner.config.feature_binary,
-                    info=info,
-                )
+                info = inspect_game(path, binary=runner.config.feature_binary)
                 reports.append((path, output, info, checkpoints, runner.config.feature_binary))
         viewer_jobs.generate(reports)
         lineage_ratings.refresh(root, runner.config.feature_binary)
@@ -354,18 +287,11 @@ def main(argv=None):
     parser.add_argument("--komi", type=float)
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"))
-    parser.add_argument(
-        "--historical-inspector",
-        action="append",
-        default=[],
-        metavar="LINEAGE=PATH",
-        help="override automatic historical rules inspection",
-    )
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.name):
         parser.error("name must contain only letters, digits, underscores and hyphens")
     if args.action == "run":
-        if args.historical_inspector or any(
+        if any(
             getattr(args, key) is not None
             for key in ("lineage_a", "lineage_b", "latest", "models_a", "models_b", "games", "komi", "runtime", "device")
         ):

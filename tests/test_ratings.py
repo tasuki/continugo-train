@@ -441,7 +441,7 @@ class RatingsTests(EvaluationHarness):
         for name, content in before.items():
             self.assertEqual((self.directory / name).read_bytes(), content)
 
-    def test_global_dedup_across_settings_and_wrong_budget_is_rejected(self):
+    def test_global_dedup_does_not_validate_recorded_search_budget(self):
         state = self.rated_loop(self.root / "loop")
         settings = state["rating_protocol"]
         paths = [
@@ -457,8 +457,7 @@ class RatingsTests(EvaluationHarness):
         for name, content in before.items():
             self.assertEqual((self.directory / name).read_bytes(), content)
         wrong = dict(settings, search={**settings["search"], "simulations": 33})
-        with self.assertRaisesRegex(ValueError, "evaluation protocol"):
-            ratings.ingest(self.store, wrong, paths)
+        self.assertEqual(ratings.ingest(self.store, wrong, paths)["new_games"], 0)
         self.assertEqual((self.directory / "matches.csv").read_bytes(), before["matches.csv"])
 
     def test_merge_old_split_ratings_replays_once_and_preserves_evidence(self):

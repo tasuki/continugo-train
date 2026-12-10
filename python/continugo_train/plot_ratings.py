@@ -65,13 +65,10 @@ def data_positions(store, network_id):
 
 def collect_artifact_points(model_store):
     from .lineage_ratings import overlay
-    from .saved_models import saved_sources
+    from .lineage_ratings import sources as model_sources
 
     joint = overlay(Path(model_store).parent)
-
-    sources = {
-        source["id"]: source for source in saved_sources(model_store, include_pruned=True).values()
-    }
+    sources = model_sources(Path(model_store).parent)
     champion_file = Path(model_store) / "champions.json"
     lineage = (
         {item["model"] for item in json.loads(champion_file.read_text())["history"]}
@@ -355,16 +352,9 @@ def larger_board_points(points, output, size):
     path = store / f"networks{size:02d}.csv"
     if not path.exists():
         return result
-    from .saved_models import saved_sources
+    from .lineage_ratings import sources as model_sources
 
-    stores = [store] if (store / "champions.json").exists() else [
-        p.parent for p in store.glob("*/champions.json")
-    ]
-    sources = {
-        source["id"]: source
-        for directory in stores
-        for source in saved_sources(directory, include_pruned=True).values()
-    }
+    sources = model_sources(store.parent if (store / "champions.json").exists() else store)
     with path.open(newline="") as stream:
         for row in csv.DictReader(stream):
             name = row["network"]

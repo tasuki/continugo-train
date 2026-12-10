@@ -13,7 +13,6 @@ import torch
 from continugo_train import champion_wins, joint_ratings, lineage_ratings, ratings
 from continugo_train.compare_lineages import (
     ComparisonRunner,
-    historical_inspectors,
     latest_champions,
     main,
     prepare,
@@ -117,7 +116,7 @@ class LineageRatingsTests(unittest.TestCase):
     def refresh(self):
         with (
             patch.object(lineage_ratings, "sources", return_value=self.catalog),
-            patch.object(ratings, "inspect_game", side_effect=self.inspect) as inspect,
+            patch("continugo_train.features.inspect_game", side_effect=AssertionError("no replay")) as inspect,
         ):
             result = lineage_ratings.refresh(self.root, self.binary)
         return result, inspect.call_count
@@ -141,12 +140,13 @@ class LineageRatingsTests(unittest.TestCase):
             [ratings.REFERENCE_ID, *(name for _, name in expected)],
         )
 
-    def test_joint_fit_updates_both_lineages_and_is_cached_and_order_independent(self):
+    def test_joint_fit_reads_headers_without_validation_or_cache(self):
         self.catalog = dict(reversed(list(self.catalog.items())))
         self.game(self.shared / "a-vs-b-seed100.sgf", "a", "b", 100, "B+1")
         self.game(self.shared / "b-vs-a-seed100.sgf", "b", "a", 100, "W+1")
         states, calls = self.refresh()
-        self.assertEqual(calls, 4)
+        self.assertEqual(calls, 0)
+        self.assertFalse((self.root / "ratings/joint-cache.pt").exists())
         self.assertGreater(states["a"]["rating"], states["b"]["rating"])
         self.assertEqual(states["a"]["games"], 3)
         self.assertEqual(states["b"]["games"], 3)
@@ -161,17 +161,17 @@ class LineageRatingsTests(unittest.TestCase):
         champion_wins.update(self.root)
         self.assertIn("a,1,,2", (self.root / "champion-wins.csv").read_text())
         records = [
-            item["record"]
-            for item in torch.load(self.root / "ratings/joint-cache.pt", weights_only=True)[
-                "files"
-            ].values()
+            {"black": "a", "white": ratings.REFERENCE_ID, "result": "B+1"},
+            {"black": "b", "white": ratings.REFERENCE_ID, "result": "B+1"},
+            {"black": "a", "white": "b", "result": "B+1"},
+            {"black": "b", "white": "a", "result": "W+1"},
         ]
         reversed_fit = joint_ratings.fit(list(reversed(records)))
         self.assertEqual(states, reversed_fit)
 
     def test_lineage_games_are_fitted_without_any_shared_games(self):
         states, calls = self.refresh()
-        self.assertEqual(calls, 2)
+        self.assertEqual(calls, 0)
         self.assertEqual(states["a"]["games"], 1)
         self.assertEqual(states["b"]["games"], 1)
         self.assertTrue((self.root / "networks09.csv").exists())
@@ -198,7 +198,7 @@ class LineageRatingsTests(unittest.TestCase):
             row = list(csv.DictReader(stream))[1]
         self.assertEqual(row["rating"], str(round(states["b"]["rating"])))
 
-    def test_wrong_komi_or_runtime_or_seed_is_rejected(self):
+    def test_komi_runtime_and_seed_metadata_are_not_validated(self):
         path = self.shared / "a-vs-b-seed100.sgf"
         for komi, runtime, seed in [
             (7, "comparison-runtime", 100),
@@ -207,26 +207,25 @@ class LineageRatingsTests(unittest.TestCase):
         ]:
             with self.subTest(komi=komi, runtime=runtime, seed=seed):
                 self.game(path, "a", "b", seed, "B+1", komi, runtime)
-                with self.assertRaises(ValueError):
-                    self.refresh()
-                self.assertFalse((self.root / "networks09.csv").exists())
+                states, calls = self.refresh()
+                self.assertEqual(calls, 0)
+                self.assertEqual(states["a"]["games"], 2)
 
-    def test_duplicate_seed_color_evidence_is_rejected(self):
+    def test_each_archived_result_is_read_without_duplicate_validation(self):
         self.game(self.shared / "a-vs-b-seed100.sgf", "a", "b", 100, "B+1")
         another = self.shared.parent / "another-day"
         another.mkdir()
         self.game(another / "a-vs-b-seed100.sgf", "a", "b", 100, "W+1")
-        with self.assertRaisesRegex(ValueError, "duplicate seed/color"):
-            self.refresh()
+        states, _ = self.refresh()
+        self.assertEqual(states["a"]["games"], 3)
 
-    def test_unreserved_shared_games_are_rejected(self):
+    def test_shared_results_do_not_require_frozen_reservations(self):
         self.game(self.shared / "a-vs-b-seed999.sgf", "a", "b", 999, "B+1")
-        with self.assertRaisesRegex(ValueError, "no frozen comparison reservation"):
-            self.refresh()
+        states, _ = self.refresh()
+        self.assertEqual(states["a"]["games"], 2)
 
     def test_recover_archived_only_identities_without_model_files(self):
-        with patch.object(lineage_ratings, "saved_sources", return_value={}):
-            sources = lineage_ratings.sources(self.root)
+        sources = lineage_ratings.sources(self.root)
         self.assertEqual(set(sources), {"a", "b"})
         self.assertTrue(sources["a"]["pruned"])
         self.assertEqual(sources["a"]["checkpoint_sha256"], "a" * 64)
@@ -289,7 +288,6 @@ class LineageRatingsTests(unittest.TestCase):
             komi=0.0,
             runtime=native,
             device="cpu",
-            historical_inspector=[],
         )
         state_path = self.root / "ratings/comparisons/prepared.pt"
         with (
@@ -303,10 +301,6 @@ class LineageRatingsTests(unittest.TestCase):
                 return_value=(native / "ort.so", {}),
             ),
             patch("continugo_train.nn_view.load_checkpoint"),
-            patch(
-                "continugo_train.compare_lineages.historical_inspectors",
-                return_value={"11": native / "features", "22": native / "features"},
-            ),
             patch("continugo_train.loop.run_process") as execute,
         ):
             arena = native / "arena"
@@ -345,34 +339,17 @@ class LineageRatingsTests(unittest.TestCase):
             another = prepare(self.root, args, state_path.with_name("second.pt"))
             self.assertEqual(another["jobs"][0]["seed"], 98000180)
 
-    def test_historical_scorer_is_selected_and_preserved(self):
-        old = self.root / "old-features"
-        old.write_text("historical scorer")
-        self.catalog["a"]["source_context"] = {"config": {"feature_binary": str(old)}}
-
-        def inspect(path, *, binary):
-            if path.is_relative_to(self.root / "11") and Path(binary) == self.binary:
-                raise ValueError("historical score units differ")
-            return self.inspect(path)
-
-        with patch.object(ratings, "inspect_game", side_effect=inspect):
-            chosen = historical_inspectors(self.root, self.catalog, self.binary)
-        self.assertEqual(chosen["11"], old)
-        self.assertEqual(chosen["22"], self.binary)
-        self.state["historical_inspectors"] = {
-            "11": {"path": str(old), "sha256": hashlib.sha256(old.read_bytes()).hexdigest()},
-        }
-        torch.save(self.state, self.root / "ratings/comparisons/test.pt")
-        self.game(self.shared / "a-vs-b-seed100.sgf", "a", "b", 100, "B+1")
-        with (
-            patch.object(lineage_ratings, "sources", return_value=self.catalog),
-            patch.object(ratings, "inspect_game", side_effect=inspect),
-        ):
-            states = lineage_ratings.refresh(self.root, self.binary)
+    def test_rating_ignores_moves_metadata_and_obsolete_validation_cache(self):
+        path = self.shared / "a-vs-b-seed100.sgf"
+        path.write_text("(;SZ[9]RE[B+1];B[not-a-legal-move])")
+        (self.root / "ratings/joint-cache.pt").write_bytes(b"obsolete cache")
+        self.binary.unlink()
+        states, calls = self.refresh()
+        self.assertEqual(calls, 0)
         self.assertGreater(states["a"]["rating"], states["b"]["rating"])
-        old.write_text("changed scorer")
-        with self.assertRaisesRegex(ValueError, "inspector changed"):
-            self.refresh()
+        path.write_text("(;SZ[9]RE[W+1])")
+        states, _ = self.refresh()
+        self.assertLess(states["a"]["rating"], states["b"]["rating"])
 
     def test_latest_champions_and_frozen_run_arguments(self):
         self.assertEqual(latest_champions(self.root / "11", 1), ["a"])

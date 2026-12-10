@@ -92,7 +92,8 @@ class PlotRatingsTests(unittest.TestCase):
             },
             "b": {"id": "legacy-r0005", "progress": {"data_positions": None}},
         }
-        with patch("continugo_train.saved_models.saved_sources", return_value=sources):
+        with patch("continugo_train.lineage_ratings.sources",
+                   return_value={source["id"]: source for source in sources.values()}):
             points = collect_points(self.root)
         self.assertEqual(
             [(p.network, p.positions) for p in points], [("random", 0), ("new-r0005", 12345)]

@@ -29,7 +29,6 @@ from pathlib import Path
 import torch
 
 from . import archive
-from .features import inspect_game
 from .paths import utc_now
 from .progress import checkpoint_progress, network_name
 from .sampling import weighted_sizes
@@ -132,21 +131,6 @@ def protocol(config, *, legacy=False, version=None):
         "arena_sha256": archive.digest(config.arena_binary),
         "rating_sha256": archive.digest(config.rating_binary),
     }
-
-
-def search_matches(recorded, settings):
-    """Accept the default penalty metadata omitted by legacy v1/v2 protocols.
-
-    New arena binaries emit this field even when using the default. Legacy
-    protocols cannot express it; allow only that known default, not arbitrary
-    extra settings or nondefault penalties. V3 remains an exact comparison.
-    """
-    expected = settings["search"]
-    if recorded == expected:
-        return True
-    if settings["version"] < 3 and isinstance(recorded, dict):
-        return recorded == {**expected, "useless_move_penalty_points": 0.5}
-    return False
 
 
 def _protocol_columns(settings):
@@ -368,7 +352,7 @@ def _retain_rows(store, directory, rows, sources):
     )
 
 
-def _retain_sidecars(store, directory, rows, records, checkpoints):
+def _retain_sidecars(store, directory, rows, records, checkpoints, feature_binary):
     """A rated commit requires an atomic, self-contained own-actor report per SGF."""
     from . import nn_view
 
@@ -404,7 +388,11 @@ def _retain_sidecars(store, directory, rows, records, checkpoints):
                     pass  # Repair stale/partial sidecars, never trust their presence alone.
             with tempfile.TemporaryDirectory(prefix=".nn-", dir=target.parent) as temporary:
                 draft = Path(temporary) / "report.html"
-                nn_view.generate_rated(sgf, draft, records[row["sgf_sha256"]]["info"], available)
+                from .features import inspect_game
+
+                # Positions are needed for rendering, never for rating validation.
+                info = inspect_game(sgf, binary=feature_binary)
+                nn_view.generate_rated(sgf, draft, info, available, binary=feature_binary)
                 archive.seal_file(draft)
                 os.replace(draft, target)
                 archive.sync_directory(target.parent)
@@ -716,44 +704,16 @@ def register_accepted(store, reference):
         _accept(tables, store, reference)
 
 
-def _inspect(path, settings, names, feature_binary, *, info=None):
+def _recorded_game(path, *, info=None):
+    from .rated_sgf import match_info, properties
+
     if info is None:
-        info = inspect_game(path, binary=feature_binary)
-    root = info.get("root_comment")
-    if not isinstance(root, dict) or not {"model", "opponent"}.issubset(root):
-        raise ValueError("rating SGF has no frozen match metadata")
+        info = match_info(path)
+        info["root_comment"] = json.loads(properties(path)["C"][0])
+    root = info["root_comment"]
     black, white = root["model"], root["opponent"]
-    if (
-        not isinstance(black, str)
-        or not isinstance(white, str)
-        or black not in names
-        or white not in names
-    ):
-        raise ValueError("rating SGF has an unknown player; register its checkpoint first")
-    reference = REFERENCE_ID in (black, white)
-    cap = settings["reference_max_moves" if reference else "neural_max_moves"]
-    expected_visits = [
-        None
-        if (black if ply % 2 == 0 else white) == REFERENCE_ID
-        else settings["search"]["simulations"]
-        for ply in range(info["moves"])
-    ]
-    if (
-        not search_matches(root.get("search"), settings)
-        or ("komi" in settings and info.get("komi") != settings["komi"])
-        or root.get("evaluation") != settings["arena_sha256"]
-        or str(info["board_size"]) not in settings["board_mix"]
-        or not 0 < info["moves"] <= cap
-        or info["completed"] != info["labeled"]
-        or not info["completed"]
-        and info["moves"] != cap
-        or info["policy_visit_totals"] != expected_visits
-        or info.get("black_player") not in names[black]
-        or info.get("white_player") not in names[white]
-    ):
-        raise ValueError(f"rating SGF does not match its evaluation protocol: {path}")
     return {
-        "sha256": info["file_sha256"],
+        "sha256": info.get("file_sha256") or archive.digest(path),
         "black": black,
         "white": white,
         "result": info["result"],
@@ -814,7 +774,7 @@ def ingest(
     rating_binary=ROOT / "target/release/rating",
     feature_binary=None,
 ):
-    """Validate SGFs, retain store-owned evidence, then commit only unseen games."""
+    """Read recorded results, retain evidence, and commit previously unseen games."""
     if (
         settings.get("version") not in {1, 2, 3}
         or settings.get("algorithm") != "static-glicko-v1"
@@ -829,11 +789,7 @@ def ingest(
     with transaction(store) as (tables, directory):
         for checkpoint in checkpoints:
             _register(tables, checkpoint)
-        names = {n: {f"neural-{m['network']}", f"neural-{n}"} for n, m in tables.networks.items()}
-        names[REFERENCE_ID] = {REFERENCE_ID}
-        records = {
-            r["sha256"]: r for r in (_inspect(p, settings, names, feature_binary) for p in paths)
-        }
+        records = {r["sha256"]: r for r in (_recorded_game(p) for p in paths)}
         event = identity({"games": sorted(records)})
         for record in records.values():
             previous = tables.seen.get(record["sha256"])
@@ -845,7 +801,7 @@ def ingest(
         existing = [tables.seen[sha] for sha in records if sha in tables.seen]
         if existing:
             _retain_rows(store, directory, existing, {sha: r["path"] for sha, r in records.items()})
-            _retain_sidecars(store, directory, existing, records, checkpoints)
+            _retain_sidecars(store, directory, existing, records, checkpoints, feature_binary)
         new = [r for sha, r in sorted(records.items()) if sha not in tables.seen]
         if new:
             _rate(tables, new, rating_binary)
@@ -878,7 +834,7 @@ def ingest(
                 row["sgf_path"] = str(Path("games") / _sgf_name(tables, row))
                 rows.append(row)
             _retain_rows(store, directory, rows, {r["sha256"]: r["path"] for r in new})
-            _retain_sidecars(store, directory, rows, records, checkpoints)
+            _retain_sidecars(store, directory, rows, records, checkpoints, feature_binary)
             tables.matches.extend(rows)
         result = {"event": event, "new_games": len(new)}
     if new:
