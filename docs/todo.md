@@ -60,6 +60,24 @@ Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
 ## Later, only for a measured bottleneck
 
+- [ ] **Attribute self-play encoder and coarse-feature costs before further optimization:**
+  Separate GPU trunk/coarse-head compute, host/device transfers and synchronization,
+  output validation/copying, context-cache handling, and batching/pipeline stalls;
+  the current encoder timer includes all of these, not just GPU compute. Profile
+  coarse liberty-footprint rasterization, group-canvas reduction and liberty-area
+  calculations, plus currently unattributed search/rules/cloning work. Use short
+  9x9 trials first, then verify relevant larger boards; keep models, seeds, search
+  budgets and concurrency fixed. Stage/thread timings overlap: do not sum them
+  into wall-time percentages. Prioritize measured end-to-end gains rather than
+  removing the cheap fine-policy scorer. Revisit parent-to-child reuse of dirty
+  blocker rows/group geometry only if current profiles justify it, using full
+  extraction as a bitwise oracle and bounded immutable/copy-on-write states.
+  Consult the [old parent/child audit](history/2026-11-08-parent-child-features.md):
+  its workload and removed footprint feature do not establish current benefits.
+  The recent short 9x9 large-cache trial improved throughput by about 13% versus
+  no cache; avoid assuming the same benefit across full games and board sizes.
+  Evidence: `scratch/20261209-byte-cache/REPORT.md`.
+
 - [ ] **Self-play batching:** Revisit only if self-play throughput is a priority
   bottleneck; spare VRAM alone is not evidence that larger batches will help.
   Measure batch occupancy, queue waits, active games/tail effects, CPU rules/feature

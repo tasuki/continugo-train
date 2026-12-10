@@ -13,6 +13,7 @@ import torch
 from continugo_train import champion_wins, joint_ratings, lineage_ratings, ratings
 from continugo_train.compare_lineages import (
     ComparisonRunner,
+    arena_command,
     historical_inspectors,
     latest_champions,
     main,
@@ -231,6 +232,12 @@ class LineageRatingsTests(unittest.TestCase):
         self.assertTrue(sources["a"]["pruned"])
         self.assertEqual(sources["a"]["checkpoint_sha256"], "a" * 64)
 
+    def test_old_frozen_arena_retains_its_cache_position_limit(self):
+        command = ["arena", "--cache-bytes", "25769803776", "--games", "60"]
+        self.assertEqual(arena_command(command, 64), ["arena", "--cache-positions", "64", "--games", "60"])
+        self.assertEqual(arena_command(command), command)
+        self.assertIn("--cache-bytes", command)  # Do not mutate the caller's command.
+
     def test_prepare_freezes_nine_pairings_without_starting_games(self):
         native = self.root / "bin"
         native.mkdir()
@@ -272,8 +279,11 @@ class LineageRatingsTests(unittest.TestCase):
         (self.root / "11/ratings").mkdir()
         torch.save(
             {
-                "config": asdict(EvaluationConfig(device="cpu", sizes=[9], size_weights="uniform")),
+                "config": asdict(EvaluationConfig(
+                    device="cpu", sizes=[9, 13, 19], size_weights="9:1,13:0,19:0"
+                )),
                 "feature_spec": {},
+                "rating_protocol": {"version": 2},
             },
             self.root / "11/ratings/evaluator.pt",
         )
@@ -319,6 +329,10 @@ class LineageRatingsTests(unittest.TestCase):
             self.assertTrue(Path(state["config"]["arena_binary"]).stat().st_mode & 0o111)
             self.assertFalse(state["complete"])
             self.assertEqual(state["rating_protocol"]["komi"], 0)
+            self.assertEqual(state["rating_protocol"]["version"], 2)
+            self.assertEqual(state["rating_protocol"]["board_mix"], {"9": 1})
+            self.assertEqual(state["config"]["sizes"], (9,))
+            self.assertEqual(state["legacy_cache_positions"], 64)
             runner = ComparisonRunner(self.root, state, 0, state_path)
             runner.verify_runtime()
             for name in state["models"]:

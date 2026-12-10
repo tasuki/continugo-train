@@ -204,6 +204,10 @@ mise run compare-lineages -- run --name 20261122-vs-20261111-k0
 ```
 
 Run refuses changed models/runtime and concurrent evaluators for those lineages.
+Comparisons retain the source evaluator's protocol version and effective positive-
+weight board mix. Older frozen native arenas retain their recorded position-based
+inference-cache limit through CLI compatibility forwarding; they do not receive
+new byte-cache flags or search fields absent from their frozen protocol.
 Already adopted games are verified; interrupted attempts adopt completed files
 and play only missing ordinals. SGFs live **once** in
 `artifacts/sgfs/SS/YYYY-MM-DD/Black-vs-White-seedN.sgf`, with `.nn.html` reports

@@ -20,6 +20,7 @@ from .rate_saved import champion_lock, model_references
 from .rated_paths import game_paths
 from .runtime import inference_environment
 from .saved_models import saved_sources
+from .sampling import weighted_sizes
 from .train import atomic_checkpoint
 
 VERSION = "lineage-comparison-v1"
@@ -45,6 +46,15 @@ def latest_champions(store, count):
     return names[-count:]
 
 
+def arena_command(command, legacy_cache_positions=None):
+    """Keep old frozen arenas usable after the inference cache CLI changed units."""
+    if legacy_cache_positions is not None and "--cache-bytes" in command:
+        command = list(command)
+        index = command.index("--cache-bytes")
+        command[index:index + 2] = ["--cache-positions", str(legacy_cache_positions)]
+    return command
+
+
 class ComparisonRunner(EvaluationRunner):
     def __init__(self, root, state, lock_fd, state_path):
         super().__init__(root, state, lock_fd)
@@ -52,9 +62,19 @@ class ComparisonRunner(EvaluationRunner):
 
     def verify_runtime(self):
         LoopRunner.verify_runtime(self)
-        expected = {**ratings.protocol(self.config), "komi": self.config.komi}
+        expected = {
+            **ratings.protocol(self.config, version=self.state["rating_protocol"]["version"]),
+            "komi": self.config.komi,
+        }
         if expected != self.state["rating_protocol"]:
             raise ValueError("comparison runtime/settings changed")
+
+    def execute(self, command, logfile, environment=None):
+        super().execute(
+            arena_command(command, self.state.get(
+                "legacy_cache_positions", self.state["config"].get("cache_positions")
+            )), logfile, environment
+        )
 
     def save(self):
         atomic_checkpoint(self.state_path, self.state)
@@ -171,6 +191,8 @@ def prepare(root, args, state_path):
         frozen_inspectors[lineage] = {"path": str(target), "sha256": archive.digest(target)}
     config = replace(
         base,
+        # Older evaluators list disabled sizes too; retain only the effective mix.
+        sizes=tuple(dict.fromkeys(weighted_sizes(base.sizes, base.size_weights))),
         model_store=str(root),
         selfplay_binary=str(runtime / "continugo-train"),
         feature_binary=str(runtime / "features"),
@@ -182,6 +204,16 @@ def prepare(root, args, state_path):
         komi_stddev=0.0,
     )
     config.validate()
+    settings = {
+        **ratings.protocol(config, version=source.get("rating_protocol", {}).get("version")),
+        "komi": args.komi,
+    }
+    legacy_cache_positions = (
+        source["config"].get("cache_positions", 64) if "--cache-bytes" not in help_text else None
+    )
+    # Check models using the frozen search profile, not newer inherited fields.
+    check_settings = {k: v for k, v in config.arena_settings().items() if k not in config.search()}
+    check_settings.update(settings["search"])
     library, environment = inference_environment(config.device, config.ort_library)
     models, checkpoints = {}, {}
     for store, names in zip(stores, selected, strict=True):
@@ -197,9 +229,9 @@ def prepare(root, args, state_path):
         # Load-only preflight: --check-models exits before creating output or
         # generating any games. Check HTML support too, not just an empty report.
         subprocess.run(
-            [
+            arena_command([
                 config.arena_binary,
-                *arguments(config.arena_settings()),
+                *arguments(check_settings),
                 "--candidate",
                 str(root / models[name]["directory"]),
                 "--reference-random",
@@ -212,7 +244,7 @@ def prepare(root, args, state_path):
                 str(library),
                 "--output",
                 str(runtime / "unused-check-output"),
-            ],
+            ], legacy_cache_positions),
             env=environment,
             check=True,
         )
@@ -226,7 +258,6 @@ def prepare(root, args, state_path):
     from .loop import atomic_bytes
 
     atomic_bytes(seed_path, (json.dumps(end) + "\n").encode())
-    settings = {**ratings.protocol(config), "komi": args.komi}
     jobs = []
     for candidate in selected[0]:
         for opponent in selected[1]:
@@ -263,6 +294,7 @@ def prepare(root, args, state_path):
             "features": archive.digest(config.feature_binary),
         },
         "historical_inspectors": frozen_inspectors,
+        "legacy_cache_positions": legacy_cache_positions,
         "prepared_at": utc_now().isoformat(),
         "jobs": jobs,
         "complete": False,
@@ -276,7 +308,10 @@ def run(root, state, state_path, lock_fd):
         raise ValueError("incompatible or relocated comparison manifest")
     runner = ComparisonRunner(root, state, lock_fd, state_path)
     # EvaluationRunner verifies the base protocol; komi is an explicit extension.
-    expected = {**ratings.protocol(runner.config), "komi": runner.config.komi}
+    expected = {
+        **ratings.protocol(runner.config, version=state["rating_protocol"]["version"]),
+        "komi": runner.config.komi,
+    }
     if expected != state["rating_protocol"]:
         raise ValueError("comparison runtime/settings changed")
     for name in state["models"]:
