@@ -157,6 +157,7 @@ See [artifact organization](docs/current/artifacts.md).
 - [Campaign recipes and unified launcher](docs/current/campaigns.md)
 - [Geometry move proposals](docs/current/geometry-proposals.md)
 - [Self-contained neural game viewer](docs/current/nn-viewer.md)
+- [Empty-board policy timeline and one-ply value maps](docs/current/empty-board.md)
 - [Score/ownership labels, utility and diagnostics](docs/current/auxiliary.md)
 
 Update current docs alongside code changes. Keep proposals in `docs/todo.md` and

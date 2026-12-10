@@ -89,6 +89,33 @@ shared ratings retain their frozen evaluation protocol. Resume after termination
 run an old campaign launcher concurrently. Logs/status are under the recipe's
 output directory, including `run.pid`, `status.json`, `loop/loop.log` and stage logs.
 
+## Empty-board reports
+
+Newly frozen campaign supervisors refresh the [empty-board reports](empty-board.md)
+synchronously at saved iteration boundaries:
+
+- `policy-timeline.html` after each completed iteration/model save, including when
+  `rating_every` is zero.
+- `policy-value.html` inside the existing `rating_every` boundary check,
+  **before** `rate_saved` runs. The current saved checkpoint is
+  explicitly included even though it has no ratings yet. Already completed
+  evaluations are not rerun.
+
+Both reports discover lineage stores under repository `artifacts/*/models/`,
+ordered by lineage, numeric cg family, then round, without hardcoded allowlists.
+Outputs/caches remain in repository `artifacts/empty-board/`. Report subprocesses
+use the maintained repository Python package and release feature server, not the
+frozen training package. Their logs are
+`loop/iteration-NNNN/empty-board-timeline.log` and `empty-board-policy-value.log`.
+Successful report stages are recorded in the iteration state; failures stop before
+ratings and are retried on resume. Resume skips redundant historical timeline
+refreshes. Report writers take per-report locks to serialize concurrent refreshes.
+
+This does not modify existing frozen runtimes or already-running supervisors;
+those retain their original hooks. Standalone `rate_saved` invocations do not
+trigger these campaign hooks. Missing value grids can take minutes to compute
+before ratings start; existing evaluations and rendered images are reused.
+
 ## Standalone checkpoint continuations
 
 A recipe can use `source_checkpoint` and `parent_sha256` instead of

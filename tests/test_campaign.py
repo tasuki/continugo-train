@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -143,9 +144,90 @@ class CampaignTests(unittest.TestCase):
             with (
                 patch.object(loop.LoopRunner, "save_milestone"),
                 patch.object(runner, "execute") as execute,
+                patch.object(runner, "save"),
             ):
                 runner.save_milestone({"number": 5})
+                execute.assert_called_once()
+                self.assertEqual(execute.call_args.args[0][2], "continugo_train.empty_board.timeline")
+
+    def report_runner(self, root, every=5, lineage="20261122"):
+        run = root / "runs/test"
+        (run / "loop").mkdir(parents=True)
+        state = {"config": {"model_store": str(root / "artifacts" / lineage)},
+                 "bootstrap": [], "iterations": []}
+        receipt = {"rating_every": every, "family": "cg14", "runtime_hashes": {}}
+        return campaign.campaign_runner(run, receipt, repository=root)(run / "loop", state, None)
+
+    def test_timeline_refreshes_even_without_a_rating_boundary(self):
+        for every in (0, 5):
+            with self.subTest(every=every), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                runner = self.report_runner(root, every, lineage="new-lineage")
+                iteration = {"number": 6}
+                with patch.object(loop.LoopRunner, "save_milestone"), \
+                     patch.object(runner, "save"), patch.object(runner, "execute") as execute:
+                    runner.save_milestone(iteration)
+                    runner.save_milestone(iteration)
+                execute.assert_called_once()
+                command, logfile, environment = execute.call_args.args
+                self.assertEqual(command[2], "continugo_train.empty_board.timeline")
+                self.assertEqual(command[-2:], ["--output", str(root / "artifacts/empty-board")])
+                self.assertEqual(environment["PYTHONPATH"], str(root / "python"))
+                self.assertEqual(environment["CONTINUGO_FEATURE_BIN"], str(root / "target/release/features"))
+                self.assertEqual(logfile.name, "empty-board-timeline.log")
+                self.assertEqual(iteration["empty_board_reports"], {"timeline": True})
+
+    def test_report_order_is_save_timeline_policy_then_ratings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = self.report_runner(root)
+            registry = root / "artifacts/20261122/champions.json"
+            registry.parent.mkdir(parents=True)
+            events = []
+            def execute(command, *_args):
+                events.append(command[2])
+                if command[2] == "continugo_train.empty_board.policy_value":
+                    self.assertEqual(command[-2:], ["--include-model", "20261122/cg14-r0005"])
+                if command[2] == "continugo_train.rate_saved":
+                    campaign.dump(registry, {"evaluated": {"cg14-r0005": {"complete": True}}})
+            iteration = {"number": 5}
+            with patch.object(loop.LoopRunner, "save_milestone", side_effect=lambda _: events.append("save")), \
+                 patch.object(runner, "save"), patch.object(runner, "execute", side_effect=execute), \
+                 patch("continugo_train.timing.measure", return_value=nullcontext()), \
+                 patch("continugo_train.plot_timing.update"):
+                runner.save_milestone(iteration)
+                self.assertEqual(events, ["save", "continugo_train.empty_board.timeline",
+                                          "continugo_train.empty_board.policy_value", "continugo_train.rate_saved"])
+                runner.save_milestone(iteration)
+                self.assertEqual(events[-1], "save")
+                self.assertEqual(len(events), 5)
+
+    def test_failed_policy_refresh_is_retried_before_ratings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = self.report_runner(Path(directory))
+            iteration = {"number": 5}
+            with patch.object(loop.LoopRunner, "save_milestone"), patch.object(runner, "save"), \
+                 patch.object(runner, "execute", side_effect=[None, RuntimeError("report failed")]) as execute:
+                with self.assertRaisesRegex(RuntimeError, "report failed"):
+                    runner.save_milestone(iteration)
+                self.assertEqual(iteration["empty_board_reports"], {"timeline": True})
+                self.assertEqual(execute.call_count, 2)
+            with patch.object(loop.LoopRunner, "save_milestone"), patch.object(runner, "save"), \
+                 patch.object(runner, "execute", side_effect=RuntimeError("retry")) as execute:
+                with self.assertRaisesRegex(RuntimeError, "retry"):
+                    runner.save_milestone(iteration)
+                self.assertEqual(execute.call_args.args[0][2], "continugo_train.empty_board.policy_value")
+
+    def test_resume_skips_redundant_historical_timeline_refreshes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = self.report_runner(Path(directory), every=0)
+            runner.state["iterations"] = [{"number": 4}, {"number": 6}]
+            with patch.object(loop.LoopRunner, "save_milestone"), patch.object(runner, "save"), \
+                 patch.object(runner, "execute") as execute:
+                runner.save_milestone(runner.state["iterations"][0])
                 execute.assert_not_called()
+                runner.save_milestone(runner.state["iterations"][1])
+                execute.assert_called_once()
 
     def test_fresh_preparation_uses_defaults_and_commits_independent_checkpoint(self):
         from dataclasses import asdict

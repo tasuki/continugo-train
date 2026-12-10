@@ -339,8 +339,9 @@ def rating_arguments(store, family, every):
     ]
 
 
-def campaign_runner(run, receipt):
-    """Shared window ordering/cache propagation and optional boundary ratings."""
+def campaign_runner(run, receipt, *, repository=None):
+    """Shared window ordering/cache propagation, reports and boundary ratings."""
+    repository = Path(repository or Path.cwd()).resolve()
     from . import loop, plot_timing, timing
     from .feature_cache import sidecar_path
 
@@ -364,8 +365,30 @@ def campaign_runner(run, receipt):
                 if target.resolve() != source or not target.is_file():
                     raise ValueError(f"Missing or changed bootstrap cache: {target}")
 
+        def refresh_empty_board(self, report, iteration, *, include_model=None):
+            done = iteration.get("empty_board_reports", {})
+            if done.get(report):
+                return
+            # Diagnostics intentionally use maintained repository code, not the
+            # frozen training runtime (whose ROOT points inside the campaign).
+            environment = dict(os.environ, PYTHONPATH=str(repository / "python"),
+                               CONTINUGO_FEATURE_BIN=str(repository / "target/release/features"))
+            command = [sys.executable, "-m", f"continugo_train.empty_board.{report}",
+                       "--output", str(repository / "artifacts/empty-board")]
+            if include_model:
+                command += ["--include-model", include_model]
+            self.execute(command, self.path(
+                f"iteration-{iteration['number']:04d}/empty-board-{report.replace('_', '-')}.log"
+            ), environment)
+            iteration.setdefault("empty_board_reports", {})[report] = True
+            self.save()
+
         def save_milestone(self, iteration):
             super().save_milestone(iteration)
+            # Resume walks historical completed iterations too; one refresh at
+            # the latest committed boundary covers the entire retained timeline.
+            if not any(row["number"] > iteration["number"] for row in self.state.get("iterations", [])):
+                self.refresh_empty_board("timeline", iteration)
             every = receipt["rating_every"]
             number = iteration["number"]
             if not every or number % every:
@@ -380,6 +403,8 @@ def campaign_runner(run, receipt):
 
             if complete():
                 return
+            self.refresh_empty_board("policy_value", iteration,
+                                     include_model=f"{store.name}/{name}")
             journal = timing.journal(self.root, number)
             try:
                 with timing.measure(journal, "evaluation"):
@@ -468,7 +493,7 @@ def main(argv=None):
                 os.environ["CONTINUGO_FEATURE_BIN"] = str(run / "bin/features")
                 status("running")
                 base = loop.LoopRunner
-                loop.LoopRunner = campaign_runner(run, receipt)
+                loop.LoopRunner = campaign_runner(run, receipt, repository=root)
                 try:
                     command = ["--output", str(run / "loop"), "--iterations", str(iterations)]
                     if (run / "loop/loop.pt").exists():
