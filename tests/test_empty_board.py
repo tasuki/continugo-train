@@ -57,6 +57,11 @@ class EmptyBoardTests(unittest.TestCase):
         self.assertEqual(record["policy_max"], .3)
         self.assertTrue(record["policy_image"].startswith("data:image/png;base64,"))
         self.assertTrue(record["value_image"].startswith("data:image/png;base64,"))
+        self.assertTrue(record["score_image"].startswith("data:image/png;base64,"))
+        self.assertIn('id="score-row"', page)
+        score_call = next(c for c in render.call_args_list if c.args[0] == "Black child score")
+        self.assertEqual(score_call.kwargs["limits"], (-20, 20))
+        np.testing.assert_allclose(score_call.args[1], [[2.5, np.nan], [2.5, 2.5]])
         self.assertEqual(embedded["pending-model"], {})
         self.assertIn("Log probability color scale", page)
         self.assertIn("Black value color scale", page)
@@ -126,7 +131,7 @@ class EmptyBoardTests(unittest.TestCase):
             self.assertEqual(cache.read_text(), json.dumps(result))
 
     def test_rendered_panels_reused_and_invalidated(self):
-        child = {"xy": None, "black_value": .2}
+        child = {"xy": None, "black_value": .2, "black_score_points": 2.5}
         raw = {"id": "model", "identity": policy_value.identity("hash", 9),
                "resolution": 1, "checkpoint": "model.pt", "root_black_value": .1,
                "policy": [.8, .2], "children": [child, child]}
@@ -140,11 +145,11 @@ class EmptyBoardTests(unittest.TestCase):
             raw["identity"] = policy_value.identity("different-hash", 9)
             with patch.object(policy_value, "heatmap", wraps=policy_value.heatmap) as render:
                 policy_value.rendered_panel(raw, memo)
-            self.assertEqual(render.call_count, 2)
+            self.assertEqual(render.call_count, 3)
             with patch.object(policy_value, "RENDER_VERSION", 999), \
                  patch.object(policy_value, "heatmap", wraps=policy_value.heatmap) as render:
                 policy_value.rendered_panel(raw, {})
-            self.assertEqual(render.call_count, 2)
+            self.assertEqual(render.call_count, 3)
 
     def test_feature_pool_is_parallel_ordered_and_closes_clients(self):
         barrier = threading.Barrier(2)

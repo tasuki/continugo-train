@@ -29,7 +29,8 @@ TEMPLATE = Path(__file__).with_name("policy-value-template.html")
 
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 VERSION = 1
-RENDER_VERSION = 2
+RENDER_VERSION = 3
+SCORE_MAX = 20
 POLICY_MAX = 0.15
 BOARD_SIZES = (9, 11, 13, 15, 17, 19)
 
@@ -212,6 +213,7 @@ def rendered_panel(raw, memo):
         n = raw["resolution"]
         policy = np.array(raw["policy"][:-1]).reshape(n, n)
         values = np.array([c["black_value"] if c else np.nan for c in raw["children"][:-1]]).reshape(n, n)
+        scores = np.array([c["black_score_points"] if c else np.nan for c in raw["children"][:-1]]).reshape(n, n)
         # Only rendering data goes into the page; full cell arrays stay in JSON/cache.
         panel = {
             "resolution": n, "checkpoint": raw["checkpoint"],
@@ -222,6 +224,7 @@ def rendered_panel(raw, memo):
             "pass_child": raw["children"][-1],
             "policy_image": heatmap("Raw coarse policy", policy, limits=(0, POLICY_MAX), log=True)["src"],
             "value_image": heatmap("Black child value", values, signed=True, limits=(-1, 1))["src"],
+            "score_image": heatmap("Black child score", scores, signed=True, limits=(-SCORE_MAX, SCORE_MAX))["src"],
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_text(path, json.dumps({"signature": signature, "panel": panel}) + "\n")
@@ -238,6 +241,8 @@ def build_html(records, names, *, rendered=None):
     options = "".join(f'<option value="{i}">{html.escape(name)}</option>' for i, name in enumerate(names))
     scales = {
         "policy_max": POLICY_MAX,
+        "score_max": SCORE_MAX,
+        "score": heatmap("Score scale", np.linspace(-SCORE_MAX, SCORE_MAX, 512)[None, :], signed=True, limits=(-SCORE_MAX, SCORE_MAX))["src"],
         # Uniform display intensity; tick positions apply the forward log transform.
         "policy": heatmap("Policy scale", (np.expm1(np.linspace(0, np.log(1001), 512)) / 1000)[None, :], limits=(0, 1), log=True)["src"],
         "value": heatmap("Value scale", np.linspace(-1, 1, 512)[None, :], signed=True, limits=(-1, 1))["src"],

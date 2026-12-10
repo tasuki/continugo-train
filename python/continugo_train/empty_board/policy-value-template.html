@@ -1,13 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>Empty-board policy and one-ply values · six board sizes</title>
 <style>
-:root{color-scheme:dark;font:15px system-ui;background:#0d1420;color:#dbe4f3}body{max-width:1800px;margin:24px auto;padding:0 20px}a{color:#9dcaff}p{line-height:1.5}select,button{padding:8px;background:#293950;color:#fff}.scroll{overflow-x:auto}.grid{display:grid;grid-template-columns:repeat(6,minmax(180px,1fr));gap:14px}.map{background:#05080d;aspect-ratio:1}.map img{display:block;width:100%;height:100%;image-rendering:pixelated}.pending{height:100%;display:grid;place-items:center;color:#8f9db0}small{color:#a7b5ca}h3{font-size:15px}section{min-width:0}section small{display:block;margin:8px 0;font-size:12px;min-height:4em}button:disabled{opacity:.35}#provenance{overflow-wrap:anywhere}.status-line{display:flex;align-items:center;gap:24px;flex-wrap:wrap}#scale-hints{display:flex;gap:24px;flex-wrap:wrap}.scale{width:240px;max-width:100%;font-size:12px}.scale img{width:100%;height:12px;display:block}.ticks{position:relative;height:22px;font-size:11px;color:#a7b5ca}.ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}.ticks span:first-child{transform:none}.ticks span:last-child{transform:translateX(-100%)}
+:root{color-scheme:dark;font:15px system-ui;background:#0d1420;color:#dbe4f3}body{max-width:1800px;margin:24px auto;padding:0 20px}a{color:#9dcaff}p{line-height:1.5}select,button{padding:8px;background:#293950;color:#fff}.scroll{overflow-x:auto}#value-row{margin-top:5px}#score-row{margin-top:10px}.grid{display:grid;grid-template-columns:repeat(6,minmax(180px,1fr));gap:14px}.map{background:#05080d;aspect-ratio:1}.map img{display:block;width:100%;height:100%;image-rendering:pixelated}.pending{height:100%;display:grid;place-items:center;color:#8f9db0}small{color:#a7b5ca}h3{font-size:15px;text-align:center}section{min-width:0}section small:empty{display:none}section small{display:block;text-align:center;margin:4px 0;font-size:12px;min-height:0}button:disabled{opacity:.35}#provenance{display:block;margin-top:10px;overflow-wrap:anywhere}.status-line{display:flex;align-items:center;gap:24px;flex-wrap:wrap}#scale-hints{display:flex;gap:24px;flex-wrap:wrap}.scale{width:240px;max-width:100%;font-size:12px}.scale img{width:100%;height:12px;display:block}.ticks{position:relative;height:22px;font-size:11px;color:#a7b5ca}.ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}.ticks span:first-child{transform:none}.ticks span:last-child{transform:translateX(-100%)}
 </style>
 <h1>Empty-board policy and values after Black's first move</h1>
 <p><a href="policy-timeline.html">Policy timeline</a></p>
-<p>Same network across all six board sizes. <b>First row: empty-board policy. Second row: Black value after one move in each coarse cell.</b> Use the buttons or keyboard <b>← / →</b> to switch networks.</p>
-<p>Black to move, <b>komi 0</b>, no history, no search. Policy includes pass in the softmax denominator; all policy maps share a fixed 0.00%–15.00% log-intensity scale (probabilities above 15% saturate). Each child move is the integer midpoint of the cell's intersection with legal board bounds; wholly illegal cells are blank. White-to-move child predictions are negated for Black. Value colors have a fixed scale: blue −1, dark 0, orange +1. These are network predictions, not measured win rates.</p>
+<p>Same network across all six board sizes. <b>First row: empty-board policy. Second row: Black value after one move in each coarse cell. Third row: Black score in points after that move.</b> Use the buttons or keyboard <b>← / →</b> to switch networks.</p>
+<p>Black to move, <b>komi 0</b>, no history, no search. Policy includes pass in the softmax denominator; all policy maps share a fixed 0.00%–15.00% log-intensity scale (probabilities above 15% saturate). Each child move is the integer midpoint of the cell's intersection with legal board bounds; wholly illegal cells are blank. White-to-move child predictions are negated for Black. Value colors have a fixed scale: blue −1, dark 0, orange +1. Score colors use a fixed −20 to +20 point scale across all boards and networks (larger magnitudes saturate); positive means Black leads. These are network predictions, not measured win rates.</p>
 <button id="previous" onclick="step(-1)" aria-label="Previous network">←</button> <select id="network" onchange="render()">OPTIONS</select> <button id="next" onclick="step(1)" aria-label="Next network">→</button>
-<h2 id="title"></h2><div class="status-line"><p id="status"></p><div id="scale-hints"></div></div><div class="scroll"><div class="grid" id="policy-row"></div><div class="grid" id="value-row"></div></div>
+<h2 id="title"></h2><div class="status-line"><p id="status"></p><div id="scale-hints"></div></div><div class="scroll"><div class="grid" id="policy-row"></div><div class="grid" id="value-row"></div><div class="grid" id="score-row"></div></div>
 <small id="provenance"></small>
 <script>
 const models=MODELS, records=DATA, scales=SCALES, sizes=[9,11,13,15,17,19];
@@ -15,29 +15,30 @@ const selector=document.getElementById('network');
 const signed=x=>(x>=0?'+':'')+x.toFixed(4);
 function current(size){return records[models[+selector.value]]?.[size]}
 function scale(kind,maximum){
- const box=document.createElement('div');box.className='scale';const label=document.createElement('div');label.textContent=kind==='policy'?'Policy (log)':'Black value';box.append(label);const img=document.createElement('img');img.src=scales[kind];img.alt=kind==='policy'?'Log probability color scale':'Black value color scale';box.append(img);
+ const box=document.createElement('div');box.className='scale';const label=document.createElement('div');label.textContent=kind==='policy'?'Policy (log)':kind==='score'?'Black score (points)':'Black value';box.append(label);const img=document.createElement('img');img.src=scales[kind];img.alt=kind==='policy'?'Log probability color scale':kind==='score'?'Black score color scale':'Black value color scale';box.append(img);
  const ticks=document.createElement('div');ticks.className='ticks';
  const values=kind==='policy'?[0,.01,.1,1]:[-1,0,1];
- for(const v of values){const tick=document.createElement('span');tick.style.left=100*(kind==='policy'?Math.log1p(v*1000)/Math.log(1001):(v+1)/2)+'%';tick.textContent=kind==='policy'?(100*v*maximum).toFixed(2)+'%':(v>0?'+':'')+v;ticks.append(tick)}box.append(ticks);return box;
+ for(const v of values){const tick=document.createElement('span');tick.style.left=100*(kind==='policy'?Math.log1p(v*1000)/Math.log(1001):(v+1)/2)+'%';tick.textContent=kind==='policy'?(100*v*maximum).toFixed(2)+'%':(v>0?'+':'')+(v*maximum);ticks.append(tick)}box.append(ticks);return box;
 }
 function panel(size,kind){
  const r=current(size),section=document.createElement('section');
  if(kind==='policy'){const heading=document.createElement('h3');heading.textContent='Size '+size+(r?' · '+r.resolution+' × '+r.resolution:'');section.append(heading)}
  const map=document.createElement('div');map.className='map';
- if(r){const img=document.createElement('img');img.src=r[kind+'_image'];img.alt=models[+selector.value]+' size '+size+' '+kind;map.append(img)}
+ if(r?.[kind+'_image']){const img=document.createElement('img');img.src=r[kind+'_image'];img.alt=models[+selector.value]+' size '+size+' '+kind;map.append(img)}
  else{const pending=document.createElement('div');pending.className='pending';pending.textContent='Evaluation pending';map.append(pending)}section.append(map);
  const info=document.createElement('small');
- if(r){const pass=r.pass_child;info.textContent=kind==='policy'?'P(pass) '+(100*r.policy_pass).toFixed(4)+'% · black value '+signed(r.root_black_value):'after pass: value '+signed(pass.black_value)+' · score '+pass.black_score_points.toFixed(2)+' points'}section.append(info);return section;
+ if(r){const pass=r.pass_child;info.textContent=kind==='policy'?'P(pass) '+(100*r.policy_pass).toFixed(2)+'% · b val '+(r.root_black_value>=0?'+':'')+r.root_black_value.toFixed(2):kind==='score'?'after pass: '+(100*pass.black_win_probability).toFixed(0)+'% · '+(pass.black_score_points>=0?'+':'')+pass.black_score_points.toFixed(1)+' pts':''}section.append(info);return section;
 }
 function render(){
  const name=models[+selector.value];document.getElementById('title').textContent=name+' · '+(+selector.value+1)+' / '+models.length;
  document.getElementById('previous').disabled=+selector.value===0;document.getElementById('next').disabled=+selector.value===models.length-1;
- for(const kind of ['policy','value']){const row=document.getElementById(kind+'-row');row.replaceChildren(...sizes.map(s=>panel(s,kind)))}
+ for(const kind of ['policy','value','score']){const row=document.getElementById(kind+'-row');row.replaceChildren(...sizes.map(s=>panel(s,kind)))}
  const available=sizes.filter(s=>current(s));document.getElementById('status').textContent=available.length<6?'Remaining grids are generating; reload to see progress.':'';document.getElementById('status').hidden=available.length===6;
  const first=available.length?current(available[0]):null;document.getElementById('provenance').textContent=first?first.checkpoint+' · SHA256 '+first.sha256:'';
 }
 function step(d){selector.value=Math.max(0,Math.min(models.length-1,+selector.value+d));render()}
 document.addEventListener('keydown',e=>{if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches('input,textarea')||e.target.isContentEditable)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}});
 document.getElementById('scale-hints').append(scale('policy',scales.policy_max),scale('value',1));
+if(scales.score)document.getElementById('scale-hints').append(scale('score',scales.score_max));
 render();
 </script>
