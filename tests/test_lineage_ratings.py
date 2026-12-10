@@ -13,7 +13,6 @@ import torch
 from continugo_train import champion_wins, joint_ratings, lineage_ratings, ratings
 from continugo_train.compare_lineages import (
     ComparisonRunner,
-    arena_command,
     historical_inspectors,
     latest_champions,
     main,
@@ -232,18 +231,12 @@ class LineageRatingsTests(unittest.TestCase):
         self.assertTrue(sources["a"]["pruned"])
         self.assertEqual(sources["a"]["checkpoint_sha256"], "a" * 64)
 
-    def test_old_frozen_arena_retains_its_cache_position_limit(self):
-        command = ["arena", "--cache-bytes", "25769803776", "--games", "60"]
-        self.assertEqual(arena_command(command, 64), ["arena", "--cache-positions", "64", "--games", "60"])
-        self.assertEqual(arena_command(command), command)
-        self.assertIn("--cache-bytes", command)  # Do not mutate the caller's command.
-
     def test_prepare_freezes_nine_pairings_without_starting_games(self):
         native = self.root / "bin"
         native.mkdir()
         for binary in ("arena", "features", "rating", "continugo-train"):
             path = native / binary
-            path.write_text("#!/bin/sh\necho --komi --check-models\n")
+            path.write_text("#!/bin/sh\necho --komi --check-models --cache-bytes\n")
             path.chmod(0o755)
         selected = [[f"a{i}" for i in range(1, 4)], [f"b{i}" for i in range(1, 4)]]
         catalog, local = {}, {}
@@ -316,6 +309,13 @@ class LineageRatingsTests(unittest.TestCase):
             ),
             patch("continugo_train.loop.run_process") as execute,
         ):
+            arena = native / "arena"
+            current = arena.read_text()
+            arena.write_text("#!/bin/sh\necho --komi --check-models --cache-positions\n")
+            with self.assertRaisesRegex(ValueError, "rebuild arena.*--cache-bytes"):
+                prepare(self.root, args, state_path)
+            self.assertFalse(state_path.exists())
+            arena.write_text(current)
             state = prepare(self.root, args, state_path)
             execute.assert_not_called()
             self.assertEqual(state["selected"], selected)
@@ -332,7 +332,8 @@ class LineageRatingsTests(unittest.TestCase):
             self.assertEqual(state["rating_protocol"]["version"], 2)
             self.assertEqual(state["rating_protocol"]["board_mix"], {"9": 1})
             self.assertEqual(state["config"]["sizes"], (9,))
-            self.assertEqual(state["legacy_cache_positions"], 64)
+            self.assertNotIn("legacy_cache_positions", state)
+            self.assertEqual(state["config"]["cache_bytes"], 20 * 1024**3)
             runner = ComparisonRunner(self.root, state, 0, state_path)
             runner.verify_runtime()
             for name in state["models"]:
