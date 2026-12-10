@@ -77,15 +77,22 @@ Caches themselves must also remain immutable during training.
 - Prefix: `CGCACHE1`, little-endian u64 footer offset, SHA-256 of footer bytes.
 - Independently zlib-compressed (level 3) existing `CGFEAT02` packets, one per ply.
 - Small JSON footer: SGF SHA-256, validated Rust game metadata, feature schema,
-  feature names, density, target format, extractor binary SHA-256, compression
+  feature names, density, target format, explicit semantic revision, extractor
+  binary SHA-256 (provenance only), compression
   identifier, and index entries `(ply, offset, compressed bytes, raw bytes, raw SHA-256)`.
 
 The JSON is only metadata/indexing, never tensor storage or an alternate game record.
 All arrays remain lossless FP32/integer data in their existing packet representation.
 Record bounds, index coverage, compressed stream length/termination and checksums
 are validated. There is no quantization or changed policy/label interpretation.
-Exact extractor-binary hashing is deliberately conservative: even an otherwise
-compatible rebuild requires explicit cache rebuilding with that binary.
+Compatibility checks use schema, feature names, density, target format, domain,
+codec/container version and explicit `SEMANTICS_VERSION`, **not** the extractor
+executable's hash. Performance-only recompiles therefore reuse existing sidecars;
+binary SHA-256 remains recorded as provenance. SGF and packet/footer hashes still
+validate input identity and corruption. Existing sidecars without an explicit
+semantic revision are revision 1. Bump `SEMANTICS_VERSION` when feature/target
+meaning changes without a schema/target-version change; those changes still
+require explicit rebuilding. Do not bump it for performance-only changes.
 
 The loader keeps at most eight sidecars open per worker, decompresses only requested
 positions, and preserves the existing plan order, shuffling, batching, policy masks

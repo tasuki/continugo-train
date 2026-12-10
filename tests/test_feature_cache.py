@@ -1,5 +1,7 @@
 import copy
+import hashlib
 import io
+import json
 import random
 import tempfile
 import unittest
@@ -57,8 +59,11 @@ class FeatureCacheTests(unittest.TestCase):
             cache.CacheReader(self.sgf, density=5)
         other_binary = self.root / "features-bin"
         other_binary.write_bytes(feature_binary().read_bytes() + b"different extractor")
-        with self.assertRaisesRegex(ValueError, "incompatible"):
-            cache.CacheReader(self.sgf, binary=other_binary)
+        with cache.CacheReader(self.sgf, binary=other_binary) as reader:
+            self.assertNotEqual(reader.metadata["semantics"]["extractor_sha256"], cache.extractor_hash(other_binary))
+            self.assertEqual(reader.load(0).ply, 0)
+        with patch.object(cache, "SEMANTICS_VERSION", 2), self.assertRaisesRegex(ValueError, "incompatible"):
+            cache.CacheReader(self.sgf)
         original = self.sgf.read_text()
         self.sgf.write_text(original + "\n")
         with (
@@ -87,6 +92,23 @@ class FeatureCacheTests(unittest.TestCase):
             reader.load(0)
         path.write_bytes(saved[:10])
         with self.assertRaisesRegex(ValueError, "truncated"):
+            cache.CacheReader(self.sgf)
+
+    def test_legacy_caches_default_to_semantic_revision_one(self):
+        self.build()
+        path = cache.sidecar_path(self.sgf)
+        raw = path.read_bytes()
+        magic, offset, _ = cache.PREFIX.unpack_from(raw)
+        metadata = json.loads(raw[offset:])
+        del metadata["semantics"]["semantics_version"]
+        footer = json.dumps(metadata).encode()
+        path.write_bytes(cache.PREFIX.pack(magic, offset, hashlib.sha256(footer).digest())
+                         + raw[cache.PREFIX.size:offset] + footer)
+        with cache.CacheReader(self.sgf) as reader:
+            self.assertEqual(reader.load(0).ply, 0)
+        with patch.object(cache, "SEMANTICS_VERSION", 2), self.assertRaisesRegex(ValueError, "incompatible"):
+            cache.CacheReader(self.sgf)
+        with patch.object(cache, "TARGET_VERSION", "different-targets"), self.assertRaisesRegex(ValueError, "incompatible"):
             cache.CacheReader(self.sgf)
 
     def test_failed_build_is_not_published_and_cannot_remove_another_writers_lock(self):

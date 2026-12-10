@@ -35,6 +35,8 @@ MAGIC = b"CGCACHE1"
 PREFIX = struct.Struct("<8sQ32s")
 MAX_INDEX = 32 * 1024 * 1024
 MAX_PACKET = 1_000_000_000
+# Bump when feature/target meaning changes without a schema or target-version change.
+SEMANTICS_VERSION = 1
 MODES = ("auto", "off", "prefer", "require")
 # Bound synchronization state while preventing same-process workers from building
 # the same missing game concurrently. Cross-process writers use on-disk locks.
@@ -65,6 +67,7 @@ def extractor_hash(binary=None):
 def semantics(density, binary=None):
     return {
         "format": 1,
+        "semantics_version": SEMANTICS_VERSION,
         "codec": "zlib",
         "schema": SCHEMA_VERSION,
         "targets": TARGET_VERSION,
@@ -74,6 +77,17 @@ def semantics(density, binary=None):
         "extractor_sha256": extractor_hash(binary),
         "domain": "training-target-cells",
     }
+
+
+def compatible_semantics(recorded, expected):
+    """Executable hashes are provenance, not feature semantics."""
+    def contract(metadata):
+        result = {key: value for key, value in metadata.items() if key != "extractor_sha256"}
+        # Existing CGCACHE1 sidecars predate the explicit semantic revision.
+        result.setdefault("semantics_version", 1)
+        return result
+
+    return contract(recorded) == contract(expected)
 
 
 class CacheReader:
@@ -95,8 +109,8 @@ class CacheReader:
             if hashlib.sha256(raw).digest() != checksum:
                 raise ValueError("cache index checksum mismatch")
             self.metadata = json.loads(raw)
-            if self.metadata["semantics"] != semantics(density, binary):
-                raise ValueError("incompatible cache extractor/schema/density")
+            if not compatible_semantics(self.metadata["semantics"], semantics(density, binary)):
+                raise ValueError("incompatible cache feature semantics/schema/density")
             actual = file_hash(sgf)
             if actual != self.metadata["sgf_sha256"] or (
                 file_sha256 is not None and actual != file_sha256
