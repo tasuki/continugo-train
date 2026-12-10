@@ -8,12 +8,14 @@ use std::sync::{
 static USED: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
+pub(crate) const DEFAULT_BUDGET: usize = 20 * 1024 * 1024 * 1024;
+
 pub(crate) fn limit() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();
     *LIMIT.get_or_init(|| {
         std::env::var("CONTINUGO_RETAINED_MEMORY_BYTES")
             .map(|s| s.parse().expect("invalid CONTINUGO_RETAINED_MEMORY_BYTES"))
-            .unwrap_or(24 * 1024 * 1024 * 1024)
+            .unwrap_or(DEFAULT_BUDGET)
     })
 }
 

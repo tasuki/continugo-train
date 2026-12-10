@@ -1,7 +1,8 @@
 //! Bounded, size-classed reusable host buffers for feature and inference work.
 //! Leases return storage on every exit path; checkout initializes all elements.
-//! CONTINUGO_BUFFER_POOL_BYTES bounds idle retention across element types (24 GiB
-//! by default, 0 disables reuse). This is not a process RSS limit or a preallocation.
+//! CONTINUGO_BUFFER_POOL_BYTES bounds idle retention across element types (0 disables
+//! reuse). See docs/current/constants.md for defaults. This is not a process RSS limit
+//! or a preallocation.
 use std::{
     collections::BTreeMap,
     ops::{Deref, DerefMut},
@@ -22,7 +23,7 @@ fn budget() -> usize {
     *BUDGET.get_or_init(|| {
         std::env::var("CONTINUGO_BUFFER_POOL_BYTES")
             .map(|s| s.parse().expect("invalid CONTINUGO_BUFFER_POOL_BYTES"))
-            .unwrap_or(24 * 1024 * 1024 * 1024)
+            .unwrap_or(crate::retained_memory::DEFAULT_BUDGET)
     })
 }
 

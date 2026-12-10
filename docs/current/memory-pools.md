@@ -4,7 +4,8 @@
 
 `CONTINUGO_RETAINED_MEMORY_BYTES` is the process-wide budget for **cached encoder
 payloads plus pooled backing buffers** (idle or checked out), across all models.
-Default: `25769803776` bytes (24 GiB). There is **no cache entry-count limit**.
+See [resource defaults](constants.md#parallelism-and-memory-limits) for budget defaults.
+There is **no cache entry-count limit**.
 The cache fills as real states are evaluated; storage is not allocated at startup.
 
 This is not a process RSS limit: game keys, slab/hash metadata, unpooled working
@@ -18,7 +19,7 @@ cache cannot steal their capacity and force repeated allocation.
 ## Encoder cache
 
 `--cache-bytes` sets a per-model payload limit, additionally bounded by the shared
-budget. Python selfplay/play/arena defaults to 24 GiB. `--cache-bytes 0` disables
+budget. `--cache-bytes 0` disables
 caching. There is no `--cache-positions` option or corresponding config field.
 
 The host cache retains spatial/cell encoder outputs, ownership, scalar estimates
@@ -44,8 +45,8 @@ Backing storage uses power-of-two size classes, at least 64 KiB, and can reuse a
 block up to twice the requested class. Shape changes can grow a vector; the grown
 allocation is retained for later reuse. Empty buffers do not allocate.
 
-`CONTINUGO_BUFFER_POOL_BYTES` independently caps idle buffer capacity (default
-24 GiB), still subject to the shared budget. `0` disables reuse. Pool returns that
+`CONTINUGO_BUFFER_POOL_BYTES` independently caps idle buffer capacity,
+still subject to the shared budget. `0` disables reuse. Pool returns that
 cannot fit either budget release their storage. Environment limits are read once.
 
 Pooled storage includes coarse rasters, supersampled group canvases, reduced raster

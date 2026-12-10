@@ -450,7 +450,9 @@ selected legal placement, pass probability is 1. See [proposal details](geometry
 | Exact feature pool | 6 threads default; 1 = serial |
 | Parallel exact extraction chunk | 4096 coordinates |
 | Native scorer width for batch size `b` | `min(model.chunk_size, 65,536, floor(262,144/b))` |
-| Encoded-context LRU | Byte-limited only, no entry cap; `--cache-bytes` defaults to 24 GiB, 0 disables; shares process-wide 24 GiB retention budget with pooled buffers |
+| Encoded-context LRU | Byte-limited only, no entry cap; `--cache-bytes` defaults to 20 GiB (`21474836480` bytes), 0 disables; subject to shared retention budget |
+| Shared retention budget | `CONTINUGO_RETAINED_MEMORY_BYTES` defaults to 20 GiB (`21474836480` bytes); covers cached encoder payloads and pooled backing buffers |
+| Idle buffer pool cap | `CONTINUGO_BUFFER_POOL_BYTES` defaults to 20 GiB (`21474836480` bytes), 0 disables reuse; subject to shared retention budget |
 | Captured-survivor splitting-index cache | 16 states and 4 MiB accounted index/key payload per extractor |
 | Loader sample queues | One queued sample per worker; active workers `min(workers, plans)` |
 | CUDA device / arena limit | Device 0 / 2 GiB ONNX allocator limit |

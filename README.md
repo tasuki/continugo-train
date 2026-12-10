@@ -128,8 +128,8 @@ Existing running/frozen evaluators are unchanged; using the new arena in a froze
 evaluator requires the explicit runtime-upgrade workflow.
 
 Native feature extraction and inference use [reusable host buffers](docs/current/memory-pools.md).
-Cached encoder results and pooled buffers share a 24 GiB retention budget
-(`CONTINUGO_RETAINED_MEMORY_BYTES`). The encoder cache is byte-limited only
+Cached encoder results and pooled buffers share a retention budget
+(`CONTINUGO_RETAINED_MEMORY_BYTES`; see [resource defaults](docs/current/constants.md#parallelism-and-memory-limits)). The encoder cache is byte-limited only
 (`--cache-bytes`, 0 disables); there is no entry-count limit. Buffer reuse can
 be disabled separately with `CONTINUGO_BUFFER_POOL_BYTES=0`. Storage grows on demand.
 

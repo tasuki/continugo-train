@@ -112,7 +112,7 @@ opt-in checkpoint replay includes ownership and all intermediate feature views.
   This is separate from ONNX `--inference-threads` / diagnostic `--threads`, whose
   default is one. Native self-play and `infer` use mimalloc. The standalone feature
   exporter remains serial per process; training uses multiple loader processes.
-- `--cache-bytes 25769803776` (24 GiB by default): host-side LRU of encoded spatial context, cell logits,
+- `--cache-bytes` (see [resource defaults](constants.md#parallelism-and-memory-limits)): host-side LRU of encoded spatial context, cell logits,
   pass logit, value, ownership and exact per-group proposal geometry. A value query populates
   context reusable for subsequent value/policy work without generating proposals.
   Keys use exact immutable Game equality, including record/turn/pass history,
@@ -120,7 +120,7 @@ opt-in checkpoint replay includes ownership and all intermediate feature views.
   queries are rejected before lookup. There is no approximate or cross-model reuse.
 - There is **no entry-count limit**. Spatial, cell-logit, ownership and retained
   geometry payloads count against `--cache-bytes` and a process-wide retention
-  budget shared with reusable buffers (24 GiB by default, controlled by
+  budget shared with reusable buffers (controlled by
   `CONTINUGO_RETAINED_MEMORY_BYTES`). Hash-indexed lookup still verifies exact
   Game equality; LRU links and metadata slots are reused. Game keys, metadata,
   unpooled working allocations and allocator overhead are outside this accounting.
