@@ -10,9 +10,11 @@ Keep three separate top-level locations:
   shared ratings and match evidence. Campaigns do not need these copies to resume. All files are
   independent ordinary copies, never hardlinks; there is no shared SGF blob pool.
 
-The distinction is purpose, not whether training code executes. Use UTC
-`YYYYMMDD-HHMMSS-description` names directly inside `runs/` and `scratch/`, without
-extra category subdirectories. Both are Git-ignored and need their own backups.
+The distinction is purpose, not whether training code executes. Name directories
+in both `scratch/` and `runs/` using `YYYYMMDD-description`
+(date only, no time), keeping related scripts, diagnostics and outputs together.
+Put these directories directly under their respective roots, without extra
+category subdirectories. Both roots are Git-ignored and need their own backups.
 
 Training and loop commands default to `runs/`; standalone export, neural self-play,
 arena and pipeline-profile commands default to `scratch/`. Explicit `--output`

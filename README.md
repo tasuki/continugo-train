@@ -140,8 +140,10 @@ standalone desktop dashboard with embedded images and ←/→ move navigation.
 Rated games get these sidecars beside the SGFs in `artifacts/sgfs/YYYY-MM-DD/`, from each
 mover's own network; random or unsupported turns are skipped.
 
-Use timestamped names in both `runs/` and `scratch/`. A short training sanity check
-belongs in `scratch/`; a continuing training campaign belongs in `runs/`.
+Name directories in both `scratch/` and `runs/` using
+`YYYYMMDD-description` (date only, no time), keeping related scripts and outputs
+together. A short training sanity check belongs in `scratch/`; a continuing
+training campaign belongs in `runs/`.
 Standalone export, neural self-play, arena and profiling outputs default to
 `scratch/`; training/loop outputs default to `runs/`. Explicit paths stay literal.
 See [artifact organization](docs/current/artifacts.md).
