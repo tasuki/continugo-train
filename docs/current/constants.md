@@ -100,7 +100,7 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | Expensive self-play root Dirichlet total concentration | 11; per finite coarse cell `alpha = total / K` |
 | Root Dirichlet mixing weight | 0.25 |
 | Score fraction `score_weight` | 0.5 |
-| Neural useless-move penalty `useless_move_penalty_points` | 0.5 board points; 0 disables |
+| Neural useless-move penalty `useless_move_penalty_points` | 5 board points; 0 disables |
 | Bootstrap eye avoidance | Off; unguided MCTS opt-in only |
 | Rollout move cap / pass probability | 512 / `1/32` |
 

@@ -44,7 +44,7 @@ pub struct SearchConfig {
 }
 
 /// Shared self-play/evaluation/human-play parameters. Historical tuning values
-/// remain caller-supplied; the useless move penalty defaults to 0.5 board points.
+/// remain caller-supplied; the useless move penalty defaults to 5 board points.
 #[derive(clap::Args, Clone, Debug)]
 pub struct SearchParameters {
     #[arg(long)]
@@ -59,7 +59,7 @@ pub struct SearchParameters {
     pub independent_exploration: f64,
     #[arg(long)]
     pub score_weight: f64,
-    #[arg(long, default_value_t = 0.5)]
+    #[arg(long, default_value_t = 5.0)]
     pub useless_move_penalty_points: f64,
 }
 

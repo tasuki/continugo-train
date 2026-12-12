@@ -20,7 +20,7 @@ class SelfplayConfig:
     top_cells: int | None = DEFAULT_TOP_CELLS
     exploration_cells: int | None = DEFAULT_EXPLORATION_CELLS
     score_weight: float = 0.5
-    useless_move_penalty_points: float = 0.5
+    useless_move_penalty_points: float = 5.0
     chosen_move_temperature_early: float = 0.50
     chosen_move_temperature: float = 0.10
     chosen_move_temperature_halflife: float = 19.0

@@ -62,7 +62,7 @@ class LoopOptionTests(unittest.TestCase):
 
         config = SelfplayConfig()
         for settings in (config.search(), config.evaluation_search(), config.native_settings(), diagnostic_settings()):
-            self.assertEqual(settings["useless_move_penalty_points"], 0.5)
+            self.assertEqual(settings["useless_move_penalty_points"], 5.0)
         self.assertEqual(SelfplayConfig(useless_move_penalty_points=0).evaluation_search()["useless_move_penalty_points"], 0)
         for invalid in (-0.1, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
