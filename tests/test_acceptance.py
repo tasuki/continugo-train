@@ -140,14 +140,16 @@ class ArenaJobs(helpers.FakeJobs):
 
 
 class SamplingTests(unittest.TestCase):
-    def test_default_schedule_and_evaluation_pairs_are_size9_only(self):
-        self.assertEqual(weighted_sizes((9, 13, 19)), [9])
-        self.assertEqual(Counter(weighted_sizes((9, 13, 19))), {9: 1})
+    def test_default_weights_cover_available_sizes_and_evaluation_pairs_stay_together(self):
+        self.assertEqual(weighted_sizes((9, 13, 19)), [9, 13, 19])
+        self.assertEqual(Counter(weighted_sizes((9, 13, 19))), {9: 1, 13: 1, 19: 1})
         self.assertEqual(
-            position_quotas({9: 100, 13: 100, 19: 900}, DEFAULT_SIZE_WEIGHTS), {9: 100}
+            position_quotas({9: 100, 13: 100, 19: 900}, DEFAULT_SIZE_WEIGHTS),
+            {9: 100, 13: 100, 19: 100},
         )
         config = EvaluationConfig(gate_games=20)
-        self.assertEqual(Counter(gate.plan(config, 1, i)[1] for i in range(20)), {9: 20})
+        self.assertEqual(Counter(gate.plan(config, 1, i)[1] for i in range(20)),
+                         {9: 4, 11: 4, 13: 4, 15: 4, 17: 2, 19: 2})
         for index in range(0, 20, 2):
             first, second = gate.plan(config, 1, index), gate.plan(config, 1, index + 1)
             self.assertEqual(first[1:3], second[1:3])
@@ -192,8 +194,9 @@ class SamplingTests(unittest.TestCase):
     def test_zero_weights_and_unavailable_sizes_are_renormalized(self):
         self.assertEqual(weighted_sizes((9, 13, 19), "9:2,13:2,19:0"), [9, 13])
         self.assertEqual(position_quotas({13: 17}, "9:2,13:2,19:1"), {13: 17})
+        self.assertEqual(position_quotas({13: 17}, DEFAULT_SIZE_WEIGHTS), {13: 17})
         with self.assertRaisesRegex(ValueError, "positive"):
-            position_quotas({13: 17}, DEFAULT_SIZE_WEIGHTS)
+            position_quotas({13: 17}, "9:1,13:0,19:0")
         for text in ["9:-1", "9:2,9:3", "broken"]:
             with self.assertRaises(ValueError):
                 weighted_sizes((9, 13, 19), text)
@@ -328,7 +331,7 @@ class AcceptanceTests(EvaluationHarness):
         importlib.util.find_spec("onnx") and importlib.util.find_spec("onnxruntime"),
         "install inference extra",
     )
-    def test_real_native_paired_gate_uses_weighted_sizes_and_full_recovery_bundle(self):
+    def test_real_native_round_uses_one_size_and_full_recovery_bundle(self):
         output = self.root / "real-gate"
         arguments = self.args(
             output,
@@ -356,7 +359,10 @@ class AcceptanceTests(EvaluationHarness):
         with redirect_stdout(io.StringIO()):
             state = loop.run_loop(arguments)
         iteration = state["iterations"][0]
-        self.assertEqual(Counter(r["board_size"] for r in iteration["games"]), {9: 2, 13: 2, 19: 1})
+        # A round uses one size; subsequent rounds cycle through the configured sizes.
+        self.assertEqual(Counter(r["board_size"] for r in iteration["games"]), {9: 5})
+        config = loop.LoopConfig(**state["config"])
+        self.assertEqual([config.iteration_size(i) for i in (1, 2, 3)], [9, 13, 19])
         self.assertIsNone(state["accepted"])
         reference = retain.retain(output)
         archive.verify_bundle(reference)

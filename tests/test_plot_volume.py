@@ -29,7 +29,7 @@ class VolumeTests(unittest.TestCase):
         directory = root / "runs" / name / "loop"
         directory.mkdir(parents=True)
         state = {"config": {"model_store": str(store)}, "iterations": items}
-        torch.save(state, directory / "loop.pt")
+        loop.atomic_checkpoint(directory / "loop.pt", state)
         metadata = store / "models" / family / "r0001/metadata.json"
         metadata.parent.mkdir(parents=True, exist_ok=True)
         metadata.write_text(json.dumps({"family": family, "source": {"run": name}}))
@@ -82,7 +82,7 @@ class VolumeTests(unittest.TestCase):
             self.assertEqual(csv_path.read_bytes(), first)
             self.assertEqual(csv_path.stat().st_ino, inode)
             state["iterations"].append(iteration(2, [game("c", 13)]))
-            torch.save(state, directory / "loop.pt")
+            loop.atomic_checkpoint(directory / "loop.pt", state)
             with patch.object(torch, "load", wraps=torch.load) as load, patch.object(plot_volume, "plot"):
                 plot_volume.update_store(store)
             self.assertEqual(load.call_count, 1)
@@ -112,6 +112,37 @@ class VolumeTests(unittest.TestCase):
                  patch.object(plot_volume, "plot"):
                 plot_volume.update_store(store)
             self.assertEqual(csv_path.read_bytes(), before)
+
+    def test_atomic_replacement_is_detected_even_when_size_and_timestamps_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, state = self.make_run(
+                Path(temporary), "run-cg9", "cg9", [iteration(1, [game("a")])]
+            )
+            path = directory / "loop.pt"
+            runs = [(directory, "cg9")]
+            _, cached = plot_volume.collect(runs)
+            before = path.stat()
+            state["iterations"].append(iteration(2, [game("b")]))
+            loop.atomic_checkpoint(path, state)
+            after = path.stat()
+            self.assertNotEqual(before.st_ino, after.st_ino)
+            real_stat = Path.stat
+
+            def same_metadata(file, *args, **kwargs):
+                result = real_stat(file, *args, **kwargs)
+                if file == path:
+                    return SimpleNamespace(
+                        st_dev=result.st_dev, st_ino=result.st_ino,
+                        st_size=before.st_size, st_mtime_ns=before.st_mtime_ns,
+                        st_ctime_ns=before.st_ctime_ns,
+                    )
+                return result
+
+            with patch.object(Path, "stat", same_metadata), \
+                 patch.object(torch, "load", wraps=torch.load) as load:
+                rows, _ = plot_volume.collect(runs, cached)
+            load.assert_called_once()
+            self.assertEqual(len(rows), 2)
 
     def test_repeated_canonical_game_is_traced_by_exact_sgf_hash(self):
         with tempfile.TemporaryDirectory() as temporary:

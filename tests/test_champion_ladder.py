@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import re
 import shutil
 from contextlib import ExitStack, redirect_stdout
 from dataclasses import replace
@@ -43,13 +44,16 @@ class ScriptedArena(ArenaJobs):
         finally:
             for path in output.glob("game-*.sgf"):
                 text = path.read_text()
-                if "RE[B+169.0]" not in text:
+                if "RE[B+" not in text:
                     continue
                 ordinal = int(path.name.split("-")[1]) - 1
                 candidate_black = "candidate-black" in path.name
                 black_wins = candidate_black == (ordinal < self.wins[kind])
-                header = text.split(";B[", 1)[0].replace(
-                    "RE[B+169.0]", "RE[B+169.0]" if black_wins else "RE[W+169.0]"
+                size = int(re.search(r"SZ\[(\d+)\]", text)[1])
+                header = re.sub(
+                    r"RE\[[^\]]+\]",
+                    f"RE[{'B' if black_wins else 'W'}+{size * size:.1f}]",
+                    text.split(";B[", 1)[0],
                 )
                 moves = (
                     [("B", "dSdS"), ("W", ""), ("B", "")]
@@ -96,7 +100,9 @@ class ChampionTests(helpers.LoopHarness):
 
     def evaluate(self, resume=False):
         args = ["--model-store", str(self.store)]
-        args += ["--resume"] if resume else ["--family", "test1"]
+        # Champion calibration below asserts the 9x9 joint fit, independently
+        # of this harness's size-13 training corpus.
+        args += ["--resume"] if resume else ["--family", "test1", "--sizes", "9"]
         return rate_saved.run(rate_saved.parse_args(args))
 
     def saved_state(self):
@@ -267,6 +273,8 @@ class ChampionTests(helpers.LoopHarness):
                     str(self.store),
                     "--family",
                     "test1",
+                    "--sizes",
+                    "9",
                 ]
             ),
         )
@@ -312,7 +320,7 @@ class ChampionTests(helpers.LoopHarness):
         rate_saved.POLICY.update(evaluation_every=5)
         state = rate_saved.initialize(
             self.store,
-            rate_saved.parse_args(["--model-store", str(self.store), "--family", "test1"]),
+            rate_saved.parse_args(["--model-store", str(self.store), "--family", "test1", "--sizes", "9"]),
         )
         state["candidates"] = self.ids[:1]
         state["models"] = {self.ids[0]: state["models"][self.ids[0]]}

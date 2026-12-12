@@ -23,6 +23,15 @@ def scalar_only_model():
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.zero_()
+        # Route scalars through the current residual branch, not the old
+        # head-only injection. Identity eval BNs keep the probe analytically exact.
+        for layer in model.modules():
+            if isinstance(layer, torch.nn.BatchNorm2d):
+                layer.weight.fill_(1)
+                layer.running_var.fill_(1 - layer.eps)
+        block = model.trunk[1]
+        block.conv1.weight[0, 0, 1, 1] = 1
+        block.conv2.weight[0, 0, 1, 1] = 1
         model.global_projection.weight.fill_(1)
         model.pass_head.weight.fill_(1)
     return model
@@ -34,7 +43,7 @@ class GlobalInputTests(unittest.TestCase):
         torch.manual_seed(7)
 
     def test_width_is_unclipped_and_uses_actual_density_and_shape(self):
-        model = scalar_only_model()
+        model = scalar_only_model().eval()
         with tempfile.TemporaryDirectory() as directory, FeatureClient() as client:
             for size, density, width in ((9, 4, 38), (13, 4, 54), (19, 4, 78), (19, 8, 155)):
                 sgf = Path(directory) / f"empty-{size}-density{density}.sgf"
@@ -44,18 +53,19 @@ class GlobalInputTests(unittest.TestCase):
                 self.assertEqual(sample.resolution, width)
                 global_input = model.global_features(sample.coarse[None])
                 torch.testing.assert_close(global_input, torch.tensor([[width / 100, 0.0]]))
-                for training in (True, False):
-                    model.train(training)
-                    batch = sample.coarse[None].expand(2, -1, -1, -1)
-                    _, pass_logit, *_ = model.encode_training(batch)
-                    torch.testing.assert_close(pass_logit, torch.full((2, 1), width / 100))
+                batch = sample.coarse[None].expand(2, -1, -1, -1)
+                _, pass_logit, *_ = model.encode_training(batch)
+                torch.testing.assert_close(pass_logit, torch.full((2, 1), width / 100))
 
     def test_projection_receives_gradient_in_size_homogeneous_training_batches(self):
-        model = scalar_only_model().train()
-        coarse = torch.zeros(2, model.config.input_planes, 38, 38)
+        model = PolicyValueNet(NetworkConfig(channels=4, blocks=1, gpool_every=0)).train()
+        coarse = torch.rand(2, model.config.input_planes, 38, 38)
         _, pass_logit, *_ = model.encode_training(coarse)
         pass_logit.sum().backward()
-        torch.testing.assert_close(model.global_projection.weight.grad, torch.tensor([[0.76, 0.0]]))
+        gradient = model.global_projection.weight.grad
+        self.assertTrue(torch.isfinite(gradient).all())
+        self.assertGreater(gradient[:, 0].abs().sum().item(), 0)
+        torch.testing.assert_close(gradient[:, 1], torch.zeros(4))
 
     def test_global_conditioning_reaches_every_head_and_can_change_local_preferences(self):
         model = PolicyValueNet(NetworkConfig(channels=8, blocks=1, gpool_every=0)).eval()

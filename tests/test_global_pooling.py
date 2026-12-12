@@ -19,7 +19,7 @@ class GlobalPoolingTests(unittest.TestCase):
 
     def test_default_schedule_and_disabled_ablation(self):
         model = PolicyValueNet()
-        blocks = list(model.trunk.children())[3:]
+        blocks = [block for block in model.trunk if isinstance(block, ResidualBlock)]
         self.assertEqual(
             [i + 1 for i, block in enumerate(blocks) if isinstance(block, GlobalPoolingBlock)],
             [3, 6],
@@ -69,7 +69,7 @@ class GlobalPoolingTests(unittest.TestCase):
         hook = block.gpool_linear.register_forward_pre_hook(lambda _, args: actual.append(args[0]))
         block(x)
         hook.remove()
-        features = torch.relu(block.gpool_bn(block.gpool_conv(x)))
+        features = torch.relu(block.gpool_bn(block.gpool_conv(block.branch_input(x))))
         expected = torch.cat((features.mean((-2, -1)), features.amax((-2, -1))), dim=1)
         torch.testing.assert_close(actual[0], expected)
 

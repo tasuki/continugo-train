@@ -57,7 +57,10 @@ shown only for the final included iteration in the PNG. Internal cache details
 are not CSV data.
 
 `.volume-cache.json` caches run summaries and exact SGF origins using loop-state
-size/mtime/ctime signatures. Unchanged historical loop states are not reread;
+device/inode/size/mtime/ctime signatures. File identity detects rapid atomic
+checkpoint replacements even when size and timestamps coincide. Loop states must
+be written via the loop's atomic checkpoint writer, not overwritten in place.
+Unchanged historical loop states are not reread;
 a loop hook uses its already-loaded current state. Recorded history is retained
 after model pruning or loop-state archival. Keep this cache for incremental
 refreshes. A lineage-local `.volume.lock` serializes writers. CSV backfills or

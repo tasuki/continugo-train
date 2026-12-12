@@ -3,7 +3,6 @@ import importlib.util
 import io
 import json
 import shutil
-import subprocess
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
@@ -11,6 +10,7 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 import test_acceptance as arena_helpers
+from native_settings import run as run_native
 
 from continugo_train import archive, export, loop, ratings
 from continugo_train.features import inspect_game
@@ -143,8 +143,9 @@ class RatingsTests(EvaluationHarness):
         rows, matches = self.rows(), self.matches()
         self.assertEqual(
             {p.name for p in self.directory.iterdir()},
-            {".lock", "networks.csv", "matches.csv", "games", "inference", "ratings.png"},
+            {".lock", "networks.csv", "matches.csv", "games", "inference"},
         )
+        self.assertTrue((self.store / "ratings.png").is_file())
         self.assertEqual(
             len(matches), 6
         )  # Initial reference, experimental match, candidate reference.
@@ -640,7 +641,7 @@ class RatingsTests(EvaluationHarness):
         export.export_checkpoint(self.source, bundle)
         library, environment = inference_environment("cpu", None)
         output = self.root / "native-reference"
-        result = subprocess.run(
+        result = run_native(
             [
                 str(loop.ROOT / "target/release/arena"),
                 "--candidate",

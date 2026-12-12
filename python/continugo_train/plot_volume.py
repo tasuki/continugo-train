@@ -122,7 +122,9 @@ def collect(runs, cached=None, current=None):
             entries[key] = previous  # Keep already recorded history if a run was archived.
             continue
         stat = path.stat()
-        signature = [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+        # Loop checkpoints are atomically replaced. Size/timestamps alone can
+        # coincide for rapid same-size saves, even with nanosecond stat fields.
+        signature = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
         if previous.get("signature") == signature and previous.get("family") == family:
             entries[key] = previous
             continue

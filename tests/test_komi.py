@@ -94,6 +94,15 @@ class KomiTests(unittest.TestCase):
         with torch.no_grad():
             for parameter in model.parameters():
                 parameter.zero_()
+            # The scalar now enters residual branches; zero convolutions would
+            # intentionally disconnect it from every head.
+            for layer in model.modules():
+                if isinstance(layer, torch.nn.BatchNorm2d):
+                    layer.weight.fill_(1)
+                    layer.running_var.fill_(1 - layer.eps)
+            for channel in range(model.config.channels):
+                model.trunk[1].conv1.weight[channel, channel, 1, 1] = 1
+                model.trunk[1].conv2.weight[channel, channel, 1, 1] = 1
             model.global_projection.weight.fill_(1)
             model.pass_head.weight.fill_(1)
         coarse = torch.zeros(2, 17, 38, 38)
