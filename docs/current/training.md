@@ -266,8 +266,9 @@ early epoch termination closes readers and reaps Rust processes.
 The current policy format is `cells-v1`, recorded in checkpoint feature metadata
 and both ONNX graphs. Old dense-policy checkpoints/bundles are incompatible:
 start a fresh training run and export new models. Validated old SGF training data
-can still be used. `--top-cells` and `--exploration-cells` are positive
-architecture settings pinned by the checkpoint/export; see [defaults](constants.md).
+can still be used. Cell budgets are runtime search settings, not training
+architecture or checkpoint/export metadata; see [defaults](constants.md).
+Historical checkpoint cell budgets are ignored when loading and omitted from new exports.
 
 An epoch produces `epoch-0001.pt`, etc., plus atomic `latest.pt` and `best.pt`.
 Best means the lowest held-out **joint loss** (policy CE + outcome MSE + weighted

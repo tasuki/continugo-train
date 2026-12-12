@@ -64,14 +64,14 @@ struct Args {
     /// Expensive-search uniform/policy proposal mixture; omitted inherits cheap settings.
     #[arg(long)]
     policy_independent_exploration: Option<f64>,
-    /// Cheap-search coarse-cell budgets; omitted retains model configuration.
-    #[arg(long)]
+    /// Cheap/fixed-budget coarse-cell budgets, independent of model metadata.
+    #[arg(long, default_value = "32")]
     top_cells: Option<usize>,
-    #[arg(long)]
+    #[arg(long, default_value = "0")]
     exploration_cells: Option<usize>,
-    #[arg(long)]
+    #[arg(long, default_value = "32")]
     policy_top_cells: Option<usize>,
-    #[arg(long)]
+    #[arg(long, default_value = "16")]
     policy_exploration_cells: Option<usize>,
     #[arg(long)]
     policy_chosen_move_temperature_early: Option<f64>,

@@ -60,8 +60,8 @@ impl PolicySearchConfig {
             independent_exploration: self
                 .independent_exploration
                 .unwrap_or(cheap.independent_exploration),
-            top_cells: self.top_cells.or(cheap.top_cells),
-            exploration_cells: self.exploration_cells.or(cheap.exploration_cells),
+            top_cells: self.top_cells.or(Some(crate::inference::DEFAULT_TOP_CELLS)),
+            exploration_cells: self.exploration_cells.or(Some(16)),
             chosen_move_temperature_early: self
                 .chosen_move_temperature_early
                 .unwrap_or(cheap.chosen_move_temperature_early),
@@ -1383,7 +1383,8 @@ mod tests {
         }
         .search_config(&config.search);
         assert_eq!(inherited.independent_exploration, 0.1);
-        assert_eq!(inherited.exploration_cells, Some(8));
+        assert_eq!(inherited.top_cells, Some(32));
+        assert_eq!(inherited.exploration_cells, Some(16));
         assert_eq!(inherited.move_temperature(0, 19), 0.5);
         for invalid in [
             PolicySearchConfig {

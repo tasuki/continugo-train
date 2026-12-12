@@ -201,6 +201,10 @@ struct FeatureSpec {
     globals: Vec<String>,
     samples_per_diameter: usize,
 }
+// Runtime policy budgets, not network architecture or bundle metadata.
+pub const DEFAULT_TOP_CELLS: usize = 32;
+pub const DEFAULT_EXPLORATION_CELLS: usize = 0;
+
 #[derive(Deserialize)]
 struct Config {
     #[serde(default)]
@@ -209,8 +213,6 @@ struct Config {
     score_distribution: Option<String>,
     chunk_size: usize,
     policy_hidden: usize,
-    top_cells: usize,
-    exploration_cells: usize,
 }
 #[derive(Deserialize)]
 struct Metadata {
@@ -363,8 +365,8 @@ impl OnnxEvaluator {
         let selected = proposals::select(
             game,
             &context.cells,
-            self.metadata.config.top_cells,
-            self.metadata.config.exploration_cells,
+            DEFAULT_TOP_CELLS,
+            DEFAULT_EXPLORATION_CELLS,
             seed,
         );
         let started = std::time::Instant::now();
@@ -492,8 +494,6 @@ impl OnnxEvaluator {
                 }
             || metadata.config.chunk_size == 0
             || metadata.config.policy_hidden == 0
-            || metadata.config.top_cells == 0
-            || metadata.config.exploration_cells == 0
             || metadata.checkpoint_sha256.len() != 64
             || !metadata
                 .checkpoint_sha256

@@ -313,15 +313,26 @@ fn native_batch_parity_and_worker_lifecycle() {
             }
         }
     }
-    let seeded = evaluator.evaluate_seeded(&games[0], 17).unwrap();
-    let another = evaluator.evaluate_seeded(&games[0], 42).unwrap();
+    // Test exploratory domains explicitly: default/rated play is now top-only.
+    let seeded = evaluator
+        .evaluate_search(&games[0], 17, false, Some(32), Some(16))
+        .unwrap();
+    let another = evaluator
+        .evaluate_search(&games[0], 42, false, Some(32), Some(16))
+        .unwrap();
     assert_ne!(seeded.legal, another.legal);
-    let repeat = evaluator.evaluate_seeded(&games[0], 17).unwrap();
+    let repeat = evaluator
+        .evaluate_search(&games[0], 17, false, Some(32), Some(16))
+        .unwrap();
     assert_eq!(seeded.legal, repeat.legal);
     assert_eq!(seeded.logits, repeat.logits);
     let before_noise = evaluator.stats.encoder_positions;
-    let noisy = evaluator.evaluate_noisy_root(&games[0], 17).unwrap();
-    let noisy_repeat = evaluator.evaluate_noisy_root(&games[0], 17).unwrap();
+    let noisy = evaluator
+        .evaluate_search(&games[0], 17, true, Some(32), Some(16))
+        .unwrap();
+    let noisy_repeat = evaluator
+        .evaluate_search(&games[0], 17, true, Some(32), Some(16))
+        .unwrap();
     assert_eq!(noisy.legal, noisy_repeat.legal);
     assert_eq!(noisy.logits, noisy_repeat.logits);
     assert_ne!(noisy.logits, seeded.logits);
@@ -355,12 +366,16 @@ fn native_batch_parity_and_worker_lifecycle() {
     // Root temperature includes pass; placement-only noise and candidate
     // selection must preserve that tempered global pass probability.
     assert_ne!(noisy.logits[1_000_000], seeded.logits[1_000_000]);
-    let other_noise = evaluator.evaluate_noisy_root(&games[0], 42).unwrap();
+    let other_noise = evaluator
+        .evaluate_search(&games[0], 42, true, Some(32), Some(16))
+        .unwrap();
     assert_eq!(noisy.logits[1_000_000], other_noise.logits[1_000_000]);
     assert_ne!(noisy.logits, other_noise.logits);
     // Neither temperature nor noise contaminates cached logits or triggers
     // another encoder pass (ordinary roots/descendants/evaluation use this path).
-    let clean = evaluator.evaluate_seeded(&games[0], 17).unwrap();
+    let clean = evaluator
+        .evaluate_search(&games[0], 17, false, Some(32), Some(16))
+        .unwrap();
     assert_eq!(clean.logits, seeded.logits);
     assert_eq!(before_noise, evaluator.stats.encoder_positions);
     let before = evaluator.stats.encoder_positions;
@@ -437,7 +452,9 @@ fn native_batch_parity_and_worker_lifecycle() {
         // A hit requires no encoder or full policy work.
         close(client.value(&games[0]).unwrap(), singles[0].value);
         assert!(client.value(&terminal).unwrap_err().contains("finished"));
-        let actual = client.evaluate_seeded(&games[0], 17).unwrap();
+        let actual = client
+            .evaluate_search(&games[0], 17, false, Some(32), Some(16))
+            .unwrap();
         assert_eq!(actual.legal, seeded.legal);
         for (&a, &b) in actual.logits.iter().zip(&seeded.logits) {
             if a.is_finite() {
@@ -446,7 +463,9 @@ fn native_batch_parity_and_worker_lifecycle() {
                 assert_eq!(a, b);
             }
         }
-        let actual_noise = client.evaluate_noisy_root(&games[0], 17).unwrap();
+        let actual_noise = client
+            .evaluate_search(&games[0], 17, true, Some(32), Some(16))
+            .unwrap();
         assert_eq!(actual_noise.legal, noisy.legal);
         for (&a, &b) in actual_noise.logits.iter().zip(&noisy.logits) {
             if a.is_finite() {
@@ -457,7 +476,10 @@ fn native_batch_parity_and_worker_lifecycle() {
         }
         // A subsequent clean request remains clean on the same batched worker.
         assert_eq!(
-            client.evaluate_seeded(&games[0], 17).unwrap().legal,
+            client
+                .evaluate_search(&games[0], 17, false, Some(32), Some(16))
+                .unwrap()
+                .legal,
             seeded.legal
         );
         let mut handles = Vec::new();

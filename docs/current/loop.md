@@ -109,11 +109,12 @@ of position evaluation, search RNG consumption and worker scheduling.
 
 Cheap and expensive searches also have separate exploration and move-temperature
 profiles. Defaults are uniform proposal fractions **0.10 / 0.25**, top + exploratory
-cells **32+8 / 32+16**, and early → late move temperatures **0.50 → 0.10 / 0.75 → 0.15**
+cells **32+0 / 32+16**, and early → late move temperatures **0.50 → 0.10 / 0.75 → 0.15**
 (half-life 19 for both). Cheap settings use the unprefixed search/temperature/cell
 flags; expensive settings use matching `--policy-...` flags. These heuristic defaults
-were adopted without benchmarks. Old resumed campaigns retain their shared settings
-and exported model cell budgets; all settings remain frozen on resume.
+are heuristic rather than benchmark-proven. Rated and all other play use **32+0**,
+independently of bundle metadata. Existing frozen campaigns (including cg14) and
+their binaries/artifacts are unchanged; recorded self-play settings remain frozen on resume.
 
 Expensive neural self-play roots also receive
 [coarse-cell Dirichlet noise](constants.md#search-effort-and-action-selection);

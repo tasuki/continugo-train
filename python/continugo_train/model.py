@@ -76,8 +76,6 @@ class NetworkConfig:
     value_hidden: int = 64
     value_channels: int = 32
     chunk_size: int = 65536
-    top_cells: int = 32
-    exploration_cells: int = 16
     value_activation: str = "leaky_relu"
     score_distribution: str = "linear-softplus"
     residual_activation: str = "pre"
@@ -120,7 +118,8 @@ class NetworkConfig:
             "residual_activation": "post",
             "global_conditioning": "head",
             "coarse_activation": "linear",
-            **settings,
+            # Historical checkpoints bundled search budgets with architecture.
+            **{k: v for k, v in settings.items() if k not in {"top_cells", "exploration_cells"}},
         })
 
 

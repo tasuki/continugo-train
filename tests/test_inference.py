@@ -33,7 +33,9 @@ class NativeInferenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(1)
-        torch.manual_seed(8)
+        # This untrained fixture ranks playable interior cells above board margins,
+        # so top-only inference exercises the fine scorer without random rescue.
+        torch.manual_seed(34)
         cls.directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.directory.cleanup)
         cls.root = Path(cls.directory.name)
@@ -389,6 +391,7 @@ class NativeInferenceTests(unittest.TestCase):
     def test_legacy_exports_keep_original_twelve_plane_inputs(self):
         source = self.root / "legacy-schema.sgf"
         source.write_text(SGF)
+        torch.manual_seed(24)
         model = PolicyValueNet(replace(self.model.config, input_planes=12, move_features=10, global_inputs=0,
                                        score_distribution="tanh-sigmoid")).eval()
         for schema in (4,):
@@ -490,7 +493,7 @@ class NativeInferenceTests(unittest.TestCase):
             self.assertEqual(a["search"]["score_weight"], weight)
         self.assertEqual(source.read_bytes(), before)
 
-    def test_pass_mass_does_not_depend_on_cell_budget_and_all_illegal_falls_back(self):
+    def test_legacy_cell_budgets_are_not_exported_and_runtime_preserves_pass_mass(self):
         source = self.root / "pass-mass.sgf"
         source.write_text(SGF.replace("SZ[13]", "SZ[9]").replace("RE[B+169.0]", ""))
         for top, exploration in [(1, 1), (32, 8)]:
@@ -500,18 +503,28 @@ class NativeInferenceTests(unittest.TestCase):
                     blocks=1,
                     policy_hidden=4,
                     value_hidden=4,
-                    top_cells=top,
-                    exploration_cells=exploration,
                 )
             ).eval()
             for parameter in model.parameters():
                 parameter.data.zero_()
-            # Uniform 1444-cell opening, with exactly ten percent global pass.
-            model.pass_head.bias.data.fill_(np.log(1444 / 9))
+            # A simple border-distance policy prefers playable interior cells.
+            # Keep residual blocks zero; pass the border sum through the stem/head.
+            model.trunk[0].weight.data[0, -4:, 1, 1] = 1
+            model.trunk[-2].weight.data.fill_(1)
+            model.policy_spatial.weight.data[0, 0, 0, 0] = 1
+            model.cell_head[-1].weight.data[0, 0, 0, 0] = 1
+            with FeatureClient() as client:
+                sample = client.load(source, 1, cells=[])
+            with torch.inference_mode():
+                spatial, _, *_ = model.encode_training(sample.coarse[None], torch.tensor([sample.komi]))
+                cells = model.cell_head(spatial).flatten()
+                threshold = cells.topk(32).values[-1].item()
+                # Set exactly ten percent global pass before cell pruning.
+                model.pass_head.bias.data.fill_(torch.logsumexp(cells, 0).item() - np.log(9))
             checkpoint = self.root / f"mass-{top}.pt"
             torch.save(
                 {
-                    "config": asdict(model.config),
+                    "config": dict(asdict(model.config), top_cells=top, exploration_cells=exploration),
                     "model": model.state_dict(),
                     "feature_spec": feature_spec(4),
                     "epoch": 1,
@@ -520,10 +533,25 @@ class NativeInferenceTests(unittest.TestCase):
             )
             bundle = self.root / f"mass-{top}"
             export_checkpoint(checkpoint, bundle)
-            result = self.infer(source, [1000000], model=bundle)
+            # Even re-exporting an old checkpoint strips its search configuration.
+            import onnx
+
+            for name in ("encoder.onnx", "policy.onnx"):
+                graph = onnx.load(bundle / name)
+                metadata = json.loads(next(p.value for p in graph.metadata_props if p.key == "continugo"))
+                self.assertNotIn("top_cells", metadata["config"])
+                self.assertNotIn("exploration_cells", metadata["config"])
+                # Historical bundles remain loadable, but cannot set runtime budgets.
+                metadata["config"].update(top_cells=top, exploration_cells=exploration)
+                onnx.helper.set_model_props(graph, {"continugo": json.dumps(metadata, sort_keys=True)})
+                onnx.save(graph, bundle / name)
+            result = self.infer(source, [1000000], model=bundle, extra=["--profile-json"])
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads(result.stdout)
             self.assertTrue(report["cells"])
+            self.assertEqual(report["stats"]["selected_cells"], 32)
+            # Equal-scored interior cells can differ by ONNX accumulation roundoff.
+            self.assertTrue(all(cells[c].item() >= threshold - 1e-5 for c in report["cells"]))
             self.assertAlmostEqual(np.exp(report["logits"][0]), 0.1, places=6)
             self.assertAlmostEqual(report["policy_mass"], 1.0, places=6)
             # Size one has no legal placements, even though the coarse head

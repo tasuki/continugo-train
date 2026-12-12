@@ -25,7 +25,7 @@ pub struct SearchConfig {
     pub proposal_attempts: usize,
     /// Neural placement proposal mixture: uniform legal exploration vs policy.
     pub independent_exploration: f64,
-    /// Per-search coarse-cell overrides; None retains exported model settings.
+    /// Per-search coarse-cell overrides; None uses runtime defaults (32 + 0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_cells: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,8 +77,8 @@ impl SearchParameters {
             widening_exponent: self.widening_exponent,
             proposal_attempts: self.proposal_attempts,
             independent_exploration: self.independent_exploration,
-            top_cells: None,
-            exploration_cells: None,
+            top_cells: Some(crate::inference::DEFAULT_TOP_CELLS),
+            exploration_cells: Some(crate::inference::DEFAULT_EXPLORATION_CELLS),
             score_weight: self.score_weight,
             useless_move_penalty_points: self.useless_move_penalty_points,
             bootstrap_avoid_eyes: false,

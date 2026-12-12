@@ -149,7 +149,11 @@ def export_checkpoint(checkpoint, output):
             "epoch": saved["epoch"],
             "network_name": network_name(saved),
             "progress": checkpoint_progress(saved),
-            "config": saved["config"],
+            "config": {
+                k: v
+                for k, v in saved["config"].items()
+                if k not in {"top_cells", "exploration_cells"}
+            },
             "feature_spec": spec,
             **(
                 {"outcome_semantics": saved["outcome_semantics"]}

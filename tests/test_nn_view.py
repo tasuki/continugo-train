@@ -53,7 +53,6 @@ class NnViewerTests(unittest.TestCase):
                 policy_hidden=4,
                 value_hidden=4,
                 value_channels=4,
-                top_cells=2,
             )
         ).eval()
         torch.save(

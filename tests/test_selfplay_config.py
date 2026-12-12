@@ -36,7 +36,7 @@ class SelfplayConfigTests(unittest.TestCase):
 
     def test_search_tiers_and_evaluation_are_separate(self):
         config = SelfplayConfig()
-        self.assertEqual((config.top_cells, config.exploration_cells), (32, 8))
+        self.assertEqual((config.top_cells, config.exploration_cells), (32, 0))
         self.assertEqual((config.independent_exploration, config.chosen_move_temperature_early,
                           config.chosen_move_temperature), (0.1, 0.5, 0.1))
         policy = config.policy_search()

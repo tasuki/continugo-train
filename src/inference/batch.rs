@@ -423,10 +423,8 @@ impl OnnxEvaluator {
                     let selected = super::proposals::select(
                         queries[i].0,
                         &cell_weights[row],
-                        queries[i].4.unwrap_or(self.metadata.config.top_cells),
-                        queries[i]
-                            .5
-                            .unwrap_or(self.metadata.config.exploration_cells),
+                        queries[i].4.unwrap_or(super::DEFAULT_TOP_CELLS),
+                        queries[i].5.unwrap_or(super::DEFAULT_EXPLORATION_CELLS),
                         queries[i].2,
                     );
                     self.stats.selected_cells += selected.len() as u64;

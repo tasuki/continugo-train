@@ -23,6 +23,14 @@ from .model import (
     cell_actions,
     resolution_for_diameter,
 )
+from .selfplay import DEFAULT_EXPLORATION_CELLS, DEFAULT_TOP_CELLS
+
+
+def nonnegative(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be nonnegative")
+    return number
 
 
 def positive(value: str) -> int:
@@ -44,8 +52,10 @@ def main() -> None:
     parser.add_argument(
         "--actions",
         type=positive,
-        help="approximate coordinate budget, rounded to complete cells; default uses model cell budget",
+        help="approximate coordinate budget, rounded to complete cells; default uses runtime cell budget (32 + 0)",
     )
+    parser.add_argument("--top-cells", type=positive, default=DEFAULT_TOP_CELLS)
+    parser.add_argument("--exploration-cells", type=nonnegative, default=DEFAULT_EXPLORATION_CELLS)
     parser.add_argument("--samples-per-diameter", type=positive, default=4)
     parser.add_argument("--iterations", type=positive, default=5)
     parser.add_argument("--warmup", type=int, default=2)
@@ -125,7 +135,7 @@ def main() -> None:
         model.zero_grad(set_to_none=True)
         resolution = resolution_for_diameter(diameter, args.samples_per_diameter)
         coarse = torch.randn(batch, config.input_planes, resolution, resolution, device=device)
-        cells = config.top_cells + config.exploration_cells
+        cells = args.top_cells + args.exploration_cells
         if args.actions:
             cells = max(1, round(args.actions * resolution**2 / COORDINATE_ACTIONS))
         chosen = torch.linspace(0, resolution**2 - 1, min(cells, resolution**2)).long().tolist()

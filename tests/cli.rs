@@ -139,6 +139,21 @@ fn policy_search_cli_records_budgets_and_rejects_sub_32_cheap_search() {
 }
 
 #[test]
+fn default_cell_budgets_are_runtime_owned_and_tiered() {
+    let output = cli()
+        .args(["--max-moves", "1", "--policy-search-probability", "1"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    let record = sgf::decode_record(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    let root = comment(&record.root);
+    assert_eq!(root["search"]["top_cells"], 32);
+    assert_eq!(root["search"]["exploration_cells"], 0);
+    assert_eq!(root["policy_search"]["top_cells"], 32);
+    assert_eq!(root["policy_search"]["exploration_cells"], 16);
+}
+
+#[test]
 fn separate_search_tier_flags_are_recorded_and_validated() {
     let output = cli()
         .args([

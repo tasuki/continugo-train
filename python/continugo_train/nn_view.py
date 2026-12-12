@@ -30,6 +30,7 @@ from .features import (
     move_features,
 )
 from .model import NetworkConfig, PolicyValueNet, cell_ids, local_log_probs, validate_feature_config
+from .selfplay import DEFAULT_TOP_CELLS
 from .train import feature_spec
 from .utility import score_utility
 
@@ -225,7 +226,7 @@ def frame(client, sgf, ply, loaded, info):
     # Complete cells only. Diagnostic scope is explicit, not falsely presented
     # as the live search's independently seeded exploration-cell selection.
     selected = set(
-        torch.argsort(logits[:-1], descending=True, stable=True)[: model.config.top_cells].tolist()
+        torch.argsort(logits[:-1], descending=True, stable=True)[: DEFAULT_TOP_CELLS].tolist()
     )
     bearing = sample.target_actions[(sample.visits > 0) & (sample.target_actions != PASS)]
     if view["action"] != PASS:

@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 from .sampling import DEFAULT_SIZE_WEIGHTS, DEFAULT_SIZES
 
+DEFAULT_TOP_CELLS = 32
+DEFAULT_EXPLORATION_CELLS = 0
+POLICY_EXPLORATION_CELLS = 16
+
 
 @dataclass(frozen=True)
 class SelfplayConfig:
@@ -13,8 +17,8 @@ class SelfplayConfig:
     widening_exponent: float = 0.5
     proposal_attempts: int = 128
     independent_exploration: float = 0.10
-    top_cells: int | None = 32
-    exploration_cells: int | None = 8
+    top_cells: int | None = DEFAULT_TOP_CELLS
+    exploration_cells: int | None = DEFAULT_EXPLORATION_CELLS
     score_weight: float = 0.5
     useless_move_penalty_points: float = 0.5
     chosen_move_temperature_early: float = 0.50
@@ -26,8 +30,8 @@ class SelfplayConfig:
     policy_simulations: int = 500
     policy_search_probability: float = 0.25
     policy_independent_exploration: float | None = 0.25
-    policy_top_cells: int | None = 32
-    policy_exploration_cells: int | None = 16
+    policy_top_cells: int | None = DEFAULT_TOP_CELLS
+    policy_exploration_cells: int | None = POLICY_EXPLORATION_CELLS
     policy_chosen_move_temperature_early: float | None = 0.75
     policy_chosen_move_temperature: float | None = 0.15
     policy_chosen_move_temperature_halflife: float | None = 19.0

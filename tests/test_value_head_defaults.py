@@ -17,6 +17,13 @@ class ValueHeadDefaultTests(unittest.TestCase):
         self.assertEqual(model.value_shared[0].in_features, 96)
         self.assertEqual(model.value_shared[0].out_features, 64)
 
+    def test_cell_budgets_are_search_settings_not_network_config(self):
+        settings = asdict(NetworkConfig())
+        self.assertNotIn("top_cells", settings)
+        self.assertNotIn("exploration_cells", settings)
+        restored = NetworkConfig.from_checkpoint(dict(settings, top_cells=7, exploration_cells=9))
+        self.assertEqual(restored, NetworkConfig())
+
     def test_checkpoint_retains_explicit_small_heads(self):
         config = NetworkConfig(value_channels=16, value_hidden=32)
         restored = NetworkConfig.from_checkpoint(asdict(config))

@@ -80,10 +80,12 @@ This partitions coordinates 0..999 exactly, including board margins; rules decid
 which placements are legal. Cell spacing follows the configured feature density.
 
 A cheap learned head scores every cell. Inference selects top-ranked cells plus
-pseudorandom remaining cells, configurable with training/export architecture
-options `--top-cells` and `--exploration-cells` (both positive; see
-[cell-count defaults](constants.md)). Self-play has independent runtime overrides
-for cheap and expensive searches; these do not change the exported model.
+pseudorandom remaining cells, controlled by runtime search settings, not network
+architecture or bundle metadata (see [cell-count defaults](constants.md)).
+Expensive self-play uses 32 top + 16 exploratory cells; cheap self-play, rated
+and all other play use 32 + 0. Self-play flags `--top-cells` and
+`--exploration-cells` override the cheap budget; matching `--policy-...` flags
+control expensive searches. Top counts must be positive; exploration may be zero.
 Exploration uses
 the game's search RNG seed and position, independent of batching/cache order.
 Thus different games can explore different cells even at the same opening.

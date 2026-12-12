@@ -94,7 +94,7 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | Progressive-widening coefficient / exponent | 3.0 / 0.5 |
 | `proposal_attempts` | 128 |
 | Independent placement exploration fraction, cheap / expensive self-play | 0.10 / 0.25 |
-| Self-play top / exploratory coarse cells, cheap | 32 / 8 |
+| Cheap self-play, rated and all other play top / exploratory coarse cells | 32 / 0 |
 | Self-play top / exploratory coarse cells, expensive | 32 / 16 |
 | Evaluation independent placement exploration fraction | 0.5 |
 | Expensive self-play root Dirichlet total concentration | 11; per finite coarse cell `alpha = total / K` |
@@ -173,16 +173,19 @@ These are choices, with the following formulas and constraints:
   The schedule changes played moves, not policy-training visit targets.
   Evaluation still takes maximum visits, randomly breaking ties. Winning passes
   are not forced.
-- Self-play cell budgets override exported model defaults per query, at roots and
-  descendants: `--top-cells` / `--exploration-cells` for cheap/fixed-budget play,
+- Cell budgets are runtime search settings, not network/bundle metadata. Cheap
+  self-play, rated and all other play default to 32 + 0; expensive self-play to 32 + 16.
+  Self-play overrides apply per query, at roots and descendants:
+  `--top-cells` / `--exploration-cells` for cheap/fixed-budget play,
   `--policy-top-cells` / `--policy-exploration-cells` for expensive play.
   `--policy-independent-exploration` separately controls the expensive proposal
   mixture. Cell selection and within-domain coordinate sampling are distinct;
   reducing the latter cannot recover omitted cells. Top counts must be positive;
-  exploratory counts may be zero. Evaluation retains exported cell budgets.
+  exploratory counts may be zero. Evaluation uses the runtime 32 + 0 budget.
   These self-play settings are heuristic starting choices, adopted without benchmarks.
-  Older resumed loops retain their recorded shared profile and model cell budgets;
-  omitted native expensive overrides inherit cheap settings.
+  Existing frozen campaigns (including cg14) retain their binaries and artifacts.
+  Current inference ignores historical cell budgets in bundle metadata; new checkpoints
+  and exports no longer contain them.
 - Rollouts average naturally completed evidence only. Unfinished playouts are
   unknown, not draws; no completed evidence yields no value observation.
 
@@ -386,7 +389,6 @@ inputs, are in [features.md](features.md), not duplicated here.
 | `value_hidden` (shared outcome/score) | 64 |
 | `value_channels` (shared spatial value/ownership) | 32 |
 | Exact scorer `chunk_size` | 65,536 coordinates |
-| `top_cells` / `exploration_cells` | 32 / 16 |
 | `value_activation` | `leaky_relu`, slope 0.1; `relu` is supported |
 
 Fresh models use pre-activation residual blocks (`residual_activation="pre"`):
@@ -430,7 +432,7 @@ Sources: [geometry proposals](../../src/geometry_proposals.rs),
 | Random reservation | `slots = min(free_coordinates, clamp(budget//4, 2, 4))`; up to `4*slots` sampling attempts |
 | Source bits | Extend 1, Join 2, Hug 4, Capture 16, Random (`COVERAGE`) 32; Hug also carries Extend |
 
-Top-cell selection uses the model's top-ranked and distinct exploratory cell
+Top-cell selection uses runtime top-ranked and distinct exploratory cell
 budgets listed above, capped by grid availability. Geometry operates only in their union;
 multiple groups/regions can overflow the soft budget. Only the shortlist gets
 exact move features. Full coarse pass mass is preserved; placement mass is
