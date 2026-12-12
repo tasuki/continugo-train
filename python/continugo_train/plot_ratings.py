@@ -342,7 +342,7 @@ def draw_panel(plt, axis, points, labels=False, *, champions_only=False):
     axis.grid(True, which="major", alpha=0.25)
 
 
-def larger_board_points(points, output, size):
+def larger_board_points(points, output, size, *, champions_only=False):
     """Independent board ratings, with cg12-r0060 fixed at the 9x9 anchor."""
     store = Path(output).parent
     anchor = next((p for p in points if p.network == "cg12-r0060"), None)
@@ -355,9 +355,12 @@ def larger_board_points(points, output, size):
     from .lineage_ratings import sources as model_sources
 
     sources = model_sources(store.parent if (store / "champions.json").exists() else store)
+    champions = {point.network for point in points if point.champion is True}
     with path.open(newline="") as stream:
         for row in csv.DictReader(stream):
             name = row["network"]
+            if champions_only and name not in champions:
+                continue
             if name == anchor.network or int(row["games"]) == 0:
                 continue
             source = sources.get(name, {})
@@ -380,7 +383,9 @@ def plot(points, output, title="Network ratings", labels=False, *, champions_onl
     sizes = (9, 13, 19) if multiple else (9,)
     figure, axes = plt.subplots(len(sizes), 1, figsize=(13, 18 if multiple else 8),
                                 sharex=True, squeeze=False)
-    panels = [points, *(larger_board_points(points, output, size) for size in sizes[1:])]
+    panels = [points, *(larger_board_points(
+        points, output, size, champions_only=champions_only
+    ) for size in sizes[1:])]
     for (axis,), size, panel in zip(axes, sizes, panels, strict=True):
         draw_panel(plt, axis, panel, labels, champions_only=champions_only and size == 9)
         axis.set_title(f"{size}×{size}")

@@ -273,8 +273,9 @@ unchanged. Board ratings refresh after each pairing.
 `ratings.png` at the shared root and in lineage `20261122` contains three vertically
 stacked panels (9×9, 13×13, 19×19), sharing the same horizontal `d` scale. Larger-board
 panels show the fixed cg12-r0060 anchor as a star at its actual lineage `d`; other
-networks appear only once they have game evidence. Lineage `20261111` retains a
-single 9×9 panel.
+networks appear only once they have game evidence. The shared-root overview includes
+only historical champions on every board; lineage plots retain all rated networks.
+Lineage `20261111` retains a single 9×9 panel.
 
 ## Champion head-to-head table
 
