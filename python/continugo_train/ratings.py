@@ -481,7 +481,7 @@ def _load(directory):
             or white not in tables.networks
             or (not pooled and key in tables.seen)
             or row["result"]
-            and not re.fullmatch(r"0|[BW]\+\d+\.\d", row["result"])
+            and not re.fullmatch(r"0|[BW]\+(?:\d+\.\d|R)", row["result"])
         ):
             raise ValueError("invalid or duplicate match ledger row")
         if legacy:

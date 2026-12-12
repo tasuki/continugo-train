@@ -106,13 +106,20 @@ mod tests {
     fn noisy_cell_weights_change_odds_without_changing_pass_mass() {
         let cells = [1.0, -2.0, 4.0];
         let weights = super::super::root_noise::cell_weights(&cells, 17);
-        for nonempty in [[true, true, true], [true, false, true], [false, true, false]] {
+        for nonempty in [
+            [true, true, true],
+            [true, false, true],
+            [false, true, false],
+        ] {
             let (_, original_pass) = cell_log_probs(&cells, 2.0, &nonempty);
             let (noisy, pass) = cell_log_probs_with_weights(&cells, 2.0, &nonempty, &weights);
             close(pass, original_pass);
             close(noisy.iter().map(|x| x.exp()).sum::<f64>() + pass.exp(), 1.0);
             if nonempty[0] && nonempty[2] {
-                close(noisy[0] - noisy[2], f64::from(weights[0]) - f64::from(weights[2]));
+                close(
+                    noisy[0] - noisy[2],
+                    f64::from(weights[0]) - f64::from(weights[2]),
+                );
                 assert!((noisy[0] - noisy[2] + 3.0).abs() > 0.01);
             }
         }

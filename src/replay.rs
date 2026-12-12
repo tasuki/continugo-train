@@ -187,26 +187,36 @@ impl ReplayGame {
         }
         let mut final_targets = None;
         let black_outcome = if let Some(re) = property(&record.root, "RE")? {
-            if !game.is_finished() {
-                return Err("scored RE on a game that did not finish naturally".into());
+            if matches!(re, "B+R" | "W+R") {
+                if game.is_finished() {
+                    return Err("resignation after natural completion".into());
+                }
+                // Rating evidence only: no outcome, score, ownership or policy
+                // training targets are supplied by a resignation.
+                policy_training.fill(false);
+                None
+            } else {
+                if !game.is_finished() {
+                    return Err("scored RE on a game that did not finish naturally".into());
+                }
+                let areas = territory::areas(game.position().stones());
+                let result = territory::result_with_komi(game.board(), areas, game.komi());
+                let expected = sgf::format_result(game.board(), result);
+                if re != expected {
+                    return Err(format!(
+                        "RE {re:?} disagrees with authoritative score {expected:?}"
+                    ));
+                }
+                final_targets = Some(Arc::new(FinalTargets::new(
+                    game.position().stones().to_vec(),
+                    areas,
+                )));
+                Some(match result {
+                    territory::Outcome::Draw => 0.0,
+                    territory::Outcome::Win(Color::Black, _) => 1.0,
+                    territory::Outcome::Win(Color::White, _) => -1.0,
+                })
             }
-            let areas = territory::areas(game.position().stones());
-            let result = territory::result_with_komi(game.board(), areas, game.komi());
-            let expected = sgf::format_result(game.board(), result);
-            if re != expected {
-                return Err(format!(
-                    "RE {re:?} disagrees with authoritative score {expected:?}"
-                ));
-            }
-            final_targets = Some(Arc::new(FinalTargets::new(
-                game.position().stones().to_vec(),
-                areas,
-            )));
-            Some(match result {
-                territory::Outcome::Draw => 0.0,
-                territory::Outcome::Win(Color::Black, _) => 1.0,
-                territory::Outcome::Win(Color::White, _) => -1.0,
-            })
         } else {
             None
         };
@@ -248,7 +258,11 @@ impl ReplayGame {
                         .map(|targets| targets.iter().map(|t| u64::from(t.visits)).sum())
                 })
                 .collect(),
-            completed: self.positions.last().unwrap().is_finished(),
+            completed: self.positions.last().unwrap().is_finished()
+                || self
+                    .result
+                    .as_deref()
+                    .is_some_and(|re| matches!(re, "B+R" | "W+R")),
             labeled: self.black_outcome.is_some(),
             policy_training_plies: self
                 .policy_training

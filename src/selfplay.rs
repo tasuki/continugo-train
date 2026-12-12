@@ -532,6 +532,11 @@ fn generate_inner<const PROFILE: bool>(
     let mut policy_training = Vec::new();
     let mut move_evaluations = Vec::new();
     let mut rollout_stats = RolloutStats::default();
+    let mut resignation_streaks = [
+        crate::resignation::Streak::default(),
+        crate::resignation::Streak::default(),
+    ];
+    let mut resigned = None;
     while !game.is_finished() && policies.len() < config.max_moves {
         let move_started = PROFILE.then(Instant::now);
         let mut move_profile = MoveProfile {
@@ -542,6 +547,27 @@ fn generate_inner<const PROFILE: bool>(
                 .map_or(0, |index| index.coordinates().len()),
             ..MoveProfile::default()
         };
+        if evaluation_game
+            && matches!(config.engine, Engine::Neural)
+            && reference_color != Some(game.on_move())
+        {
+            let pct = if opponent.is_some() && game.on_move() == Color::White {
+                crate::resignation::win_pct(
+                    &game,
+                    opponent.as_deref_mut().expect("opposing evaluator"),
+                )?
+            } else {
+                crate::resignation::win_pct(
+                    &game,
+                    evaluator.as_deref_mut().expect("validated evaluator"),
+                )?
+            };
+            let index = usize::from(game.on_move() == Color::White);
+            if resignation_streaks[index].observe(pct) {
+                resigned = Some(game.on_move());
+                break;
+            }
+        }
         let random_turn =
             matches!(config.engine, Engine::Random) || reference_color == Some(game.on_move());
         // Decide before inspecting/searching the position, never from its result.
@@ -653,7 +679,10 @@ fn generate_inner<const PROFILE: bool>(
     }
     let finished = game.is_finished();
     let scoring_started = PROFILE.then(Instant::now);
-    let result = finished.then(|| game.result());
+    // A resignation supplies a winner, not a scored margin. SGF exports +R below.
+    let result = resigned
+        .map(|loser| territory::Outcome::Win(loser.other(), 0.0))
+        .or_else(|| finished.then(|| game.result()));
     if let Some(started) = scoring_started {
         profile.scoring_seconds = started.elapsed().as_secs_f64();
     }
@@ -688,9 +717,18 @@ fn generate_inner<const PROFILE: bool>(
         ("PW".into(), vec![players[1].clone()]),
     ]);
     if let Some(result) = result {
-        record
-            .root
-            .push(("RE".into(), vec![sgf::format_result(board, result)]));
+        record.root.push((
+            "RE".into(),
+            vec![if let Some(loser) = resigned {
+                if loser == Color::Black {
+                    "W+R".into()
+                } else {
+                    "B+R".into()
+                }
+            } else {
+                sgf::format_result(board, result)
+            }],
+        ));
     }
     record.root.push((
         "C".into(),
@@ -797,7 +835,8 @@ mod tests {
         fn evaluate(&mut self, game: &Game) -> Result<crate::inference::Evaluation, String> {
             // Exactly one placement proposal makes one-simulation match moves
             // deterministic, independently of the mocked value/score heads.
-            let index = 200_200 + 150 * game.record().len() as u32;
+            let ply = game.record().len() as u32;
+            let index = 200_200 + 150 * (ply % 4) + 150_000 * (ply / 4);
             let mut logits = vec![f32::NEG_INFINITY; 1_000_001];
             let mut legal = vec![0; 1_000_000];
             logits[index as usize] = 0.0;
@@ -824,6 +863,50 @@ mod tests {
                 score_stdev: 0.0,
             })
         }
+    }
+
+    #[test]
+    fn evaluation_resigns_on_fifth_own_turn_but_training_never_does() {
+        let config = SelfplayConfig {
+            engine: Engine::Neural,
+            komi_stddev: 0.0,
+            policy_search: None,
+            max_moves: 12,
+            komi: 7.0,
+            search: SearchConfig {
+                simulations: 1,
+                ..Default::default()
+            },
+        };
+        let losing = || FixedEstimate {
+            value: -0.99,
+            score: 0.0,
+            seen: Vec::new(),
+        };
+        let mut black = losing();
+        let mut white = FixedEstimate {
+            value: 0.0,
+            score: 0.0,
+            seen: Vec::new(),
+        };
+        let record = generate_match(Board::default(), &config, 7, &mut black, &mut white).unwrap();
+        let decoded = sgf::decode_record(&record.sgf).unwrap();
+        assert_eq!(decoded.plays.len(), 8);
+        assert!(
+            decoded
+                .root
+                .iter()
+                .any(|(key, values)| key == "RE" && values == &["W+R"])
+        );
+        let replay = crate::replay::ReplayGame::load(&record.sgf).unwrap();
+        let info = replay.info(1).unwrap();
+        assert!(info.completed);
+        assert!(!info.labeled);
+        assert!(info.eligible_plies.is_empty());
+        assert!(info.policy_training_plies.is_empty());
+        let training = generate_neural(Board::default(), &config, 7, &mut losing()).unwrap();
+        assert_eq!(training.metadata.policies.len(), 12);
+        assert!(training.metadata.result.is_none());
     }
 
     #[test]
