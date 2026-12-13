@@ -393,6 +393,9 @@ def refresh(root=ROOT):
     for store in sorted((Path(root) / "artifacts").glob("*")):
         if store.is_dir() and ((store / "models").is_dir() or (store / "volume.csv").is_file()):
             export_store(store)
+    from .training_behavior import refresh as refresh_behavior
+
+    refresh_behavior(root)
 
 
 def rating_progress(store):

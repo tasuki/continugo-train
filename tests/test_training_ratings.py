@@ -122,13 +122,13 @@ assert.deepEqual(select('',[{lineage:'A',network:'random'}]),[]);
 assert.deepEqual(ratingBoards(['metrics.csv','networks19.csv','networks.csv',
   'networks09.csv','networks13.csv','networks11.csv','networks25.csv']),['09','11','13','19','25']);
 assert.deepEqual(ratingBoards([]),[]);
-function node(tag){return {tag,children:[],style:{},attributes:{},classList:{remove(){}},append(child){this.children.push(child);},replaceChildren(){this.children=[];},setAttribute(k,v){this.attributes[k]=v;}};}
-const dom=node('div'),legend=node('div'),$=id=>id==='legend'?legend:dom;
-const document={createElement:node};
-const charts=[],legendItems=new Map(),seriesColors=new Map(),palette=['red'],star='star';let options;
-const echarts={init(){return {setOption(value){options=value;}};}};
-chart('test',[{name:'curve',type:'line',data:[[1,2]]}]);
-chart('another',[{name:'curve',type:'line',data:[[2,3]]}]);
+function node(tag){return {tag,children:[],style:{},dataset:{},attributes:{},classList:{remove(){},add(){}},append(child){this.children.push(child);},replaceChildren(){this.children=[];},setAttribute(k,v){this.attributes[k]=v;}};}
+const nodes=new Map(),captions=[],$=id=>{if(!nodes.has(id)){const dom=node('div'),caption=node('span');caption.textContent=id;dom.parentElement={querySelector:()=>caption};nodes.set(id,dom);captions.push(caption);}return nodes.get(id);};
+const document={createElement:node,querySelectorAll:()=>captions};
+const charts=[],seriesColors=new Map(),palette=['red'],star='star';let options;
+const echarts={init(dom){return {getDom:()=>dom,setOption(value){options=value;}};}};
+chart('test',[{name:'curve',type:'line',data:[[1,2]]},{name:'curve',type:'line',data:[[2,3]]}]);
+chart('another',[{name:'other',type:'line',data:[[2,3]]}]);
 assert.equal(options.dataZoom,undefined);
 assert.equal(options.grid.bottom,52);
 assert.equal(options.grid.top,20);
@@ -139,13 +139,18 @@ assert.deepEqual(options.xAxis.splitLine,{show:true,lineStyle:{color:'#a2b1c6',o
 chart('category',[{name:'curve',type:'line',data:[[1,2]]}],{xAxis:{type:'category',splitLine:{show:false}}});
 assert.equal(options.xAxis.type,'category');
 assert.equal(options.xAxis.splitLine.show,true);
-assert.equal(legendItems.size,1);
-renderLegend();
-assert.equal(legend.children.length,1);
-assert.equal(legend.children[0].children[1].textContent,'curve');
-assert.equal(legend.children[0].children[0].style.color,options.series[0].itemStyle.color);
-assert.ok(legend.children.every(entry=>entry.tag==='span'&&entry.children.every(child=>child.tag==='span')));
-assert.ok(legend.children.every(entry=>!entry.onclick&&!entry.attributes.tabindex));
+assert.deepEqual(charts.map(c=>[...c.trainingLegend.keys()]),[['curve'],['other'],['curve']]);
+for(let repeat=0;repeat<2;repeat++){
+ renderLegend();
+ assert.ok(captions.every(c=>c.children.length===2)); // Title, then this chart's deduplicated legend.
+ assert.deepEqual(captions.map(c=>c.children[0].textContent),['test','another','category']);
+ assert.deepEqual(captions.map(c=>c.children[1].children[1].textContent),['curve','other','curve']);
+ assert.equal(captions[2].children[1].children[0].style.color,options.series[0].itemStyle.color);
+ assert.ok(captions.every(c=>c.children[1].tag==='span'&&c.children[1].children.every(child=>child.tag==='span')));
+ assert.ok(captions.every(c=>!c.children[1].onclick&&!c.children[1].attributes.tabindex));
+}
+charts.length=0;renderLegend();
+assert.ok(captions.every(c=>c.children.length===1)); // Empty selections cannot retain an old legend.
 """
         self.run_js(script)
         self.assertNotIn("dataZoom", self.page)
@@ -163,7 +168,7 @@ assert.ok(legend.children.every(entry=>!entry.onclick&&!entry.attributes.tabinde
         )
         script += """
 const net=name=>/^(.*)-r(\\d+)$/.exec(name),natural=(a,b)=>a.localeCompare(b),fmt=v=>String(v);
-const palette=['red','blue'],star='star',legendItems=new Map();
+const palette=['red','blue'],star='star';
 let selected='A',family='';
 const progress={
  'cg1-r0001':{family:'cg1',data_positions:1200000},
@@ -200,7 +205,8 @@ assert.ok(captures.slice(1).every(c=>!c.series.some(s=>s.name==='Champion')));
 assert.ok(parent.children[0].className.includes('rating-size-9'));
 assert.ok(!parent.children[0].className.includes('rating-last'));
 assert.ok(parent.children[2].className.includes('rating-last'));
-assert.deepEqual([...legendItems.keys()],['Champion','Rating deviation']);
+assert.ok(captures.every(c=>c.series.some(s=>s.legendName==='Champion'&&s.type==='scatter')));
+assert.ok(captures.every(c=>c.series.some(s=>s.legendName==='Rating deviation'&&s.type==='custom')));
 family='cg1';
 const range=ratingRange(tables,catalog,'A',family);
 assert.ok(range.min>0 && range.min<1200000);
@@ -247,6 +253,79 @@ assert.notEqual(captures[4].options.yAxis.axisLabel.formatter(0.000001),'0');
 renderMetrics([]);
 assert.equal(captures.length,5);
 assert.ok(parent.children.at(-1).textContent.includes('No saved training metrics'));
+"""
+        self.run_js(script)
+
+    def test_label_coverage_uses_geometry_and_preserves_missing_data_gaps(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("segmentLabelOverlap", "chartLabelCoverage")
+        script += """
+const rect={x:10,y:10,width:20,height:20};
+assert.equal(segmentLabelOverlap([0,20],[100,20],rect),20);
+assert.equal(segmentLabelOverlap([20,0],[20,100],rect),20);
+assert.equal(segmentLabelOverlap([0,0],[100,0],rect),0);
+assert.equal(segmentLabelOverlap([0,0],[0,0],rect),0);
+const series=(values,type='line',settings={},graphics=[])=>({subType:type,seriesIndex:0,get:key=>settings[key],getData:()=>({count:()=>Math.max(values.length,graphics.length),mapDimension:key=>key==='x'?0:1,get:(dim,i)=>values[i][dim],getItemGraphicEl:i=>graphics[i]})});
+const instance=series=>({getModel:()=>({getComponent:()=>({coordinateSystem:{getRect:()=>({x:0,y:0,width:200,height:200})}}),eachSeries:fn=>series.forEach(fn)}),convertToPixel:(_,point)=>point});
+const sparse=chartLabelCoverage(instance([series([[0,20],[100,20]])]),rect);
+const dense=chartLabelCoverage(instance([series(Array.from({length:101},(_,x)=>[x,20]))]),rect);
+assert.ok(Math.abs(sparse-40)<1e-9);
+assert.ok(Math.abs(dense-sparse)<1e-9); // Point density must not bias the choice.
+assert.equal(chartLabelCoverage(instance([series([[0,20],[NaN,NaN],[100,20]])]),rect),0);
+assert.equal(chartLabelCoverage(instance([series([[0,20],[NaN,NaN],[100,20]],'line',{'connectNulls':true})]),rect),sparse);
+const graphic={getBoundingRect:()=>({clone:()=>({x:12,y:12,width:4,height:4})}),getComputedTransform:()=>null,style:{opacity:0.5}};
+for(const type of ['bar','scatter','custom'])assert.equal(chartLabelCoverage(instance([series([],type,{},[graphic])]),rect),8);
+assert.equal(chartLabelCoverage(instance([series([],'bar',{},[{...graphic,ignore:true}])]),rect),0);
+"""
+        self.run_js(script)
+
+    def test_labels_only_move_when_the_upper_corner_is_less_covered(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("placeChartLabel")
+        script += """
+let top=false,lower=0,upper=0;
+const label={classList:{remove:()=>{top=false;},add:()=>{top=true;},toggle:(_,value)=>{top=value;}},getBoundingClientRect:()=>({left:10,top:top?16:80,width:40,height:20})};
+const instance={getDom:()=>({parentElement:{querySelector:()=>label},getBoundingClientRect:()=>({left:0,top:0})})};
+function chartLabelCoverage(_,rect){return rect.y===16?upper:lower;}
+for(const [bottomScore,topScore,expected] of [[0,0,false],[100,0,true],[100,50,true],[100,100,false],[100,150,false],[0,100,false]]){
+ lower=bottomScore;upper=topScore;placeChartLabel(instance);assert.equal(top,expected);
+}
+label.children=[10,60].map(left=>({getBoundingClientRect:()=>({left,top:top?16:80,width:40,height:20})}));
+let legendUpper=200;
+chartLabelCoverage=(_,rect)=>rect.x===10?(rect.y===16?0:100):(rect.y===16?legendUpper:0);
+placeChartLabel(instance);assert.equal(top,false); // Clearer title alone is insufficient if the legend is worse.
+legendUpper=20;placeChartLabel(instance);assert.equal(top,true);
+"""
+        self.run_js(script)
+
+    def test_behavior_panels_keep_partial_and_unknown_rates_as_gaps(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions(
+            "boundary",
+            "groupLines",
+            "iterationRange",
+            "iterationOptions",
+            "frontierPoints",
+            "timingSeries",
+            "renderIterations",
+        )
+        script += """
+const fmt=v=>String(v),tooltip=()=>'',natural=(a,b)=>a.localeCompare(b),number=v=>v==null||v===''?null:Number(v);
+const palette=['red','blue'],star='star',nodes=new Map();
+const $=id=>{if(!nodes.has(id))nodes.set(id,{parentElement:{hidden:false,classList:{toggle(){}}}});return nodes.get(id);};
+const line=(name,data,extra={})=>({name,data,type:'line',...extra}),captures=[];
+function chart(id,series,options){captures.push({id,series,options});}
+const row={family:'cg13',iteration:'1',global_iteration:'1',coverage_complete:'1',losing_eye_rate:'0.1',winning_eye_rate:'0.02',mean_moves:'60',median_moves:'55'};
+renderIterations([],[],[],[],['cg13'],[row,
+ {...row,global_iteration:'2',iteration:'2',coverage_complete:'0',losing_eye_rate:'0.5'},
+ {...row,global_iteration:'3',iteration:'3',losing_eye_rate:'',winning_eye_rate:'',mean_moves:'80'}]);
+assert.deepEqual(captures.map(c=>c.id),['lengths','eyes']);
+assert.deepEqual(captures[1].series[0].data.map(d=>d[1]),[10,null,null]);
+assert.deepEqual(captures[1].series[1].data.map(d=>d[1]),[2,null,null]);
+assert.deepEqual(captures[0].series[0].data.map(d=>d[1]),[60,null,80]);
+assert.equal(captures[0].options.xAxis.name,'');
+assert.equal(captures[1].options.xAxis.name,'Lineage iteration');
+assert.equal(captures[0].options.xAxis.max,captures[1].options.xAxis.max);
 """
         self.run_js(script)
 

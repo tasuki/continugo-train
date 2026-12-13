@@ -1,0 +1,186 @@
+import csv
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import torch
+
+from continugo_train import training_behavior as behavior
+from continugo_train.paths import ROOT
+
+BINARY = ROOT / "target/release/behavior-audit"
+
+
+def rows(path):
+    with path.open(newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+@unittest.skipUnless(BINARY.is_file(), "build behavior-audit first")
+class TrainingBehaviorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = self.root / "artifacts/lineage"
+        self.store.mkdir(parents=True)
+        self.loop = self.root / "runs/20260101-cg13/loop"
+        self.loop.mkdir(parents=True)
+        (self.loop.parent / "launch.json").write_text(
+            json.dumps({"family": "cg13", "config": {"model_store": str(self.store)}})
+        )
+        self.state = {"config": {"model_store": str(self.store)}, "iterations": []}
+
+    def game(self, name, size=9, annotated=True):
+        path = self.loop / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        comments = ('C[{"win_pct":5}]', 'C[{"win_pct":95}]') if annotated else ("", "")
+        text = f"(;FF[9071]GM[9071]SZ[{size}]C[{name}]\n;B[]{comments[0]}\n;W[]{comments[1]}\n)"
+        path.write_text(text)
+        return {
+            "path": name,
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "board_size": size,
+            "moves": 2,
+        }
+
+    def publish(self, records, complete=True):
+        self.state["iterations"] = [{"number": 1, "completed": complete, "games": records}]
+        torch.save(self.state, self.loop / "loop.pt")
+
+    def export(self, **kwargs):
+        return behavior.export_store(self.store, binary=BINARY, **kwargs)
+
+    def test_selected_retry_paths_only_and_canonical_global_iteration(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/game-1.sgf")
+        second = self.game("iteration-0001/selfplay/attempt-0003/game-2.sgf", size=13)
+        abandoned = self.loop / "iteration-0001/selfplay/attempt-0001/abandoned.sgf"
+        abandoned.parent.mkdir(parents=True)
+        abandoned.write_text("not even valid SGF; never selected")
+        self.publish([first, second])
+        (self.store / "volume.csv").write_text(
+            "run,family,iteration,global_iteration\n20260101-cg13,cg13,1,101\n"
+        )
+        before = (self.loop / "loop.pt").read_bytes()
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["global_iteration"], "101")
+        self.assertEqual(row["board_sizes"], "9,13")
+        self.assertEqual(
+            [row[k] for k in ("expected_games", "recorded_games", "audited_games")], ["2"] * 3
+        )
+        self.assertEqual(row["coverage_complete"], "1")
+        self.assertEqual(row["all_moves"], "4")
+        self.assertEqual(row["all_passes"], "4")
+        self.assertEqual(row["losing_moves"], "2")
+        self.assertEqual(row["winning_moves"], "2")
+        self.assertEqual(float(row["mean_moves"]), 2)
+        self.assertEqual(float(row["median_moves"]), 2)
+        self.assertEqual((self.loop / "loop.pt").read_bytes(), before)
+        stamp = (self.store / "behavior.csv").stat().st_mtime_ns
+        with (
+            patch.object(torch, "load", side_effect=AssertionError("unchanged state read")),
+            patch.object(
+                behavior.subprocess, "Popen", side_effect=AssertionError("replayed unchanged SGF")
+            ),
+        ):
+            self.export()
+        self.assertEqual((self.store / "behavior.csv").stat().st_mtime_ns, stamp)
+
+    def test_missing_estimates_and_partial_slots_keep_denominators_explicit(self):
+        first = self.game("iteration-0001/selfplay/attempt-0001/a.sgf", annotated=False)
+        self.publish([first, None], complete=False)
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["coverage_complete"], "0")
+        self.assertEqual(row["iteration_complete"], "0")
+        self.assertEqual(row["expected_games"], "2")
+        self.assertEqual(row["recorded_games"], "1")
+        self.assertEqual(row["audited_games"], "1")
+        self.assertEqual(row["annotated_moves"], "0")
+        self.assertEqual(row["losing_moves"], "0")
+        self.assertEqual(row["losing_eye_rate"], "")
+        self.assertEqual(row["winning_eye_rate"], "")
+        self.assertEqual(float(row["all_eye_rate"]), 0)
+
+    def test_native_audit_verifies_hash_before_first_cache_entry(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
+        self.publish([{**first, "sha256": "0" * 64}])
+        with self.assertRaisesRegex(ValueError, "SGF hash mismatch"):
+            self.export()
+        self.assertFalse((self.store / "behavior.csv").exists())
+
+    def test_changed_sgf_is_rejected_without_overwriting_csv(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
+        self.publish([first])
+        self.export()
+        previous = (self.store / "behavior.csv").read_bytes()
+        path = self.loop / first["path"]
+        path.write_text(path.read_text() + "\n")
+        with self.assertRaisesRegex(ValueError, "SGF hash mismatch"):
+            self.export()
+        self.assertEqual((self.store / "behavior.csv").read_bytes(), previous)
+
+    def test_cached_receipts_and_portable_csv_survive_source_archival(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
+        self.publish([first])
+        self.export()
+        (self.loop / first["path"]).unlink()
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["available_games"], "0")
+        self.assertEqual(row["audited_games"], "1")
+        self.assertEqual(row["coverage_complete"], "1")
+        before = (self.store / "behavior.csv").read_bytes()
+        (self.store / ".behavior-cache.json").unlink()
+        (self.loop / "loop.pt").unlink()
+        with patch.object(torch, "load", side_effect=AssertionError("archived state read")):
+            self.export()
+        self.assertEqual((self.store / "behavior.csv").read_bytes(), before)
+
+    def test_portable_audit_is_reused_only_for_the_identical_game_selection(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
+        self.publish([first])
+        self.export()
+        (self.loop / first["path"]).unlink()
+        (self.store / ".behavior-cache.json").unlink()
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["coverage_complete"], "1")
+        self.assertEqual(row["audited_games"], "1")
+        self.assertEqual(row["available_games"], "0")
+        self.publish([{**first, "sha256": "0" * 64}])
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["coverage_complete"], "0")
+        self.assertEqual(row["audited_games"], "0")
+        self.assertEqual(row["losing_eye_rate"], "")
+
+    def test_repeated_games_count_as_actual_games_not_deduplicated_volume(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
+        self.publish([first, first])
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["audited_games"], "2")
+        self.assertEqual(row["all_moves"], "4")
+
+    def test_duplicate_path_cannot_hide_conflicting_receipts_or_metadata(self):
+        first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
+        self.publish([first, {**first, "sha256": "0" * 64}])
+        with self.assertRaisesRegex(ValueError, "conflicting SGF receipts"):
+            self.export()
+        self.publish([{**first, "board_size": 13}, first])
+        with self.assertRaisesRegex(ValueError, "board/move count"):
+            self.export()
+        self.assertFalse((self.store / "behavior.csv").exists())
+
+    def test_reporting_failure_cannot_abort_training(self):
+        with patch.object(behavior, "export_store", side_effect=RuntimeError("disk error")):
+            behavior.update(self.loop, state=self.state)
+
+
+if __name__ == "__main__":
+    unittest.main()

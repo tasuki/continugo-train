@@ -17,7 +17,8 @@ Do not expose it to an untrusted network.
 - **Ratings** (the default, `/training`): current lineage champions and separate
   rating graphs for **every available board size**. No board-size switcher.
 - **Iterations** (`?lineage=20261122&tab=iterations`): generated volume, exact
-  training-window frontiers, stacked timing, moves/s and outcomes.
+  training-window frontiers, small-eye-fill rates, game lengths, stacked timing,
+  moves/s and outcomes.
 - **Metrics** (`?lineage=20261122&tab=metrics`): five train/validation loss curves.
 - Add `&family=cg14` to focus any tab on one family. From the global Iterations or
   Metrics tab, choose a lineage to view its data; unrelated lineages are not pooled.
@@ -25,8 +26,10 @@ Do not expose it to an untrusted network.
 Breadcrumbs form the page heading and lead back from a family to its lineage and
 the global overview. Direct, highlighted links switch lineages, cg families and
 data tabs—no dropdowns. Navigation preserves the active tab and uses bookmarkable
-URLs. Each tab has one static, non-clickable chart legend at the top; legends
-are never repeated inside plots. Hovering snaps to a recorded x position and
+URLs. Each graph has a static, non-clickable legend directly after its faint
+in-chart label, containing only that graph's series and deduplicated markers.
+The label and legend move together under the same corner-overlap rule; entries
+wrap within the plot on narrow screens. There is no separate top legend. Hovering snaps to a recorded x position and
 highlights the same column across the charts. One combined tooltip shows every
 available board rating at that exact checkpoint, or the iteration's volume,
 stages, throughput and outcomes, or all train/validation metrics at that epoch.
@@ -61,20 +64,73 @@ the exported deviation, not a confidence interval. The 9×9 random reference is
 100, shown as a champion star at d=0 (no training). There are no horizontal
 reference lines; no random-bot point is shown on 13×13 or 19×19.
 
-Iterations uses the same compact layout: full-width games, positions, timing,
-moves/s and outcomes panels with faint corner labels, aligned vertical gridlines
+Iterations uses the same compact layout: full-width games, positions, eye fills,
+game lengths, timing, moves/s and outcomes panels with faint corner labels, aligned vertical gridlines
 and one shared lineage-iteration axis at the bottom. Timing bars stack minutes
 vertically at their numeric global iteration; missing rounds remain gaps rather
 than shifting bars out of alignment. Estimated/partial styling and tooltip details
 are retained. Exact window-frontier stars combine board sizes at the same source;
 their details are in tooltips instead of repeated annotations. Empty panels are
 hidden and the axis label stays on the last panel with data. All in-chart labels
-sit in the lower-left corner.
+default to the lower-left corner. After rendering, filtering or resizing, a label
+moves to the upper-left only if that corner overlaps less plotted data; ties keep
+the lower-left position.
 
 Metrics is also a compact full-width stack, with total loss slightly taller than
 the other heads, in-chart lower-left labels, one shared epoch axis and autoscaled
 loss ranges. Missing saved epochs remain gaps. Hovering combines train and
 validation values for all five losses without rounding tiny losses to zero.
+
+## Recorded eye-filling and game-length diagnostics
+
+```sh
+mise run behavior-data
+mise run behavior-data -- --model-store artifacts/20261122
+```
+
+This builds the CPU-only `behavior-audit` tool and incrementally writes
+`artifacts/<lineage>/behavior.csv`. No games, neural inference or GPU work are
+started. Overview startup also refreshes this CSV if the auditor is installed;
+otherwise it warns and preserves existing files, without building anything.
+New frozen loops refresh after self-play and completion, using a hash-pinned
+copy of the auditor. Old frozen runtimes are not rewritten.
+
+Inputs are **`loop.pt` → `iterations[].games`**, never an `attempt-0001` glob.
+Abandoned/replay/bootstrap copies are not extra generated games. New SGFs are
+SHA-256 verified against their loop receipts and replayed using shared rules,
+including recorded ko recaptures. The existing geometric small-eye detector
+labels actual noncapturing placements. This includes harmless fills: it is
+**not a blunder or self-killing classifier**.
+
+CSV `all`, `losing` and `winning` groups contain raw moves, eye fills and passes,
+plus eye rates as fractions. Strata match the old diagnostic: recorded
+**post-move** `win_pct <= 5` and `>= 95` from the mover's perspective. These are
+expected-points estimates (draws count as half), not ground-truth outcomes or
+pre-decision probabilities. `annotated_moves` exposes annotation coverage;
+missing estimates belong to neither stratum. Zero-denominator rates are blank,
+not zero. Mean/median length uses individual audited games, including truncations,
+not optimizer samples or averages of per-size medians. `board_sizes` identifies
+the actual recorded mix; compare like sizes, not apparent strength trends.
+
+Plots show the two stratified eye-fill rates and mean/median lengths. Only fully
+covered batches are plotted. Partial results remain in the CSV and shared tooltip
+with explicit audited/expected/recorded game counts. The tooltip also includes
+all-move eye rates, passes, sizes and annotation coverage.
+
+`.behavior-cache.json` retains per-SGF counts keyed by content and auditor hashes,
+plus file/control-state identities; unchanged games are never replayed again.
+Two native CPU workers are used by default (`--workers N` is available). A
+lineage-local `.behavior.lock` serializes writers, and cache checkpoints make long
+backfills resumable. Atomic CSV snapshots and cached receipts preserve history
+after archival. Portable CSVs can seed history without the internal cache:
+`selection_sha256` proves that a retained full audit describes the exact selected
+SGF multiset and expected batch size, so changed retries cannot inherit old counts.
+`analyzer_sha256` identifies the executable that computed each row. Audit/reporting
+failures warn rather than abort training. Original scratch files are not changed.
+
+The initial backfill covers **485 iterations / 49,840 games** across both lineages.
+All 60 cg13 and all 60 cg14 iterations match the previous scratch diagnostic's
+move/eye/pass counts and mean/median lengths exactly.
 
 ## Data and runtime updates
 
@@ -94,6 +150,7 @@ Each lineage gets:
 | `timing.csv` | One row per recorded iteration; stage seconds, measured/estimated and complete flags, generated games/moves, moves/s |
 | `draws.csv` | Fully recorded self-play batches; natural draws and truncations separately |
 | `window-frontiers.csv` | Only proven per-size oldest sources from the existing volume cache, including the target training iteration |
+| `behavior.csv` | Per-iteration eye-fill/pass counts and denominators, coverage, board sizes, mean/median game length, and selection/auditor hashes |
 
 `volume.csv` and `networksNN.csv` remain the existing canonical summaries. Training
 CSVs use `family`, `iteration`, and `global_iteration`, with `run` retained as

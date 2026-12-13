@@ -90,6 +90,25 @@ assert.equal(columns[1].sections[0].rows.find(r=>r[0]==='Moves / second')[1],'�
 """
         self.run_js(script)
 
+    def test_eye_audit_tooltip_exposes_sizes_coverage_and_real_denominators(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("hoverNumber", "iterationColumns")
+        script += """
+const row={family:'cg13',run:'run-cg13',iteration:'1',global_iteration:'121',board_sizes:'9,13',expected_games:'10',recorded_games:'10',available_games:'10',audited_games:'10',coverage_complete:'1',annotated_moves:'90',all_moves:'100',all_eye_fills:'10',all_passes:'20',losing_moves:'30',losing_eye_fills:'3',winning_moves:'0',winning_eye_fills:'0',mean_moves:'10',median_moves:'9'};
+const columns=iterationColumns([],[],[],[],[row,{...row,global_iteration:'122',coverage_complete:'0',audited_games:'2'}]);
+assert.deepEqual(columns.map(c=>c.x),[121,122]);
+assert.equal(columns[0].title,'cg13 r1');
+const section=columns[0].sections[0];
+assert.ok(section.title.includes('geometric proxy'));
+assert.equal(section.rows.find(r=>r[0]==='Board sizes')[1],'9×9, 13×13');
+assert.ok(section.rows.find(r=>r[0]==='Audit coverage')[1].includes('10 / 10 games'));
+assert.ok(section.rows.find(r=>r[0]==='≤5% recorded estimate')[1].includes('3 / 30 (10%)'));
+assert.ok(section.rows.find(r=>r[0]==='≥95% recorded estimate')[1].startsWith('—'));
+assert.equal(section.rows.find(r=>r[0]==='Mean / median moves')[1],'10 / 9');
+assert.ok(columns[1].sections[0].title.includes('partial audit'));
+"""
+        self.run_js(script)
+
     def test_metrics_combine_train_and_validation_at_one_saved_epoch(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("hoverNumber", "metricColumns")

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
-BINARIES = ("continugo-train", "features", "arena", "rating")
+BINARIES = ("continugo-train", "features", "arena", "rating", "behavior-audit")
 CONTINUING_LINEAGE = "20261122"
 
 

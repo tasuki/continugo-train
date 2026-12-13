@@ -20,8 +20,10 @@ button { cursor:pointer } #status { margin-left:auto; font-size:12px; max-width:
 .tabs { margin:0 0 22px; padding-bottom:12px; border-bottom:1px solid var(--line) } .tabs .choice { min-width:110px } .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; min-width:0; box-shadow:0 8px 26px #0002 }
 .wide { grid-column:1/-1 } .chart { height:360px; width:100% } .tall { height:430px } .note { font-size:12px; margin-top:8px }
-.legend { display:flex; flex-wrap:wrap; gap:6px 20px; margin:0 0 18px; color:var(--muted); font-size:12px } .legend-item { display:inline-flex; align-items:center; gap:7px; white-space:nowrap } .legend-swatch { display:inline-block; width:20px; flex:none } .legend-line { height:0; border-top:2px solid currentColor } .legend-dashed { border-top-style:dashed } .legend-bar { width:12px; height:10px; background:currentColor; border-radius:2px } .legend-star { width:14px; height:14px; background:currentColor; clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 94%,50% 72%,21% 94%,32% 57%,2% 35%,39% 35%) } .legend-deviation { width:12px; height:12px; border-left:1px solid currentColor }
+.legend-item { display:inline-flex; align-items:center; gap:7px; white-space:nowrap } .legend-swatch { display:inline-block; width:20px; flex:none } .legend-line { height:0; border-top:2px solid currentColor } .legend-dashed { border-top-style:dashed } .legend-bar { width:12px; height:10px; background:currentColor; border-radius:2px } .legend-star { width:14px; height:14px; background:currentColor; clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 94%,50% 72%,21% 94%,32% 57%,2% 35%,39% 35%) } .legend-deviation { width:12px; height:12px; border-left:1px solid currentColor }
+.card .rating-board.label-top,.card .iteration-label.label-top,.card .metric-label.label-top { top:16px; bottom:auto }
 #ratings-panel,#iterations-panel,#metrics-panel { gap:8px } .rating-card,.iteration-card,.metric-card { position:relative; padding:8px 12px; border-radius:6px; box-shadow:none } .rating-board,.iteration-label,.metric-label { position:absolute; left:82px; bottom:22px; font-size:32px; font-weight:600; line-height:1; color:var(--text); opacity:0.22; pointer-events:none; user-select:none } .rating-last .rating-board,.iteration-last .iteration-label,.metric-last .metric-label { bottom:60px } .iteration-label,.metric-label { font-size:24px } .rating-card .chart { height:180px } .rating-last .chart { height:210px } .rating-size-9 .chart { height:300px } .rating-size-9.rating-last .chart { height:330px } .iteration-card .chart,.metric-card .chart { height:160px } .iteration-timing .chart,.metric-total .chart { height:220px } .iteration-last .chart,.metric-last .chart { height:190px } .iteration-timing.iteration-last .chart { height:250px }
+.card .chart-caption { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; width:max-content; max-width:calc(100% - 112px); opacity:1; z-index:4 } .chart-label-title { opacity:0.22 } .chart-caption .legend-item { color:var(--muted); font-size:12px; font-weight:400; line-height:1.4 }
 table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums } th,td { text-align:left; padding:10px; border-bottom:1px solid var(--line) } th { color:var(--muted); font-weight:normal }
 .scroll { overflow:auto } .downloads { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; margin-top:16px }
 .empty { display:grid; place-items:center; color:var(--muted) } [hidden] { display:none!important }
@@ -42,7 +44,6 @@ footer { margin-top:24px; font-size:12px; color:var(--muted) }
 <button id="refresh">Refresh</button><p id="status" role="status">Loading…</p>
 </div>
 <nav id="tabs" class="tabs choices" aria-label="Training data"></nav>
-<div id="legend" class="legend" role="list" aria-label="Chart legend"></div>
 <section id="lineage-prompt" class="card" hidden><h2>Choose a lineage</h2><p id="lineage-prompt-text"></p></section>
 <div id="ratings-panel" class="grid">
 <section class="card wide" id="champions-card"><h2>Lineage champions</h2><p class="note">Current champions across independent board-specific fits. ± is the reported rating deviation, not a confidence interval; — means not rated.</p><div class="scroll"><table><thead id="champions-head"></thead><tbody id="champions"></tbody></table></div></section>
@@ -50,8 +51,10 @@ footer { margin-top:24px; font-size:12px; color:var(--muted) }
 <div id="iterations-panel" class="grid" hidden>
 <section class="card wide iteration-card"><div id="games" class="chart"></div><span class="iteration-label">Games</span></section>
 <section class="card wide iteration-card"><div id="positions" class="chart"></div><span class="iteration-label">Positions</span></section>
+<section class="card wide iteration-card"><div id="lengths" class="chart"></div><span class="iteration-label">Game length</span></section>
 <section class="card wide iteration-card iteration-timing"><div id="timing" class="chart"></div><span class="iteration-label">Timing (min)</span></section>
 <section class="card wide iteration-card"><div id="speed" class="chart"></div><span class="iteration-label">Moves/s</span></section>
+<section class="card wide iteration-card"><div id="eyes" class="chart"></div><span class="iteration-label">Eye fills (%)</span></section>
 <section class="card wide iteration-card iteration-last"><div id="draws" class="chart"></div><span class="iteration-label">Outcomes (%)</span></section>
 </div>
 <div id="metrics-panel" class="grid" hidden>
@@ -64,7 +67,7 @@ footer { margin-top:24px; font-size:12px; color:var(--muted) }
 'use strict';
 const palette = ['#7dd3c7','#f4bd77','#91aaff','#ef91ad','#b4d788','#c3a2ef','#79c3ef','#e49b78'];
 const star = 'path://M0,-10 L2.9,-3.1 L9.5,-3.1 L4.7,1.8 L5.9,8.1 L0,4.5 L-5.9,8.1 L-4.7,1.8 L-9.5,-3.1 L-2.9,-3.1 Z';
-const charts = [], legendItems = new Map(), seriesColors = new Map(), $ = id => document.getElementById(id);
+const charts = [], seriesColors = new Map(), $ = id => document.getElementById(id);
 const hoverCleanup=[];
 let hideHover=()=>{};
 const params = new URLSearchParams(location.search);
@@ -151,9 +154,9 @@ function ratingColumns(tables,catalog,selected,family) {
   }
   return [...columns.values()].sort((a,b)=>a.x-b.x).map(c=>({...c,title:[...c.names].join(' · ')}));
 }
-function iterationColumns(volume,timing,draws,frontiers) {
+function iterationColumns(volume,timing,draws,frontiers,behavior=[]) {
   const columns=new Map(),n=hoverNumber;
-  for(const [key,rows] of [['volume',volume],['timing',timing],['draws',draws]])for(const row of rows){
+  for(const [key,rows] of [['volume',volume],['timing',timing],['draws',draws],['behavior',behavior]])for(const row of rows){
     const x=Number(row.global_iteration);
     if(!columns.has(x))columns.set(x,{x,identity:row,sections:[]});
     columns.get(x)[key]=row;
@@ -170,6 +173,16 @@ function iterationColumns(volume,timing,draws,frontiers) {
       ]});
     }
     if(c.draws){const d=c.draws,percent=count=>Number(d.games)>0?`${n(count)} / ${n(d.games)} (${n(Number(count)/Number(d.games)*100)}%)`:'—';c.sections.push({title:'Outcomes',rows:[['Natural draws',percent(d.draws)],['Truncated / unknown',percent(d.truncated)],['Decisive games',percent(Number(d.games)-Number(d.draws)-Number(d.truncated))]]});}
+    if(c.behavior){
+      const b=c.behavior,fraction=(count,total)=>Number(total)>0?`${n(count)} / ${n(total)} (${n(Number(count)/Number(total)*100)}%)`:'— (no moves in this stratum)';
+      c.sections.push({title:`Small-eye fills · geometric proxy${b.coverage_complete==='1'?'':' · partial audit'}`,rows:[
+        ['Board sizes',b.board_sizes.split(',').filter(Boolean).map(s=>`${s}×${s}`).join(', ')||'—'],
+        ['Audit coverage',`${n(b.audited_games)} / ${n(b.expected_games)} games · ${n(b.recorded_games)} recorded`],
+        ['Available SGFs',n(b.available_games)],['Post-move estimate coverage',fraction(b.annotated_moves,b.all_moves)],
+        ['All eye fills',fraction(b.all_eye_fills,b.all_moves)],['≤5% recorded estimate',fraction(b.losing_eye_fills,b.losing_moves)],['≥95% recorded estimate',fraction(b.winning_eye_fills,b.winning_moves)],
+        ['Recorded passes',fraction(b.all_passes,b.all_moves)],['Mean / median moves',`${n(b.mean_moves)} / ${n(b.median_moves)}`]
+      ]});
+    }
     const retained=frontiers.filter(f=>Number(f.global_iteration)===c.x);
     if(retained.length)c.sections.push({title:'Oldest retained training source',rows:retained.map(f=>[`${f.board_size}×${f.board_size}`,`window ${f.target_family} r${f.target_iteration}`])});
   }
@@ -248,17 +261,79 @@ function setupHover(columns) {
     hoverCleanup.push(()=>{overlay.dom.removeEventListener('pointermove',move);overlay.dom.removeEventListener('pointerdown',move);overlay.dom.removeEventListener('pointerleave',leave);});
   }
 }
+function segmentLabelOverlap(a,b,rect) {
+  let first=0,last=1;
+  for(const [axis,min,max] of [[0,rect.x,rect.x+rect.width],[1,rect.y,rect.y+rect.height]]){
+    const delta=b[axis]-a[axis];
+    if(!delta){if(a[axis]<min||a[axis]>max)return 0;continue;}
+    const start=(min-a[axis])/delta,end=(max-a[axis])/delta;
+    first=Math.max(first,Math.min(start,end));last=Math.min(last,Math.max(start,end));
+    if(first>last)return 0;
+  }
+  return (last-first)*Math.hypot(b[0]-a[0],b[1]-a[1]);
+}
+function chartLabelCoverage(instance,rect) {
+  const model=instance.getModel(),grid=model.getComponent('grid').coordinateSystem.getRect();
+  const left=Math.max(grid.x,rect.x),top=Math.max(grid.y,rect.y);
+  rect={x:left,y:top,width:Math.min(grid.x+grid.width,rect.x+rect.width)-left,height:Math.min(grid.y+grid.height,rect.y+rect.height)-top};
+  if(rect.width<=0||rect.height<=0)return 0;
+  // Estimate covered area, not intersecting point count: dense sampling should
+  // not make the same line look more obstructive than a sparsely sampled one.
+  let coverage=0;
+  model.eachSeries(series=>{
+    const data=series.getData(),type=series.subType,xdim=data.mapDimension('x'),ydim=data.mapDimension('y');
+    let previous=null;
+    for(let i=0;i<data.count();i++){
+      if(type==='line'){
+        const value=[data.get(xdim,i),data.get(ydim,i)];
+        if(!value.every(Number.isFinite)){if(!series.get('connectNulls'))previous=null;continue;}
+        const point=instance.convertToPixel({seriesIndex:series.seriesIndex},value);
+        if(previous)coverage+=segmentLabelOverlap(previous,point,rect)*Number(series.get('lineStyle.width')??2)*Number(series.get('lineStyle.opacity')??1);
+        previous=point;
+        if(!series.get('showSymbol'))continue;
+      }
+      // Actual rendered bounds cover stacked bars, scatter symbols and custom
+      // rating-deviation lines without guessing their dimensions or encodings.
+      const graphic=data.getItemGraphicEl(i);
+      if(!graphic||graphic.ignore||graphic.invisible)continue;
+      const bounds=graphic.getBoundingRect().clone(),transform=graphic.getComputedTransform();
+      if(transform)bounds.applyTransform(transform);
+      coverage+=Math.max(0,Math.min(bounds.x+bounds.width,rect.x+rect.width)-Math.max(bounds.x,rect.x))*Math.max(0,Math.min(bounds.y+bounds.height,rect.y+rect.height)-Math.max(bounds.y,rect.y))*Number(graphic.style?.opacity??1);
+    }
+  });
+  return coverage;
+}
+function placeChartLabel(instance) {
+  const dom=instance.getDom(),label=dom.parentElement.querySelector('.rating-board,.iteration-label,.metric-label');
+  if(!label)return;
+  // Always retry the default corner after refresh/filter/resize, rather than
+  // leaving a label at the top because an earlier selection overlapped it.
+  label.classList.remove('label-top');
+  const origin=dom.getBoundingClientRect(),score=()=>{
+    const parts=label.children?.length?[...label.children]:[label];
+    return parts.reduce((total,part)=>{
+      const bounds=part.getBoundingClientRect();
+      return total+chartLabelCoverage(instance,{x:bounds.left-origin.left,y:bounds.top-origin.top,width:bounds.width,height:bounds.height});
+    },0);
+  };
+  const lower=score();
+  if(!lower)return;
+  label.classList.add('label-top');
+  label.classList.toggle('label-top',score()<lower);
+}
 function chart(id, series, options={}) {
   const dom=$(id); dom.classList.remove('empty');
   if(!series.some(s=>s.data?.some(d=>d!=null && (Array.isArray(d)?d[1]!=null:true)))) { dom.textContent='No recorded data for this selection';dom.classList.add('empty');return; }
+  const items=new Map();
   for(const [index,s] of series.entries()){
     const color=s.itemStyle?.color||s.lineStyle?.color||seriesColors.get(s.name)||palette[index%palette.length];
     s.itemStyle={...s.itemStyle,color};
     if(s.type==='line')s.lineStyle={...s.lineStyle,color};
     seriesColors.set(s.name,color);
-    if(s.type!=='custom'&&s.data?.some(d=>d!=null&&(!Array.isArray(d)||d[1]!=null))&&!legendItems.has(s.name))legendItems.set(s.name,{color,shape:s.type==='bar'?'bar':s.symbol===star?'star':'line',dashed:s.lineStyle?.type==='dashed'});
+    const name=s.legendName||s.name;
+    if((s.type!=='custom'||s.legendName)&&s.data?.some(d=>d!=null&&(!Array.isArray(d)||d[1]!=null))&&!items.has(name))items.set(name,{color:s.legendColor||color,shape:s.type==='custom'?'deviation':s.type==='bar'?'bar':s.symbol===star?'star':'line',dashed:s.lineStyle?.type==='dashed'});
   }
-  const instance=echarts.init(dom,null,{renderer:'canvas'}); charts.push(instance);
+  const instance=echarts.init(dom,null,{renderer:'canvas'});instance.trainingLegend=items;charts.push(instance);
   const configuration={color:palette,backgroundColor:'transparent',animation:false,
     textStyle:{color:'#a2b1c6',fontFamily:'system-ui'},
     tooltip:{trigger:'axis',renderMode:'richText',confine:true},
@@ -274,11 +349,21 @@ function chart(id, series, options={}) {
 }
 const line = (name,data,extra={}) => ({name,type:'line',data,showSymbol:false,symbolSize:6,connectNulls:false,lineStyle:{width:2},...extra});
 function renderLegend() {
-  const list=$('legend');list.replaceChildren();list.hidden=!legendItems.size;
-  for(const [name,item] of legendItems){
-    const entry=element('span',null,list);entry.className='legend-item';entry.setAttribute('role','listitem');
-    const swatch=element('span',null,entry);swatch.className=`legend-swatch legend-${item.shape}${item.dashed?' legend-dashed':''}`;swatch.style.color=item.color;swatch.setAttribute('aria-hidden','true');
-    element('span',name,entry);
+  const selector='.rating-board,.iteration-label,.metric-label';
+  for(const caption of document.querySelectorAll(selector)){
+    caption.dataset.title??=caption.textContent;
+    caption.replaceChildren();caption.classList.add('chart-caption');caption.classList.remove('label-top');
+    element('span',caption.dataset.title,caption).className='chart-label-title';
+  }
+  for(const instance of charts){
+    const caption=instance.getDom().parentElement.querySelector(selector);
+    if(!caption)continue;
+    const marker=item=>['star','deviation'].includes(item.shape)?1:0;
+    for(const [name,item] of [...instance.trainingLegend].sort((a,b)=>marker(a[1])-marker(b[1]))){
+      const entry=element('span',null,caption);entry.className='legend-item';
+      const swatch=element('span',null,entry);swatch.className=`legend-swatch legend-${item.shape}${item.dashed?' legend-dashed':''}`;swatch.style.color=item.color;swatch.setAttribute('aria-hidden','true');
+      element('span',name,entry);
+    }
   }
 }
 function tooltip(p) {
@@ -319,18 +404,27 @@ function timingSeries(rows) {
   // so bars stack vertically while sharing the other panels' numeric x axis.
   return Object.entries(phases).map(([key,name])=>({name,type:'bar',stack:'time',barMaxWidth:16,dimensions:['minutes','iteration'],encode:{x:'iteration',y:'minutes'},data:rows.map(r=>({value:[Number(r[key])/60,Number(r.global_iteration)],itemStyle:{opacity:r.complete==='1'?1:.4,decal:r.estimated==='1'?{symbol:'rect',dashArrayX:[1,0],dashArrayY:[2,4],rotation:-Math.PI/4,color:'#0008'}:undefined}}))}));
 }
-function renderIterations(v,t,d,frontiers,families) {
-  const range=iterationRange([v,t,d]),plots=[];
+function renderIterations(v,t,d,frontiers,families,behavior=[]) {
+  const range=iterationRange([v,t,d,behavior]),plots=[];
   for(const id of ['games','positions']){
     const series=groupLines(v,id,'global_iteration',families);
     series.push({name:'Oldest training source',type:'scatter',symbol:star,symbolSize:14,clip:false,itemStyle:{color:'#f4d576'},data:frontierPoints(v,frontiers,id)});
     plots.push({id,series});
   }
+  const diagnostic=(r,key,multiplier=1)=>r.coverage_complete==='1'&&number(r[key])!=null?Number(r[key])*multiplier:null;
+  plots.push({id:'lengths',series:[
+    line('Mean game length',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'mean_moves'),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#e5edf8'}}),
+    line('Median game length',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'median_moves'),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#a2b1c6'},lineStyle:{type:'dashed',width:1}})
+  ]});
   plots.push({id:'timing',series:timingSeries(t),extra:{tooltip:{trigger:'axis',renderMode:'richText',formatter:p=>{
     if(!p.length)return '';const r=t[p[0].dataIndex];
     return `${r.family} r${r.iteration} · ${r.estimated==='1'?'estimated':'measured'}${r.complete==='1'?'':' · partial'}\n`+p.map(s=>`${s.seriesName}: ${fmt(s.value[0])} min`).join('\n');
   }}}});
   plots.push({id:'speed',series:[line('Measured',t.map(r=>[Number(r.global_iteration),r.estimated==='0'?number(r.moves_per_second):null,`${r.family} r${r.iteration}`])),line('Historical estimate',t.map(r=>[Number(r.global_iteration),r.estimated==='1'?number(r.moves_per_second):null,`${r.family} r${r.iteration}`]),{lineStyle:{type:'dashed',width:2}})]});
+  plots.push({id:'eyes',series:[
+    line('Eye fills · ≤5% estimate',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'losing_eye_rate',100),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#ef91ad'}}),
+    line('Eye fills · ≥95% estimate',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'winning_eye_rate',100),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#79c3ef'}})
+  ],extra:{yAxis:{max:v=>Math.max(1,Math.min(100,Math.ceil(v.max*1.15)))}}});
   plots.push({id:'draws',series:[line('Natural draws',d.map(r=>[Number(r.global_iteration),Number(r.draws)/Number(r.games)*100,`${r.family} r${r.iteration} · ${r.draws}/${r.games}`])),line('Truncated / unknown',d.map(r=>[Number(r.global_iteration),Number(r.truncated)/Number(r.games)*100,`${r.family} r${r.iteration} · ${r.truncated}/${r.games}`]),{lineStyle:{type:'dashed',width:1}})],extra:{yAxis:{max:v=>Math.max(1,Math.min(100,Math.ceil(v.max*1.2)))}}});
   const active=plots.filter(p=>p.series.some(s=>s.data?.some(d=>d!=null&&(Array.isArray(d)?d[1]!=null:true))));
   for(const plot of plots){
@@ -415,9 +509,9 @@ function renderRatings(size,ratings,catalog,current,families,maximum,last,minimu
     const data=points.map(p=>[p.x,Number(p.r.rating),label(p)]);
     ratingSeries.push(line(name,data,{showSymbol:true,itemStyle:{color},lineStyle:{color,width:2}}));
     // The single page legend describes these symbols without interactive toggles.
-    ratingSeries.push({name,type:'scatter',symbol:star,symbolSize:16,itemStyle:{color,borderColor:'#e5edf8',borderWidth:1},
+    ratingSeries.push({name,type:'scatter',legendName:'Champion',legendColor:'#e5edf8',symbol:star,symbolSize:16,itemStyle:{color,borderColor:'#e5edf8',borderWidth:1},
       data:points.filter(p=>l.history.includes(p.r.network)).map(p=>[p.x,Number(p.r.rating),label(p)])});
-    ratingSeries.push(line(name,points.map(p=>[p.x,Number(p.r.rating),p.r.network]),{type:'custom',silent:true,itemStyle:{color},tooltip:{show:false},renderItem:(params,api)=>{
+    ratingSeries.push(line(name,points.map(p=>[p.x,Number(p.r.rating),p.r.network]),{type:'custom',legendName:'Rating deviation',legendColor:'#a2b1c6',silent:true,itemStyle:{color},tooltip:{show:false},renderItem:(params,api)=>{
       const p=points[params.dataIndex],x=api.coord([p.x,Number(p.r.rating)]),lo=api.coord([p.x,Number(p.r.rating)-Number(p.r.deviation)]),hi=api.coord([p.x,Number(p.r.rating)+Number(p.r.deviation)]);
       return {type:'line',shape:{x1:x[0],x2:x[0],y1:lo[1],y2:hi[1]},style:{stroke:color,opacity:.4}};
     }}));
@@ -426,8 +520,6 @@ function renderRatings(size,ratings,catalog,current,families,maximum,last,minimu
   if(missingPositions)element('p',`${missingPositions} checkpoint(s) omitted: cumulative generated positions unknown.`,card).className='note';
   const yRange=family?fittedRange(vertical):{min:[13,19].includes(Number(size))?1600:0};
   chart(dom.id,ratingSeries,{grid:{left:58,right:18,top:6,bottom:last?46:8},xAxis:{type:'value',name:last?'d · Cumulative generated positions':'',nameLocation:'middle',nameGap:28,min:minimum,max:maximum,minInterval:1,axisLabel:{show:last,formatter:v=>fmt(v),hideOverlap:true},axisTick:{show:last},axisLine:{show:last}},yAxis:{type:'value',...yRange,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}},tooltip:{trigger:'item',renderMode:'richText',formatter:p=>p.value[2]}});
-  if(ratingSeries.some(s=>s.type==='scatter'&&s.data.length))legendItems.set('Champion',{color:'#e5edf8',shape:'star'});
-  if(ratingSeries.some(s=>s.type==='custom'&&s.data.length))legendItems.set('Rating deviation',{color:'#a2b1c6',shape:'deviation'});
 }
 function renderChampions(catalog,tables) {
   $('champions-head').replaceChildren();$('champions').replaceChildren();
@@ -457,16 +549,16 @@ async function render() {
     const root='/artifacts/', base=selected?root+encodeURIComponent(selected)+'/':root;
     const files=current?.files||catalog.files;
     const sizes=ratingBoards(files);
-    const iterationFiles=['volume','timing','draws','window-frontiers'];
-    const [tables,volume,metrics,timing,draws,frontiers] = await Promise.all([
+    const iterationFiles=['volume','timing','draws','window-frontiers','behavior'];
+    const [tables,volume,metrics,timing,draws,frontiers,behavior] = await Promise.all([
       tab==='ratings'?Promise.all(sizes.map(async size=>[size,await csv(base+`networks${size}.csv`,files)])):Promise.resolve([]),
-      ...['volume','metrics','timing','draws','window-frontiers'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
-    const families=[...new Set([...volume,...metrics,...timing,...Object.values(current?.progress||{})].map(r=>r.family).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
+      ...['volume','metrics','timing','draws','window-frontiers','behavior'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
+    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
     if(!families.includes(family)||!selected)family='';
     setURL();updateBreadcrumbs();updateNavigation(catalog,families);
     const filtered=rows=>family?rows.filter(r=>r.family===family):rows;
-    const v=filtered(volume),m=filtered(metrics),t=filtered(timing),d=filtered(draws);
-    clearHover();legendItems.clear();seriesColors.clear();
+    const v=filtered(volume),m=filtered(metrics),t=filtered(timing),d=filtered(draws),b=filtered(behavior);
+    clearHover();seriesColors.clear();
     for(const c of charts)c.dispose();charts.length=0;
     for(const node of document.querySelectorAll('.loss-card,.rating-card'))node.remove();
     for(const node of document.querySelectorAll('.chart'))node.replaceChildren();
@@ -481,7 +573,7 @@ async function render() {
       for(const [index,[size,rows]] of visible.entries())renderRatings(size,rows,catalog,current,families,range.max,index===visible.length-1,range.min);
       if(!visible.length){const card=element('section',family?'No rated checkpoints for this family.':'No rating summaries yet.',$('ratings-panel'));card.className='card wide rating-card';}
     }
-    if(selected&&tab==='iterations')renderIterations(v,t,d,frontiers,families);
+    if(selected&&tab==='iterations')renderIterations(v,t,d,frontiers,families,b);
     if(selected&&tab==='metrics')renderMetrics(m);
     renderLegend();
     const sources=(tab==='ratings'?sizes.map(size=>`networks${size}.csv`):selected?(tab==='metrics'?['metrics.csv']:iterationFiles.map(name=>name+'.csv')):[]).filter(name=>files.includes(name));
@@ -491,13 +583,13 @@ async function render() {
     $('status').textContent=`Read ${new Date().toLocaleTimeString()} · ${selected?'lineage-wide CSVs':'shared rating summaries'}`;
     // Later panels/downloads can introduce the page scrollbar after the first
     // chart was sized. Re-measure the completed layout before linking columns.
-    for(const c of charts)c.resize();
-    setupHover(tab==='ratings'?ratingColumns(tables,catalog,selected,family):tab==='iterations'?iterationColumns(v,t,d,frontiers):metricColumns(m));
+    for(const c of charts){c.resize();placeChartLabel(c);}
+    setupHover(tab==='ratings'?ratingColumns(tables,catalog,selected,family):tab==='iterations'?iterationColumns(v,t,d,frontiers,b):metricColumns(m));
   } catch(error){$('status').textContent=`Could not load overview: ${error.message}`;console.error(error);}
   finally{loading=false;$('refresh').disabled=false;}
 }
 $('refresh').onclick=render;
-window.addEventListener('resize',()=>{hideHover();charts.forEach(c=>c.resize());});
+window.addEventListener('resize',()=>{hideHover();charts.forEach(c=>{c.resize();placeChartLabel(c);});});
 window.addEventListener('scroll',()=>hideHover(),{passive:true});
 window.addEventListener('keydown',event=>{if(event.key==='Escape')hideHover();});
 setInterval(()=>{if(!document.hidden)render();},60000);updateBreadcrumbs();render();

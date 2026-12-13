@@ -6,7 +6,7 @@ python = "3.13.5"
 description = "Fetch Rust dependencies and install the Python environment"
 run = [
   "cargo fetch",
-  "cargo build --locked --release --bin features",
+  "cargo build --locked --release --bin features --bin behavior-audit",
   "python -m venv .venv",
   '.venv/bin/python -m pip install torch==2.7.1 --index-url "${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu118}"',
   ".venv/bin/python -m pip install -e '.[dev,inference,plot]'",
@@ -47,7 +47,7 @@ run = ".venv/bin/python -m continugo_train.train"
 
 [tasks.build-loop]
 description = "Build native self-play and authoritative feature binaries"
-run = "cargo build --locked --release --bin continugo-train --bin features"
+run = "cargo build --locked --release --bin continugo-train --bin features --bin behavior-audit"
 
 [tasks.loop]
 description = "Restartable neural self-play, training/validation windows, warm-start and export loop"
@@ -61,6 +61,15 @@ run = ".venv/bin/python -m continugo_train.plot_metrics"
 [tasks.plot-timing]
 description = "Plot per-iteration self-play, training, arena and overhead timings"
 run = ".venv/bin/python -m continugo_train.plot_timing"
+
+[tasks.build-behavior]
+description = "Build CPU-only recorded small-eye/length auditor"
+run = "cargo build --locked --release --bin behavior-audit"
+
+[tasks.behavior-data]
+description = "Backfill lineage behavior.csv from authoritative self-play games (no inference)"
+depends = ["build-behavior"]
+run = ".venv/bin/python -m continugo_train.training_behavior"
 
 [tasks.plot-ratings]
 description = "Plot connected champions per lineage against cumulative generated positions"

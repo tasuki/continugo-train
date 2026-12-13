@@ -1063,6 +1063,9 @@ class LoopRunner:
             from .training_data import update as update_csv
 
             update_csv(self.root, state=self.state)
+            from .training_behavior import update as update_behavior
+
+            update_behavior(self.root, state=self.state)
 
     def finish_iteration(self, iteration):
         number = iteration["number"]
@@ -1070,6 +1073,9 @@ class LoopRunner:
         parent = load_training(self.check(iteration["parent_checkpoint"]))
         with timing.measure(journal, "selfplay"):
             self.selfplay(iteration)
+        from .training_behavior import update as update_behavior
+
+        update_behavior(self.root, state=self.state)
         plot_metrics.update(self.root)
         with timing.measure(journal, "window"):
             options = self.replay(iteration, parent)
