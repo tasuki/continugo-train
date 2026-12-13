@@ -402,7 +402,11 @@ def verify_export(directory, checkpoint, saved):
         "epoch": saved["epoch"],
         "network_name": network_name(saved),
         "progress": checkpoint_progress(saved),
-        "config": saved["config"],
+        "config": {
+            k: v
+            for k, v in saved["config"].items()
+            if k not in {"top_cells", "exploration_cells"}
+        },
         "feature_spec": saved["feature_spec"],
         **(
             {"outcome_semantics": saved["outcome_semantics"]}
