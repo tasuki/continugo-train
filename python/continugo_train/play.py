@@ -8,7 +8,7 @@ import threading
 from contextlib import ExitStack
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .evaluation import EvaluationConfig
 from .runtime import inference_environment
@@ -58,6 +58,30 @@ class Handler(SimpleHTTPRequestHandler):
             from .training_data import manifest
 
             self.respond(manifest(Path(self.directory)))
+        elif route == "/api/champion-wins":
+            from .champion_wins import dashboard_data
+
+            query = parse_qs(urlsplit(self.path).query)
+            self.respond(dashboard_data(
+                Path(self.directory) / "artifacts",
+                family=query.get("family", [""])[0],
+                lineage=query.get("lineage", [""])[0],
+            ))
+        elif route == "/api/empty-board":
+            path = Path(self.directory) / "artifacts/empty-board/data.json"
+            if not path.exists():
+                self.respond({"lineages": {}})
+            else:
+                data = json.loads(path.read_text())
+                self.respond({
+                    "global_max": data.get("global_max"),
+                    "lineages": {
+                        lineage: [{key: row[key] for key in
+                                   ("id", "board_size", "pass", "shared_src")}
+                                  for row in rows]
+                        for lineage, rows in data["lineages"].items()
+                    },
+                })
         elif route == "/api/bot":
             self.respond(
                 {

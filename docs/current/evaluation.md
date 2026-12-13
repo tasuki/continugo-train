@@ -289,10 +289,11 @@ Both lineage-local SGFs and shared `artifacts/sgfs/` games are included.
 These are raw SGF counts, not fitted ratings or win percentages. Different komi
 or runtime settings are not separated in this table.
 
-`artifacts/champion-wins.html` is an ignored, self-contained offline view generated
-with the CSV. Open it directly in a browser: the diagonal is black, headers stay
-visible while scrolling, and hovering or keyboard-focusing a cell highlights its
-mirror and shows both champions' win counts. Cells display row wins divided by
+The [training dashboard](training-overview.md) displays native head-to-head tables
+for 9×9, 13×13 and 19×19, computed directly from rated SGFs. The standalone
+`artifacts/champion-wins.html` is no longer generated. Broader views show champions;
+a single-family selection shows all its rated networks. Hovering or keyboard-focusing
+a cell highlights its row/column headers and mirror and shows both networks' win counts. Cells display row wins divided by
 both champions' combined wins (decisive games only), coloured pink–neutral–green
 with 50% neutral. Draws and unfinished games are excluded; no decisive games
 means a dash, not an invented percentage. The CSV retains raw win counts.

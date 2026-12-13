@@ -78,12 +78,122 @@ assert.deepEqual(choices.families.items.map(c=>c.href),[
   '/training?lineage=20261122&family=cg14&tab=metrics'
 ]);
 assert.equal(choices.tabs.current,'metrics');
-assert.deepEqual(choices.tabs.items.map(c=>c.label),['Ratings','Iterations','Metrics']);
+assert.deepEqual(choices.tabs.items.map(c=>c.label),['Ratings','Iterations','Metrics','Empty-board policies','Policy & value']);
 assert.deepEqual(choices.tabs.items.map(c=>c.href),[
   '/training?lineage=20261122&family=cg14',
   '/training?lineage=20261122&family=cg14&tab=iterations',
-  '/training?lineage=20261122&family=cg14&tab=metrics'
+  '/training?lineage=20261122&family=cg14&tab=metrics',
+  '/training?lineage=20261122&family=cg14&tab=policies',
+  '/training?lineage=20261122&family=cg14&tab=policy-value'
 ]);
+"""
+        self.run_js(script)
+
+    def test_champion_wins_selection(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += r"const net = name => /^(.*)-r(\d+)$/.exec(name);" + "\n"
+        script += self.functions("championWinIndices", "championMatchup")
+        script += """
+const data={names:['random','cg1-r0001','cg10-r0001','cg2-r0001'],wins:[
+ ['','0','',''],['0','','2',''],['','3','',''],['','','','']
+],games:{}};
+const catalog={lineages:[{id:'A',history:['random','cg1-r0001','cg10-r0001']},{id:'B',history:['random','cg2-r0001']}]};
+const names=(lineage,family)=>championWinIndices(data,catalog,lineage,family).map(r=>r.name);
+assert.deepEqual(names('A','cg1'),['random','cg1-r0001']); // Draw-only matchup counts.
+assert.deepEqual(names('A','cg10'),['cg10-r0001']);
+assert.deepEqual(names('B',''),['cg2-r0001']);
+assert.deepEqual(names('',''),data.names);
+assert.deepEqual(names('A','cg2'),['cg2-r0001']); // Family-mode data is scoped by the API, not promotion history.
+assert.equal(championMatchup(data,1,2).fraction,0.4);
+assert.equal(championMatchup(data,0,1).fraction,null);
+assert.equal(championMatchup(data,0,2).fraction,null);
+data.wins[0][1]='';data.wins[1][0]='';
+assert.deepEqual(names('A','cg1'),['cg1-r0001']);
+data.games['0:1']=[{name:'unfinished'}];
+assert.deepEqual(names('A','cg1'),['random','cg1-r0001']);
+"""
+        self.run_js(script)
+
+    def test_native_champion_wins_game_links(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += r"const net = name => /^(.*)-r(\d+)$/.exec(name);" + "\n"
+        script += self.functions("championWinIndices", "championMatchup", "championWinColor", "renderChampionWinTable")
+        script += """
+const nodes=[];
+function element(tag,text,parent){
+ const classes=new Set();
+ const node={tag,textContent:text,children:[],style:{},classList:{add(...items){items.forEach(x=>classes.add(x));},remove(...items){items.forEach(x=>classes.delete(x));},contains(x){return classes.has(x);}},
+  append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
+  setAttribute(){},focus(){},scrollIntoView(){}};
+ nodes.push(node);if(parent)parent.append(node);return node;
+}
+function link(text,href,parent){const node=element('a',text,parent);node.href=href;return node;}
+const panel=element('section'),$=()=>panel,tab='ratings',selected='A',family='cg1';
+const catalog={lineages:[{id:'A',history:['cg1-r0001']}]};
+const data={size:13,names:['random','cg1-r0001'],wins:[['','1'],['2','']],
+ games:{'0:1':[{sgf:'A/sgfs/game.sgf',nn:'A/sgfs/game.nn.html',name:'game.sgf',path:'artifacts/A/sgfs/game.sgf'}]}
+};
+renderChampionWinTable(data,catalog,panel);
+assert.ok(nodes.some(n=>n.textContent==='13×13 · Network head-to-head wins'));
+assert.equal(nodes.some(n=>n.tag==='iframe'),false);
+const cell=nodes.find(n=>n.tag==='td'&&n.onclick);assert.ok(cell);
+cell.onpointerenter();
+assert.ok(cell.classList.contains('selected'));
+assert.equal(nodes.filter(n=>n.classList.contains('mirror')).length,1);
+assert.equal(nodes.filter(n=>n.classList.contains('axis')).length,2);
+const reverse=nodes.find(n=>n.classList.contains('mirror'));reverse.onfocus();
+assert.ok(reverse.classList.contains('selected'));
+assert.ok(cell.classList.contains('mirror'));
+cell.onclick();
+assert.ok(cell.classList.contains('chosen'));
+assert.deepEqual(nodes.filter(n=>n.tag==='a').map(n=>n.href),['/artifacts/A/sgfs/game.sgf','/artifacts/A/sgfs/game.nn.html']);
+assert.ok(nodes.some(n=>n.textContent==='random vs cg1-r0001'));
+assert.equal(nodes.find(n=>n.tag==='a').target,'_blank');
+"""
+        self.run_js(script)
+
+    def test_policy_value_filtering(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("policyValueModels")
+        script += """
+const models=['cg1-r0001','cg10-r0001','B/cg1-r0001','pending'];
+const records={
+ 'cg1-r0001':{9:{checkpoint:'artifacts/A/models/cg1/r0001/checkpoint.pt'}},
+ 'cg10-r0001':{19:{checkpoint:'artifacts/A/models/cg10/r0001/checkpoint.pt'}},
+ 'B/cg1-r0001':{9:{checkpoint:'artifacts/B/models/cg1/r0001/checkpoint.pt'}},pending:{}
+};
+assert.deepEqual(policyValueModels(models,records,'',''),models);
+assert.deepEqual(policyValueModels(models,records,'A',''),models.slice(0,2));
+assert.deepEqual(policyValueModels(models,records,'A','cg1'),['cg1-r0001']);
+assert.deepEqual(policyValueModels(models,records,'B','cg1'),['B/cg1-r0001']);
+assert.deepEqual(policyValueModels(models,records,'','cg1'),['cg1-r0001','B/cg1-r0001']);
+assert.deepEqual(policyValueModels(models,records,'missing',''),[]);
+"""
+        self.run_js(script)
+
+    def test_policy_legend_colors(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("policyLegendColors")
+        script += """
+const colors=policyLegendColors(512);
+assert.equal(colors.length,512);
+assert.deepEqual(colors[0],[30,25,55,255]);
+assert.deepEqual(colors[511],[250,205,95,255]);
+const scaled=Math.log1p(256/511*1000)/Math.log(1001);
+assert.deepEqual(colors[256],[Math.floor(30+220*scaled),Math.floor(25+180*scaled),Math.floor(55+40*scaled),255]);
+"""
+        self.run_js(script)
+
+    def test_policy_filtering(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += r"const net = name => /^(.*)-r(\d+)$/.exec(name);" + "\n"
+        script += self.functions("policyRows")
+        script += """
+const data={lineages:{A:[{id:'cg1-r0001'},{id:'cg2-r0001'}],B:[{id:'cg3-r0001'}]}};
+assert.equal(policyRows(data,'','').length,2);
+assert.deepEqual(policyRows(data,'A','cg2'),[['A',[{id:'cg2-r0001'}]]]);
+assert.deepEqual(policyRows(data,'A','cg3'),[]);
+assert.deepEqual(policyRows({},'',''),[]);
 """
         self.run_js(script)
 

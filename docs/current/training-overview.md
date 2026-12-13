@@ -16,10 +16,29 @@ Do not expose it to an untrusted network.
 
 - **Ratings** (the default, `/training`): current lineage champions and separate
   rating graphs for **every available board size**. No board-size switcher.
+  Below the plots, native champion head-to-head wins tables for **9×9, 13×13
+  and 19×19** read champion registries and rated SGF headers/paths via
+  `/api/champion-wins`. Only champion-history networks with recorded games on
+  that board appear; wins and game links never pool board sizes.
+  Both axes follow the lineage/family picker. Selecting one family includes
+  **all its rated networks**, not just champions; broader views stay champions-only.
+  Random is included only when a visible network has a recorded matchup against
+  it on that board (including draws).
+  Click a matchup to list its SGF and NN-report links. The standalone
+  `champion-wins.html` is not used by the dashboard.
 - **Iterations** (`?lineage=20261122&tab=iterations`): generated volume, exact
   training-window frontiers, small-eye-fill rates, game lengths, stacked timing,
   moves/s and outcomes.
 - **Metrics** (`?lineage=20261122&tab=metrics`): five train/validation loss curves.
+- **Empty-board policies** (`?tab=policies`): retained policy snapshots with a
+  shared log-intensity scale, six boards per row (three on narrow screens).
+  Uses the existing `artifacts/empty-board/data.json` images; no inference runs
+  when viewing. Supports all lineages or a single lineage/family.
+- **Policy & value** (`?tab=policy-value`): the published
+  `artifacts/empty-board/policy-value.html` viewer, including all six board sizes,
+  policy/value/score maps and legends. Buttons and Left/Right arrow keys switch
+  only among networks in the selected lineage/family. Refresh preserves the
+  current network when it is still available.
 - Add `&family=cg14` to focus any tab on one family. From the global Iterations or
   Metrics tab, choose a lineage to view its data; unrelated lineages are not pooled.
 

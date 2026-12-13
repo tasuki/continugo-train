@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from continugo_train.champion_wins import root_result, update
+from continugo_train.champion_wins import dashboard_data, root_result, update
 
 
 class ChampionWinsTests(unittest.TestCase):
@@ -28,6 +28,7 @@ class ChampionWinsTests(unittest.TestCase):
                 path.write_text('(;C[fake RE[B+999\\] here]'
                                 + (f"RE[{result}]" if result else "") + ';B[])')
             output = update(root)
+            self.assertFalse(output.with_suffix(".html").exists())
             with output.open() as stream:
                 reader = csv.DictReader(stream)
                 rows = list(reader)
@@ -60,6 +61,60 @@ class ChampionWinsTests(unittest.TestCase):
                 rows = list(csv.DictReader(stream))
             self.assertEqual(rows[1]["b"], "0")
             self.assertEqual(rows[1]["c"], "0")
+
+    def test_dashboard_splits_board_sizes_and_excludes_non_champions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "artifacts"
+            store = root / "lineage"
+            (store / "sgfs/day").mkdir(parents=True)
+            (store / "champions.json").write_text(json.dumps({
+                "history": [{"model": n} for n in ["random", "a", "b", "unused"]],
+            }))
+            for seed, (size, black, white, result) in enumerate([
+                (9, "a", "b", "B+1"), (13, "a", "b", "W+2"),
+                (19, "a", "random", "0"), (19, "a", "rejected", "B+1"),
+                (13, "a", "b", None),
+            ]):
+                path = store / "sgfs/day" / f"{black}-vs-{white}-seed{seed}.sgf"
+                path.write_text(f"(;SZ[{size}]" + (f"RE[{result}]" if result else "") + ";B[])")
+                if seed == 1:
+                    path.with_suffix(".nn.html").write_text("report")
+            boards = dashboard_data(root)["boards"]
+            self.assertEqual([b["size"] for b in boards], [9, 13, 19])
+            self.assertEqual(boards[0]["names"], ["a", "b"])
+            self.assertEqual(boards[0]["wins"], [["", "1"], ["0", ""]])
+            self.assertEqual(boards[1]["wins"], [["", "0"], ["1", ""]])
+            self.assertEqual(len(boards[1]["games"]["0:1"]), 2)
+            self.assertTrue(boards[1]["games"]["0:1"][0]["nn"].endswith(".nn.html"))
+            self.assertEqual(boards[2]["names"], ["random", "a"])
+            self.assertEqual(boards[2]["wins"], [["", "0"], ["0", ""]])
+            for board in boards:
+                self.assertNotIn("rejected", board["names"])
+                self.assertNotIn("unused", board["names"])
+
+    def test_family_dashboard_includes_non_champions_only_in_selected_family(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for lineage in ("A", "B"):
+                store = root / lineage
+                (store / "sgfs/13/day").mkdir(parents=True)
+                (store / "champions.json").write_text(json.dumps({
+                    "history": [{"model": "cg1-r0001" if lineage == "A" else "cg2-r0001"}],
+                }))
+            for lineage, black, white in [
+                ("A", "cg1-r0001", "cg1-r0002"),
+                ("A", "cg1-r0002", "random"),
+                ("A", "cg10-r0001", "random"),
+                ("B", "cg1-r0003", "random"),
+            ]:
+                (root / lineage / f"sgfs/13/day/{black}-vs-{white}-seed1.sgf").write_text(
+                    "(;SZ[13]RE[B+1];B[])"
+                )
+            self.assertEqual(dashboard_data(root)["boards"][1]["names"], [])
+            board = dashboard_data(root, family="cg1", lineage="A")["boards"][1]
+            self.assertEqual(board["names"], ["random", "cg1-r0001", "cg1-r0002"])
+            self.assertEqual(board["wins"][1][2], "1")
+            self.assertEqual(len(board["games"]), 2)
 
     def test_invalid_result_does_not_replace_csv(self):
         with tempfile.TemporaryDirectory() as temporary:

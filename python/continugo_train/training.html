@@ -29,6 +29,10 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .empty { display:grid; place-items:center; color:var(--muted) } [hidden] { display:none!important }
 .chart { position:relative } .hover-column { position:absolute; z-index:3; pointer-events:none; background:rgba(125,211,199,0.10) } .hover-column-line { position:absolute; top:0; bottom:0; width:1px; background:rgba(125,211,199,0.65) }
 .hover-tooltip { position:fixed; z-index:100; width:min(430px,calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto; pointer-events:none; padding:12px 14px; border:1px solid #536a80; border-radius:8px; background:rgba(16,23,34,0.97); box-shadow:0 6px 30px #0008; font-size:12px; line-height:1.4; font-variant-numeric:tabular-nums } .hover-title { font-size:14px; font-weight:600; overflow-wrap:anywhere } .hover-subtitle { color:var(--muted); margin:3px 0 8px } .hover-section { margin-top:8px; padding-top:7px; border-top:1px solid var(--line) } .hover-section-title { font-weight:600; margin-bottom:4px; overflow-wrap:anywhere } .hover-rows { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,1.3fr); gap:2px 12px } .hover-key { color:var(--muted) } .hover-value { text-align:right; overflow-wrap:anywhere }
+.champion-win-legend { display:flex; align-items:center; gap:10px; margin:12px 0; color:var(--muted); font-size:12px } .champion-win-scale { width:260px; max-width:35%; height:14px; background:linear-gradient(to right,#8e0152,#de77ae,#f7f7f7,#7fbc41,#276419) } .champion-wins { width:auto; table-layout:fixed; border-collapse:separate; border-spacing:0 } .champion-wins th,.champion-wins td { width:100px; min-width:100px; max-width:100px; overflow:hidden; text-overflow:ellipsis } .champion-wins th,.champion-wins td { padding:12px; text-align:center; white-space:nowrap; border:1px solid var(--line) } .champion-wins th { background:var(--card); color:var(--text); font-weight:600 } .champion-wins td.no-match { color:#657185 } .champion-wins th.axis { background:#3b4c60; color:#fff } .champion-wins td.selected { outline:3px solid #80c7ff; outline-offset:-4px } .champion-wins .lineage-column { border-left:3px solid #9aa7b9 } .champion-wins .lineage-row > * { border-top:3px solid #9aa7b9 } .champion-wins tbody th { position:sticky; left:0; text-align:left } .champion-wins td { cursor:pointer } .champion-wins .diagonal { background:#000; cursor:default } .champion-wins .chosen { box-shadow:inset 0 0 0 2px #fff } .champion-wins .mirror { outline:3px solid #ffd080; outline-offset:-4px } .champion-wins td:focus-visible { outline:3px solid white; outline-offset:-4px } #champion-wins-panel section { margin-top:24px } #champion-wins-panel li { margin:10px 0 } .game-path { display:block; font-size:12px; color:var(--muted); overflow-wrap:anywhere }
+.policy-legend { width:400px; max-width:100%; margin:12px 0 24px; font-size:12px; color:var(--muted) } .policy-legend canvas { display:block; width:100%; height:16px } .policy-legend-ticks { display:flex; justify-content:space-between }
+.policy-sheet { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; margin:12px 0 24px } .policy-sheet figure { margin:0; background:var(--card); padding:8px; border-radius:6px } .policy-sheet img { display:block; width:100%; image-rendering:pixelated } .policy-sheet figcaption { font-size:10px; overflow-wrap:anywhere; margin-top:5px } .policy-sheet small { color:var(--muted) }
+@media(max-width:750px) { .policy-sheet { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 footer { margin-top:24px; font-size:12px; color:var(--muted) }
 @media(max-width:850px) { .grid { grid-template-columns:1fr } header,main { padding:20px } .chart { height:320px } #status { margin-left:0 } }
 </style>
@@ -48,6 +52,7 @@ footer { margin-top:24px; font-size:12px; color:var(--muted) }
 <div id="ratings-panel" class="grid">
 <section class="card wide" id="champions-card"><h2>Lineage champions</h2><p class="note">Current champions across independent board-specific fits. ± is the reported rating deviation, not a confidence interval; — means not rated.</p><div class="scroll"><table><thead id="champions-head"></thead><tbody id="champions"></tbody></table></div></section>
 </div>
+<section id="champion-wins-panel" class="card" style="margin-top:20px" hidden></section>
 <div id="iterations-panel" class="grid" hidden>
 <section class="card wide iteration-card"><div id="games" class="chart"></div><span class="iteration-label">Games</span></section>
 <section class="card wide iteration-card"><div id="positions" class="chart"></div><span class="iteration-label">Positions</span></section>
@@ -59,6 +64,8 @@ footer { margin-top:24px; font-size:12px; color:var(--muted) }
 </div>
 <div id="metrics-panel" class="grid" hidden>
 </div>
+<div id="policies-panel" hidden></div>
+<div id="policy-value-panel" hidden></div>
 <div class="downloads" id="downloads"></div>
 <footer>Hover for details · updates every 60 seconds. Data is read-only; viewing never starts training or rating games.</footer>
 </main>
@@ -72,7 +79,7 @@ const hoverCleanup=[];
 let hideHover=()=>{};
 const params = new URLSearchParams(location.search);
 let selected = params.get('lineage') || '', family = params.get('family') || '';
-const tab = ['ratings','iterations','metrics'].includes(params.get('tab')) ? params.get('tab') : 'ratings';
+const tab = ['ratings','iterations','metrics','policies','policy-value'].includes(params.get('tab')) ? params.get('tab') : 'ratings';
 let loading = false;
 const natural = (a,b) => a.localeCompare(b,undefined,{numeric:true});
 const number = v => v === '' || v == null ? null : Number(v);
@@ -111,7 +118,7 @@ function choiceLinks(id, choices, current) {
 function updateNavigation(catalog, families) {
   choiceLinks('lineages',[{label:'All lineages',value:'',href:trainingURL('','',tab)},...catalog.lineages.map(l=>({label:l.id,value:l.id,href:trainingURL(l.id,'',tab)}))],selected);
   choiceLinks('families',[{label:'All families',value:'',href:trainingURL(selected,'',tab)},...families.map(f=>({label:f,value:f,href:trainingURL(selected,f,tab)}))],family);
-  choiceLinks('tabs',[['ratings','Ratings'],['iterations','Iterations'],['metrics','Metrics']].map(([value,label])=>({label,value,href:trainingURL(selected,family,value)})),tab);
+  choiceLinks('tabs',[['ratings','Ratings'],['iterations','Iterations'],['metrics','Metrics'],['policies','Empty-board policies'],['policy-value','Policy & value']].map(([value,label])=>({label,value,href:trainingURL(selected,family,value)})),tab);
 }
 function parseCSV(text) {
   // Quoted fields, escaped quotes and embedded newlines; ignore an unfinished live tail.
@@ -534,6 +541,195 @@ function renderChampions(catalog,tables) {
     }
   }
 }
+function championWinIndices(data,catalog,lineage,family) {
+  const history=new Set(catalog.lineages.find(l=>l.id===lineage)?.history||[]);
+  const visible=data.names.map((name,i)=>({name,i})).filter(({name})=>
+    name!=='random'&&(!lineage||family||history.has(name))&&(!family||net(name)?.[1]===family));
+  const random=data.names.indexOf('random');
+  if(random>=0&&visible.some(({i})=>{
+    const a=data.wins[random]?.[i],b=data.wins[i]?.[random];
+    return (a!=null&&a!=='')||(b!=null&&b!=='')||data.games?.[`${Math.min(random,i)}:${Math.max(random,i)}`]?.length;
+  }))visible.push({name:'random',i:random});
+  return visible.sort((a,b)=>a.i-b.i);
+}
+function championMatchup(data,r,c) {
+  const a=data.wins[r]?.[c],b=data.wins[c]?.[r];
+  const total=a!==''&&b!==''&&a!=null&&b!=null?Number(a)+Number(b):0;
+  return {a,b,total,fraction:total?Number(a)/total:null};
+}
+function championWinColor(fraction) {
+  const palette=[[142,1,82],[222,119,174],[247,247,247],[127,188,65],[39,100,25]];
+  const position=fraction*4,index=Math.min(Math.floor(position),3),weight=position-index;
+  const rgb=palette[index].map((a,i)=>Math.round(a+(palette[index+1][i]-a)*weight));
+  return {background:`rgb(${rgb.join(',')})`,color:rgb.reduce((sum,c,i)=>sum+c*[0.2126,0.7152,0.0722][i],0)>140?'#111':'#fff'};
+}
+async function renderChampionWins(catalog) {
+  const panel=$('champion-wins-panel');panel.hidden=tab!=='ratings';
+  if(tab!=='ratings')return;
+  panel.replaceChildren();
+  try {
+    const query=new URLSearchParams();
+    if(family){query.set('family',family);if(selected)query.set('lineage',selected);}
+    const response=await fetch('/api/champion-wins'+(query.size?'?'+query:''),{cache:'no-store'});
+    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    const data=await response.json();
+    for(const board of data.boards){
+      const section=element('section',null,panel);
+      renderChampionWinTable(board,catalog,section);
+    }
+  } catch(error){element('p',`Could not load champion wins: ${error.message}`,panel);}
+}
+function renderChampionWinTable(data,catalog,panel) {
+    const visible=championWinIndices(data,catalog,selected,family);
+    element('h2',`${data.size}×${data.size} · ${family?'Network':'Champion'} head-to-head wins`,panel);
+    if(!visible.length){element('p','No matchups for this selection yet.',panel);return;}
+    const legend=element('div',null,panel);legend.className='champion-win-legend';
+    element('span','0% · losses',legend);element('span',null,legend).className='champion-win-scale';element('span','100% · wins (50% neutral)',legend);
+    const detail=element('p','Hover or focus a matchup. Click to list its games.',panel);detail.setAttribute('role','status');
+    const scroll=element('div',null,panel);scroll.className='scroll';
+    const table=element('table',null,scroll);table.className='champion-wins';table.style.width=`${(visible.length+1)*100}px`;table.setAttribute('aria-label',`${data.size}×${data.size} champion head-to-head wins`);
+    const header=element('tr',null,element('thead',null,table));element('th','Opponent →',header);
+    const shortName=name=>name.replace(/-r(\d+)$/,(_,round)=>'-r'+Number(round));
+    const lineageOf=new Map([['random','random']]);
+    for(const lineage of catalog.lineages)for(const name of lineage.history||[])if(name!=='random')lineageOf.set(name,lineage.id);
+    const boundaries=new Set(visible.filter(({name},i)=>i>0&&lineageOf.has(name)&&lineageOf.has(visible[i-1].name)&&lineageOf.get(name)!==lineageOf.get(visible[i-1].name)).map(({i})=>i));
+    const columnHeaders=new Map(),rowHeaders=new Map();
+    for(const {name,i} of visible){const th=element('th',shortName(name),header);th.scope='col';th.title=name;columnHeaders.set(i,th);if(boundaries.has(i))th.className='lineage-column';}
+    const body=element('tbody',null,table),games=element('section',null,panel);
+    const heading=element('h2','Click a matchup to list its games',games);heading.tabIndex=-1;
+    const count=element('p',null,games),list=element('ol',null,games);
+    const cells=new Map(),focusHighlights=new Map(),hint=detail.textContent;
+    const clearHighlight=()=>{
+      for(const node of cells.values())node.classList.remove('selected','mirror');
+      for(const node of [...columnHeaders.values(),...rowHeaders.values()])node.classList.remove('axis');
+      detail.textContent=hint;
+    };
+    table.onpointerleave=()=>{clearHighlight();focusHighlights.get(document.activeElement)?.();};
+    table.onfocusout=event=>{if(!table.contains(event.relatedTarget))clearHighlight();};
+    for(const {name,i:r} of visible){
+      const row=element('tr',null,body),label=element('th',shortName(name),row);label.scope='row';label.title=name;
+      rowHeaders.set(r,label);
+      if(boundaries.has(r))row.className='lineage-row';
+      for(const {name:opponent,i:c} of visible){
+        const cell=element('td',null,row);cells.set(`${r}:${c}`,cell);
+        if(boundaries.has(c))cell.classList.add('lineage-column');
+        if(r===c){cell.classList.add('diagonal');cell.setAttribute('aria-label','Self matchup');cell.onpointerenter=clearHighlight;continue;}
+        const {a,b,total,fraction}=championMatchup(data,r,c);
+        cell.textContent=fraction==null?'—':(100*fraction).toFixed(1)+'%';cell.tabIndex=0;
+        if(fraction!=null)Object.assign(cell.style,championWinColor(fraction));
+        else cell.classList.add('no-match');
+        const label=`${name} wins: ${a||'—'} · ${opponent} wins: ${b||'—'}`+(total?` · row share ${cell.textContent} of ${total} decisive games`:' · no decisive games');
+        cell.title=label;cell.setAttribute('aria-label',label);
+        const show=()=>{
+          clearHighlight();detail.textContent=label;
+          cell.classList.add('selected');cells.get(`${c}:${r}`)?.classList.add('mirror');
+          rowHeaders.get(r)?.classList.add('axis');columnHeaders.get(c)?.classList.add('axis');
+        };
+        focusHighlights.set(cell,show);cell.onpointerenter=show;cell.onfocus=show;
+        const choose=()=>{
+          for(const node of cells.values())node.classList.remove('chosen');
+          cell.classList.add('chosen');show();
+          heading.textContent=`${name} vs ${opponent}`;list.replaceChildren();
+          const records=data.games[`${Math.min(r,c)}:${Math.max(r,c)}`]||[];
+          count.textContent=`${records.length} recorded games (both colours, including draws and unfinished games).`;
+          for(const game of records){
+            const item=element('li',null,list);
+            const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
+            gameLink(game.sgf,game.name);item.append(' · ');
+            if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
+            element('code',game.path,item).className='game-path';
+          }
+          heading.focus({preventScroll:true});games.scrollIntoView({behavior:'smooth',block:'start'});
+        };
+        cell.onclick=choose;cell.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();choose();}};
+      }
+    }
+}
+function policyValueModels(models,records,lineage,family) {
+  return models.filter(name=>{
+    const identity=name.split('/').pop();
+    if(family&&!identity.startsWith(family+'-r'))return false;
+    if(!lineage)return true;
+    return Object.values(records[name]||{}).some(r=>r.checkpoint?.startsWith(`artifacts/${lineage}/models/`));
+  });
+}
+let policyValueFrame=null;
+async function renderPolicyValue() {
+  const response=await fetch('/artifacts/empty-board/policy-value.html',{cache:'no-store'});
+  const panel=$('policy-value-panel');
+  if(response.status===404){panel.textContent='No policy/value report yet.';return;}
+  if(!response.ok)throw new Error(`Policy/value report: HTTP ${response.status}`);
+  const page=await response.text();
+  // Reuse the published viewer (including its legends and keyboard controls).
+  // Filter before it creates its selector or renders any networks.
+  const previous=policyValueFrame?.contentDocument?.getElementById('network')?.selectedOptions[0]?.textContent;
+  const selection=JSON.stringify([selected,family]).replaceAll('<','\\u003c');
+  const previousName=JSON.stringify(previous||'').replaceAll('<','\\u003c');
+  const filter=`
+const filtered=(${policyValueModels.toString()})(models,records,...${selection});
+models.splice(0,models.length,...filtered);
+const networkSelect=document.getElementById('network');
+networkSelect.replaceChildren(...models.map((name,i)=>{const option=document.createElement('option');option.value=i;option.textContent=name;return option;}));
+if(models.includes(${previousName}))networkSelect.value=models.indexOf(${previousName});
+if(!models.length){document.getElementById('title').textContent='No policy/value snapshots for this selection.';for(const id of ['previous','network','next'])document.getElementById(id).disabled=true;}
+`;
+  if(!page.includes('const selector='))throw new Error('Unsupported policy/value report format');
+  const filteredPage=page.replace('const selector=',filter+'const selector=')
+    .replace('function render(){','function render(){if(!models.length)return;')
+    .replace('function step(d){','function step(d){if(!models.length)return;');
+  const doc=new DOMParser().parseFromString(filteredPage,'text/html');
+  doc.querySelector('h1')?.remove();
+  doc.querySelector('a[href="policy-timeline.html"]')?.parentElement.remove();
+  const style=doc.createElement('style');style.textContent='body{margin:0;padding:0;max-width:none;background:#10151e}.scroll{overflow:visible}.grid{grid-template-columns:repeat(6,minmax(0,1fr))}';doc.head.append(style);
+  const frame=document.createElement('iframe');frame.title='Empty-board policy and one-ply values';
+  frame.style.cssText='width:100%;border:0;display:block;min-height:1000px';
+  frame.setAttribute('scrolling','no');
+  frame.onload=()=>{
+    const resize=()=>{frame.style.height=frame.contentDocument.documentElement.scrollHeight+'px';};
+    resize();new frame.contentWindow.ResizeObserver(resize).observe(frame.contentDocument.body);
+  };
+  frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;
+  panel.replaceChildren(frame);policyValueFrame=frame;
+}
+function policyRows(data, lineage, family) {
+  return Object.entries(data.lineages||{}).filter(([id])=>!lineage||id===lineage)
+    .map(([id,rows])=>[id,rows.filter(r=>!family||net(r.id)?.[1]===family)])
+    .filter(([,rows])=>rows.length);
+}
+function policyLegendColors(width) {
+  // Match nn_view.heatmap(log=True): linear probability, log color intensity.
+  return Array.from({length:width},(_,i)=>{
+    const scaled=Math.log1p(i/(width-1)*1000)/Math.log(1001);
+    return [Math.floor(30+220*scaled),Math.floor(25+180*scaled),Math.floor(55+40*scaled),255];
+  });
+}
+function renderPolicyLegend(parent,high) {
+  const legend=element('div',null,parent);legend.className='policy-legend';
+  element('div','P(cell) · shared log intensity',legend);
+  const canvas=element('canvas',null,legend);canvas.width=512;canvas.height=1;
+  canvas.setAttribute('role','img');canvas.setAttribute('aria-label',`Policy probability color scale from 0 to ${high}`);
+  const context=canvas.getContext('2d'),image=context.createImageData(512,1);
+  policyLegendColors(512).forEach((rgba,i)=>image.data.set(rgba,i*4));
+  context.putImageData(image,0,0);
+  const ticks=element('div',null,legend);ticks.className='policy-legend-ticks';
+  for(const fraction of [0,0.25,0.5,0.75,1])element('span',Number((high*fraction).toPrecision(3)).toString(),ticks);
+}
+function renderPolicies(data) {
+  const panel=$('policies-panel');panel.replaceChildren();
+  element('p',`Empty board · Black · komi 0 · shared log intensity: P(cell) 0 → ${data.global_max==null?'—':Number(data.global_max).toPrecision(5)}`,panel);
+  if(data.global_max!=null)renderPolicyLegend(panel,Number(data.global_max));
+  const groups=policyRows(data,selected,family);
+  for(const [lineage,rows] of groups){
+    element('h2',`${lineage} · all retained snapshots`,panel);
+    const sheet=element('div',null,panel);sheet.className='policy-sheet';
+    for(const row of rows){
+      const figure=element('figure',null,sheet),image=element('img',null,figure);
+      image.src=row.shared_src;image.alt=`${row.id} size ${row.board_size}`;image.loading='lazy';
+      element('figcaption',`${row.id} · ${row.board_size}x${row.board_size} · P(pass) ${Number(row.pass).toPrecision(3)}`,figure);
+    }
+  }
+  if(!groups.length)element('p','No empty-board policy snapshots yet.',panel);
+}
 function setURL(){history.replaceState(null,'',trainingURL(selected,family,tab));}
 async function render() {
   if(loading)return;loading=true;
@@ -553,7 +749,13 @@ async function render() {
     const [tables,volume,metrics,timing,draws,frontiers,behavior] = await Promise.all([
       tab==='ratings'?Promise.all(sizes.map(async size=>[size,await csv(base+`networks${size}.csv`,files)])):Promise.resolve([]),
       ...['volume','metrics','timing','draws','window-frontiers','behavior'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
-    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
+    let policies={lineages:{}};
+    if(tab==='policies'){
+      const response=await fetch('/api/empty-board',{cache:'no-store'});
+      if(!response.ok)throw new Error(`Empty-board policies: HTTP ${response.status}`);
+      policies=await response.json();
+    }
+    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat((policies.lineages[selected]||[]).map(r=>net(r.id)?.[1]).filter(Boolean)).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
     if(!families.includes(family)||!selected)family='';
     setURL();updateBreadcrumbs();updateNavigation(catalog,families);
     const filtered=rows=>family?rows.filter(r=>r.family===family):rows;
@@ -564,7 +766,12 @@ async function render() {
     for(const node of document.querySelectorAll('.chart'))node.replaceChildren();
     $('family-control').hidden=!selected;$('champions-card').hidden=!!selected;
     for(const name of ['ratings','iterations','metrics'])$(name+'-panel').hidden=tab!==name||(name!=='ratings'&&!selected);
-    $('lineage-prompt').hidden=!!selected||tab==='ratings';
+    $('policies-panel').hidden=tab!=='policies';
+    $('policy-value-panel').hidden=tab!=='policy-value';
+    if(tab==='policy-value')await renderPolicyValue();
+    $('lineage-prompt').hidden=!!selected||tab==='ratings'||tab==='policies'||tab==='policy-value';
+    if(tab==='policies')renderPolicies(policies);
+    await renderChampionWins(catalog);
     $('lineage-prompt-text').textContent=`Choose a lineage above to view its ${tab==='metrics'?'learning metrics':'self-play volume, timing and outcomes'}.`;
     if(tab==='ratings'){
       if(!selected)renderChampions(catalog,tables);
@@ -576,11 +783,11 @@ async function render() {
     if(selected&&tab==='iterations')renderIterations(v,t,d,frontiers,families,b);
     if(selected&&tab==='metrics')renderMetrics(m);
     renderLegend();
-    const sources=(tab==='ratings'?sizes.map(size=>`networks${size}.csv`):selected?(tab==='metrics'?['metrics.csv']:iterationFiles.map(name=>name+'.csv')):[]).filter(name=>files.includes(name));
+    const sources=(tab==='policies'||tab==='policy-value'?[]:tab==='ratings'?sizes.map(size=>`networks${size}.csv`):selected?(tab==='metrics'?['metrics.csv']:iterationFiles.map(name=>name+'.csv')):[]).filter(name=>files.includes(name));
     $('downloads').replaceChildren();$('downloads').hidden=!sources.length;
     if(sources.length)element('span','CSV sources:',$('downloads'));
     for(const name of sources)link(name,base+name,$('downloads'));
-    $('status').textContent=`Read ${new Date().toLocaleTimeString()} · ${selected?'lineage-wide CSVs':'shared rating summaries'}`;
+    $('status').textContent=`Read ${new Date().toLocaleTimeString()} · ${tab==='policy-value'?'policy/value snapshots':tab==='policies'?'empty-board policy snapshots':selected?'lineage-wide CSVs':'shared rating summaries'}`;
     // Later panels/downloads can introduce the page scrollbar after the first
     // chart was sized. Re-measure the completed layout before linking columns.
     for(const c of charts){c.resize();placeChartLabel(c);}
@@ -591,7 +798,12 @@ async function render() {
 $('refresh').onclick=render;
 window.addEventListener('resize',()=>{hideHover();charts.forEach(c=>{c.resize();placeChartLabel(c);});});
 window.addEventListener('scroll',()=>hideHover(),{passive:true});
-window.addEventListener('keydown',event=>{if(event.key==='Escape')hideHover();});
+window.addEventListener('keydown',event=>{
+  if(event.key==='Escape')hideHover();
+  if(tab==='policy-value'&&policyValueFrame&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.target.matches('input,textarea,select')&&!event.target.isContentEditable&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){
+    event.preventDefault();policyValueFrame.contentWindow.step?.(event.key==='ArrowLeft'?-1:1);
+  }
+});
 setInterval(()=>{if(!document.hidden)render();},60000);updateBreadcrumbs();render();
 </script>
 </body>

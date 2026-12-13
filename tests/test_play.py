@@ -44,6 +44,20 @@ class PlayTests(unittest.TestCase):
             root = Path(directory)
             (root / "artifacts/lineage").mkdir(parents=True)
             (root / "artifacts/lineage/metrics.csv").write_text("family,loss\ncg1,2\n")
+            (root / "artifacts/lineage/champions.json").write_text(json.dumps({
+                "history": [{"model": "cg1-r0001"}],
+            }))
+            (root / "artifacts/lineage/sgfs/13/day").mkdir(parents=True)
+            (root / "artifacts/lineage/sgfs/13/day/cg1-r0001-vs-random-seed1.sgf").write_text(
+                "(;SZ[13]RE[B+1];B[])"
+            )
+            (root / "artifacts/empty-board").mkdir()
+            (root / "artifacts/empty-board/data.json").write_text(json.dumps({
+                "global_max": 0.1, "lineages": {"lineage": [{
+                    "id": "cg1-r0001", "board_size": 9, "pass": 0.01,
+                    "shared_src": "data:image/png;base64,test", "probabilities": [1],
+                }]},
+            }))
             (root / "python/continugo_train").mkdir(parents=True)
             (root / "python/continugo_train/example.py").write_text("# exposed package file")
             with ThreadingHTTPServer(
@@ -63,6 +77,8 @@ class PlayTests(unittest.TestCase):
                         ("/continugo_train/example.py", 200, b"exposed package file"),
                         ("/artifacts/lineage/metrics.csv", 200, b"cg1,2"),
                         ("/api/training", 200, b'"id": "lineage"'),
+                        ("/api/champion-wins", 200, b'"wins": [["", "0"], ["1", ""]]'),
+                        ("/api/empty-board", 200, b'"shared_src": "data:image/png;base64,test"'),
                         ("/api/bot", 200, b'"available": false'),
                     ]:
                         client.request("GET", route)

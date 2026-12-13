@@ -49,6 +49,75 @@ def root_result(path):
     return result
 
 
+def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage=""):
+    """Board-specific counts: champions by default, all rated nets for one family."""
+    from urllib.parse import quote
+
+    root = Path(artifacts_root)
+    stores = sorted(path.parent for path in root.glob("*/champions.json"))
+    names = ["random"]
+    for store in stores:
+        history = json.loads((store / "champions.json").read_text())["history"]
+        names.extend(entry["model"] for entry in history if entry["model"] != "random")
+    if len(set(names)) != len(names):
+        raise ValueError("ambiguous champion names across lineages")
+    known = set(names)
+    if family:
+        names = ["random"]
+        if lineage:
+            stores = [store for store in stores if store.name == lineage]
+    def included(name):
+        if family:
+            return name == "random" or bool(re.fullmatch(re.escape(family) + r"-r\d+", name))
+        return name in known
+
+    boards = {size: {"played": set(), "wins": {}, "games": {}} for size in sizes}
+    for store in [*stores, root]:
+        for path in game_paths(store):
+            match = GAME_NAME.fullmatch(path.name)
+            if path.is_symlink() or match is None:
+                continue
+            black, white = match["black"], match["white"]
+            if not included(black) or not included(white) or black == white:
+                continue
+            if family:
+                known.update((black, white))
+            properties = root_properties(path)
+            size = int(properties.get("SZ", [9])[0])
+            if size not in boards:
+                continue
+            board = boards[size]
+            board["played"].update(((black, white), (white, black)))
+            result = properties.get("RE", [None])[0]
+            if result and result.startswith(("B+", "W+")):
+                pair = (black, white) if result.startswith("B+") else (white, black)
+                board["wins"][pair] = board["wins"].get(pair, 0) + 1
+            report = path.with_suffix(".nn.html")
+            board["games"].setdefault(tuple(sorted((black, white))), []).append({
+                "name": path.name, "path": path.relative_to(root.parent).as_posix(),
+                "sgf": quote(path.relative_to(root).as_posix(), safe="/"),
+                "nn": quote(report.relative_to(root).as_posix(), safe="/")
+                if report.is_file() and not report.is_symlink() else None,
+            })
+    if family:
+        names += sorted((name for name in known if name != "random" and included(name)),
+                        key=lambda name: int(name.rsplit("-r", 1)[1]))
+    result = []
+    for size, board in boards.items():
+        active = {name for pair in board["played"] for name in pair}
+        players = [name for name in names if name in active]
+        indices = {name: i for i, name in enumerate(players)}
+        result.append({
+            "size": size, "names": players,
+            "wins": [[str(board["wins"].get((a, b), 0))
+                      if (a, b) in board["played"] else "" for b in players]
+                     for a in players],
+            "games": {f"{min(indices[a], indices[b])}:{max(indices[a], indices[b])}": games
+                      for (a, b), games in board["games"].items()},
+        })
+    return {"boards": result}
+
+
 def update(artifacts_root):
     """Atomically rebuild from SGFs; blank means no games (or self-pairing).
 
@@ -108,7 +177,4 @@ def update(artifacts_root):
     ]
     output = root / "champion-wins.csv"
     _atomic_csv(output, columns, rows)
-    from .champion_wins_view import generate
-
-    generate(output)
     return output
