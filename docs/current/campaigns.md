@@ -142,6 +142,11 @@ explicitly choose the board mix when initializing an evaluator, not on resume.
 
 ## Iteration timing
 
+The [browser overview](training-overview.md) at `mise run play` → `/training`
+combines lineage-wide timing, moves/s, losses, volume and ratings. New runtimes
+maintain `artifacts/<lineage>/metrics.csv`, `timing.csv` and `draws.csv` as well as
+the existing PNGs; `mise run training-data` backfills completed campaigns.
+
 New campaigns automatically maintain **`timing.png`** beside `metrics.png` (both
 under the campaign directory and `loop/`). Stacked bars show self-play and feature
 caches, window preparation, training including validation/checkpoints, arena games,

@@ -1060,6 +1060,9 @@ class LoopRunner:
                 self.log(f"SAVED MODEL: {destination}")
         if iteration["number"] == self.state["iterations"][-1]["number"]:
             plot_volume.update(self.root, state=self.state)
+            from .training_data import update as update_csv
+
+            update_csv(self.root, state=self.state)
 
     def finish_iteration(self, iteration):
         number = iteration["number"]

@@ -1,12 +1,14 @@
-"""Local browser play: HTTP frontend plus one persistent native move worker."""
+"""Local browser play and training overview, with optional persistent move worker."""
 
 import argparse
 import functools
 import json
 import subprocess
 import threading
+from contextlib import ExitStack
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .evaluation import EvaluationConfig
 from .runtime import inference_environment
@@ -16,23 +18,67 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Handler(SimpleHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != "/api/bot":
-            return super().do_GET()
-        body = json.dumps({"available": True, "simulations": self.server.simulations}).encode()
-        self.send_response(200)
+    def translate_path(self, path):
+        route = urlsplit(path).path
+        if route.rstrip("/") == "/training":
+            return str(Path(__file__).with_name("training.html"))
+        if route == "/continugo_train" or route.startswith("/continugo_train/"):
+            return super().translate_path("/python" + path)
+        frontend = getattr(self.server, "frontend", None)
+        if frontend:
+            # Keep the existing play UI at /; repository files remain available
+            # at their normal paths (and the complete Python package via its alias).
+            relative = Path(super().translate_path(path)).relative_to(self.directory)
+            target = frontend / relative
+            if target.exists():
+                return str(target)
+        return super().translate_path(path)
+
+    def end_headers(self):
+        # CSVs are mutable snapshots; don't let Last-Modified's second precision
+        # hide multiple epoch/stage updates in the same second.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def respond(self, value, status=200):
+        body = json.dumps(value).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
+    def do_GET(self):
+        route = urlsplit(self.path).path
+        if route == "/" and getattr(self.server, "dashboard_only", False):
+            self.send_response(302)
+            self.send_header("Location", "/training")
+            self.end_headers()
+        elif route == "/api/training":
+            from .training_data import manifest
+
+            self.respond(manifest(Path(self.directory)))
+        elif route == "/api/bot":
+            self.respond(
+                {
+                    "available": getattr(self.server, "worker", None) is not None,
+                    "simulations": self.server.simulations,
+                }
+            )
+        else:
+            return super().do_GET()
+
     def do_POST(self):
-        if self.path != "/api/move":
+        if urlsplit(self.path).path != "/api/move":
             self.send_error(404)
             return
         if self.headers.get("Origin") not in (None, f"http://{self.headers.get('Host')}"):
             self.send_error(403)
+            return
+        if getattr(self.server, "worker", None) is None:
+            self.respond(
+                {"error": "No model loaded; restart with --model to play against a bot"}, 503
+            )
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -50,47 +96,74 @@ class Handler(SimpleHTTPRequestHandler):
             status = 400 if "error" in response else 200
         except (ValueError, OSError) as error:
             status, response = 400, {"error": str(error)}
-        body = json.dumps(response).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        self.respond(response, status)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, type=Path)
+    parser.add_argument(
+        "--model", type=Path, help="optional: load a bot and build the play frontend"
+    )
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--simulations", type=int, default=EvaluationConfig.gate_simulations)
     parser.add_argument("--port", type=int, default=9072)
-    args = parser.parse_args()
-    library, environment = inference_environment(args.device)
-    subprocess.run(["cargo", "build", "--locked", "--release", "--bin", "play"], cwd=ROOT, check=True)
-    frontend = ROOT.parent / "continugo/frontend"
-    subprocess.run(["mise", "run", "build"], cwd=frontend, check=True)
-    command = [str(ROOT / "target/release/play"), "--model", str(args.model.resolve()),
-               "--device", args.device, "--ort-library", str(library)]
-    config = SelfplayConfig(simulations=args.simulations, independent_exploration=0.5)
-    command += arguments(config.evaluation_search() | {
-        name: getattr(config, name)
-        for name in ("inference_threads", "feature_threads", "cache_bytes")
-    })
-    with subprocess.Popen(command, env=environment, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, text=True, bufsize=1) as worker:
+    args = parser.parse_args(argv)
+    from .training_data import refresh
+
+    print("Refreshing training CSVs…", flush=True)
+    refresh(ROOT)
+    with ExitStack() as stack:
+        worker = frontend = None
+        if args.model:
+            library, environment = inference_environment(args.device)
+            subprocess.run(
+                ["cargo", "build", "--locked", "--release", "--bin", "play"], cwd=ROOT, check=True
+            )
+            frontend = ROOT.parent / "continugo/frontend"
+            subprocess.run(["mise", "run", "build"], cwd=frontend, check=True)
+            command = [
+                str(ROOT / "target/release/play"),
+                "--model",
+                str(args.model.resolve()),
+                "--device",
+                args.device,
+                "--ort-library",
+                str(library),
+            ]
+            config = SelfplayConfig(simulations=args.simulations, independent_exploration=0.5)
+            command += arguments(
+                config.evaluation_search()
+                | {
+                    name: getattr(config, name)
+                    for name in ("inference_threads", "feature_threads", "cache_bytes")
+                }
+            )
+            worker = stack.enter_context(
+                subprocess.Popen(
+                    command,
+                    env=environment,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+            )
+            stack.callback(worker.terminate)
+            frontend = frontend / "public"
+        handler = functools.partial(Handler, directory=str(ROOT))
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.port), handler))
+        server.simulations = args.simulations
+        server.worker = worker
+        server.frontend = frontend
+        server.dashboard_only = worker is None
+        server.worker_lock = threading.Lock()
+        print(f"Training at http://127.0.0.1:{args.port}/training", flush=True)
+        if worker:
+            print(f"Play at http://127.0.0.1:{args.port}/", flush=True)
         try:
-            handler = functools.partial(Handler, directory=str(frontend / "public"))
-            with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
-                server.simulations = args.simulations
-                server.worker = worker
-                server.worker_lock = threading.Lock()
-                print(f"Play at http://127.0.0.1:{args.port}/", flush=True)
-                server.serve_forever()
+            server.serve_forever()
         except KeyboardInterrupt:
             pass
-        finally:
-            worker.terminate()
 
 
 if __name__ == "__main__":

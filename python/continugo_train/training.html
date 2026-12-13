@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ContinuGo · Training</title>
+<script src="/continugo_train/vendor/echarts-5.6.0.min.js"></script>
+<style>
+:root { color-scheme: dark; --bg:#10151e; --card:#19212e; --line:#2c394d; --text:#e5edf8; --muted:#a2b1c6; --accent:#7dd3c7 }
+* { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif }
+a { color:var(--accent); text-decoration:none } a:hover { text-decoration:underline }
+header { padding:30px max(24px,calc((100vw - 1500px)/2)); border-bottom:1px solid var(--line); background:linear-gradient(120deg,#1d3040,#151b28) }
+h1 { margin:2px 0 4px; font-size:32px; letter-spacing:-1px } h2 { font-size:18px; margin:0 0 6px } p { margin:4px 0; color:var(--muted) }
+#breadcrumbs { display:flex; flex-wrap:wrap; padding:0; margin:0; font-size:clamp(22px,2.4vw,32px) } #breadcrumbs .crumb { display:flex; align-items:center } #breadcrumbs .crumb+.crumb::before { content:'›'; margin:0 12px; color:var(--muted); font-weight:normal } #breadcrumbs [aria-current] { color:var(--text) } main { max-width:1548px; padding:24px; margin:auto }
+.controls { display:flex; flex-wrap:wrap; align-items:end; gap:16px; margin-bottom:22px }
+.control-label { display:block; margin-bottom:5px; font-size:12px; color:var(--muted) } .control-group { max-width:100% } .choices { display:flex; flex-wrap:wrap; gap:6px }
+.choice,button { display:inline-flex; align-items:center; justify-content:center; height:40px; background:var(--card); border:1px solid var(--line); border-radius:7px; color:var(--text); padding:9px 13px; font:inherit }
+.choice:hover,button:hover { border-color:var(--accent); text-decoration:none } .choice[aria-current] { background:#223e42; border-color:var(--accent); color:var(--accent) } .choice:focus-visible,button:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+button { cursor:pointer } #status { margin-left:auto; font-size:12px; max-width:500px; overflow-wrap:anywhere }
+.tabs { margin:0 0 22px; padding-bottom:12px; border-bottom:1px solid var(--line) } .tabs .choice { min-width:110px } .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; min-width:0; box-shadow:0 8px 26px #0002 }
+.wide { grid-column:1/-1 } .chart { height:360px; width:100% } .tall { height:430px } .note { font-size:12px; margin-top:8px }
+.legend { display:flex; flex-wrap:wrap; gap:6px 20px; margin:0 0 18px; color:var(--muted); font-size:12px } .legend-item { display:inline-flex; align-items:center; gap:7px; white-space:nowrap } .legend-swatch { display:inline-block; width:20px; flex:none } .legend-line { height:0; border-top:2px solid currentColor } .legend-dashed { border-top-style:dashed } .legend-bar { width:12px; height:10px; background:currentColor; border-radius:2px } .legend-star { width:14px; height:14px; background:currentColor; clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 94%,50% 72%,21% 94%,32% 57%,2% 35%,39% 35%) } .legend-deviation { width:12px; height:12px; border-left:1px solid currentColor }
+#ratings-panel,#iterations-panel,#metrics-panel { gap:8px } .rating-card,.iteration-card,.metric-card { position:relative; padding:8px 12px; border-radius:6px; box-shadow:none } .rating-board,.iteration-label,.metric-label { position:absolute; left:82px; bottom:22px; font-size:32px; font-weight:600; line-height:1; color:var(--text); opacity:0.22; pointer-events:none; user-select:none } .rating-last .rating-board,.iteration-last .iteration-label,.metric-last .metric-label { bottom:60px } .iteration-label,.metric-label { font-size:24px } .rating-card .chart { height:180px } .rating-last .chart { height:210px } .rating-size-9 .chart { height:300px } .rating-size-9.rating-last .chart { height:330px } .iteration-card .chart,.metric-card .chart { height:160px } .iteration-timing .chart,.metric-total .chart { height:220px } .iteration-last .chart,.metric-last .chart { height:190px } .iteration-timing.iteration-last .chart { height:250px }
+table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums } th,td { text-align:left; padding:10px; border-bottom:1px solid var(--line) } th { color:var(--muted); font-weight:normal }
+.scroll { overflow:auto } .downloads { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; margin-top:16px }
+.empty { display:grid; place-items:center; color:var(--muted) } [hidden] { display:none!important }
+.chart { position:relative } .hover-column { position:absolute; z-index:3; pointer-events:none; background:rgba(125,211,199,0.10) } .hover-column-line { position:absolute; top:0; bottom:0; width:1px; background:rgba(125,211,199,0.65) }
+.hover-tooltip { position:fixed; z-index:100; width:min(430px,calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto; pointer-events:none; padding:12px 14px; border:1px solid #536a80; border-radius:8px; background:rgba(16,23,34,0.97); box-shadow:0 6px 30px #0008; font-size:12px; line-height:1.4; font-variant-numeric:tabular-nums } .hover-title { font-size:14px; font-weight:600; overflow-wrap:anywhere } .hover-subtitle { color:var(--muted); margin:3px 0 8px } .hover-section { margin-top:8px; padding-top:7px; border-top:1px solid var(--line) } .hover-section-title { font-weight:600; margin-bottom:4px; overflow-wrap:anywhere } .hover-rows { display:grid; grid-template-columns:minmax(110px,1fr) minmax(0,1.3fr); gap:2px 12px } .hover-key { color:var(--muted) } .hover-value { text-align:right; overflow-wrap:anywhere }
+footer { margin-top:24px; font-size:12px; color:var(--muted) }
+@media(max-width:850px) { .grid { grid-template-columns:1fr } header,main { padding:20px } .chart { height:320px } #status { margin-left:0 } }
+</style>
+</head>
+<body>
+<header>
+<nav aria-label="Breadcrumb"><h1 id="breadcrumbs"><span class="crumb" aria-current="page">Training overview</span></h1></nav>
+</header>
+<main>
+<div class="controls">
+<div class="control-group"><span class="control-label">Lineage</span><div id="lineages" class="choices" role="group" aria-label="Lineage"></div></div>
+<div class="control-group" id="family-control" hidden><span class="control-label">Family</span><div id="families" class="choices" role="group" aria-label="Family"></div></div>
+<button id="refresh">Refresh</button><p id="status" role="status">Loading…</p>
+</div>
+<nav id="tabs" class="tabs choices" aria-label="Training data"></nav>
+<div id="legend" class="legend" role="list" aria-label="Chart legend"></div>
+<section id="lineage-prompt" class="card" hidden><h2>Choose a lineage</h2><p id="lineage-prompt-text"></p></section>
+<div id="ratings-panel" class="grid">
+<section class="card wide" id="champions-card"><h2>Lineage champions</h2><p class="note">Current champions across independent board-specific fits. ± is the reported rating deviation, not a confidence interval; — means not rated.</p><div class="scroll"><table><thead id="champions-head"></thead><tbody id="champions"></tbody></table></div></section>
+</div>
+<div id="iterations-panel" class="grid" hidden>
+<section class="card wide iteration-card"><div id="games" class="chart"></div><span class="iteration-label">Games</span></section>
+<section class="card wide iteration-card"><div id="positions" class="chart"></div><span class="iteration-label">Positions</span></section>
+<section class="card wide iteration-card iteration-timing"><div id="timing" class="chart"></div><span class="iteration-label">Timing (min)</span></section>
+<section class="card wide iteration-card"><div id="speed" class="chart"></div><span class="iteration-label">Moves/s</span></section>
+<section class="card wide iteration-card iteration-last"><div id="draws" class="chart"></div><span class="iteration-label">Outcomes (%)</span></section>
+</div>
+<div id="metrics-panel" class="grid" hidden>
+</div>
+<div class="downloads" id="downloads"></div>
+<footer>Hover for details · updates every 60 seconds. Data is read-only; viewing never starts training or rating games.</footer>
+</main>
+<div id="hover-tooltip" class="hover-tooltip" role="tooltip" hidden></div>
+<script>
+'use strict';
+const palette = ['#7dd3c7','#f4bd77','#91aaff','#ef91ad','#b4d788','#c3a2ef','#79c3ef','#e49b78'];
+const star = 'path://M0,-10 L2.9,-3.1 L9.5,-3.1 L4.7,1.8 L5.9,8.1 L0,4.5 L-5.9,8.1 L-4.7,1.8 L-9.5,-3.1 L-2.9,-3.1 Z';
+const charts = [], legendItems = new Map(), seriesColors = new Map(), $ = id => document.getElementById(id);
+const hoverCleanup=[];
+let hideHover=()=>{};
+const params = new URLSearchParams(location.search);
+let selected = params.get('lineage') || '', family = params.get('family') || '';
+const tab = ['ratings','iterations','metrics'].includes(params.get('tab')) ? params.get('tab') : 'ratings';
+let loading = false;
+const natural = (a,b) => a.localeCompare(b,undefined,{numeric:true});
+const number = v => v === '' || v == null ? null : Number(v);
+const fmt = v => v == null ? '—' : Number(v).toLocaleString(undefined,{maximumFractionDigits:2});
+const net = name => /^(.*)-r(\d+)$/.exec(name);
+function element(tag,text,parent) { const e=document.createElement(tag); if(text!=null)e.textContent=text; if(parent)parent.append(e); return e; }
+function link(text,url,parent) { const a=element('a',text,parent); a.href=url; return a; }
+function trainingURL(lineage, family, tab='ratings') {
+  const query=new URLSearchParams();
+  if(lineage)query.set('lineage',lineage);
+  if(lineage&&family)query.set('family',family);
+  if(tab!=='ratings')query.set('tab',tab);
+  return '/training'+(query.size?'?'+query:'');
+}
+function breadcrumbItems(lineage, family, tab) {
+  const levels=[{label:'Training overview',lineage:''}];
+  if(lineage)levels.push({label:`Lineage ${lineage}`,lineage});
+  if(lineage&&family)levels.push({label:family,lineage,family});
+  return levels.map((level,i)=>({label:level.label,href:i===levels.length-1?null:trainingURL(level.lineage,level.family,tab)}));
+}
+function updateBreadcrumbs() {
+  const list=$('breadcrumbs');list.replaceChildren();
+  for(const item of breadcrumbItems(selected,family,tab)){
+    const crumb=element('span',null,list);crumb.className='crumb';
+    if(item.href)link(item.label,item.href,crumb);
+    else {crumb.textContent=item.label;crumb.setAttribute('aria-current','page');}
+  }
+}
+function choiceLinks(id, choices, current) {
+  const list=$(id);list.replaceChildren();
+  for(const choice of choices){
+    const a=link(choice.label,choice.href,list);a.className='choice';
+    if(choice.value===current)a.setAttribute('aria-current','page');
+  }
+}
+function updateNavigation(catalog, families) {
+  choiceLinks('lineages',[{label:'All lineages',value:'',href:trainingURL('','',tab)},...catalog.lineages.map(l=>({label:l.id,value:l.id,href:trainingURL(l.id,'',tab)}))],selected);
+  choiceLinks('families',[{label:'All families',value:'',href:trainingURL(selected,'',tab)},...families.map(f=>({label:f,value:f,href:trainingURL(selected,f,tab)}))],family);
+  choiceLinks('tabs',[['ratings','Ratings'],['iterations','Iterations'],['metrics','Metrics']].map(([value,label])=>({label,value,href:trainingURL(selected,family,value)})),tab);
+}
+function parseCSV(text) {
+  // Quoted fields, escaped quotes and embedded newlines; ignore an unfinished live tail.
+  const rows=[]; let row=[],field='',quoted=false;
+  for(let i=0;i<text.length;i++) {
+    const c=text[i];
+    if(c==='"') { if(quoted && text[i+1]==='"'){field+='"';i++;} else quoted=!quoted; }
+    else if(c===','&&!quoted){row.push(field);field='';}
+    else if(c==='\n'&&!quoted){row.push(field.replace(/\r$/,''));rows.push(row);row=[];field='';}
+    else field+=c;
+  }
+  const header=rows.shift()||[];
+  return rows.filter(r=>r.length===header.length).map(r=>Object.fromEntries(header.map((h,i)=>[h,r[i]])));
+}
+async function csv(path,files) {
+  const name=path.split('/').pop(); if(files&&!files.includes(name))return [];
+  const response=await fetch(path,{cache:'no-store'});
+  if(!response.ok)throw new Error(`${path}: HTTP ${response.status}`);
+  return parseCSV(await response.text());
+}
+function hoverNumber(value) {
+  if(value==null||value===''||!Number.isFinite(Number(value)))return '—';
+  const n=Number(value);return Number.isInteger(n)?n.toLocaleString():n.toLocaleString(undefined,{maximumSignificantDigits:7});
+}
+function ratingColumns(tables,catalog,selected,family) {
+  const columns=new Map();
+  for(const [size,rows] of tables){
+    const records=ratingRows(rows,catalog,selected,family).map(r=>({r,x:catalog.lineages.find(l=>l.id===(selected||r.lineage))?.progress?.[r.network]?.data_positions}));
+    const random=rows.find(r=>r.network==='random');
+    if(!family&&Number(size)===9&&random)records.push({r:random,x:0});
+    for(const {r,x} of records){
+      if(x==null)continue;
+      if(!columns.has(x))columns.set(x,{x,names:new Set(),subtitle:`d · ${hoverNumber(x)} generated positions`,sections:[]});
+      const column=columns.get(x);column.names.add(r.network==='random'?'Random · 0 training games':r.network);
+      column.sections.push({title:`${Number(size)}×${Number(size)} · ${r.network}${!selected&&r.lineage?' · '+r.lineage:''}`,rows:[
+        ['Rating ± deviation',`${hoverNumber(r.rating)} ± ${hoverNumber(r.deviation)}`],['Rated games',hoverNumber(r.games)],
+        ['Wins / losses / draws',`${hoverNumber(r.wins)} / ${hoverNumber(r.losses)} / ${hoverNumber(r.draws)}`],['Truncated',hoverNumber(r.truncated)]
+      ]});
+    }
+  }
+  return [...columns.values()].sort((a,b)=>a.x-b.x).map(c=>({...c,title:[...c.names].join(' · ')}));
+}
+function iterationColumns(volume,timing,draws,frontiers) {
+  const columns=new Map(),n=hoverNumber;
+  for(const [key,rows] of [['volume',volume],['timing',timing],['draws',draws]])for(const row of rows){
+    const x=Number(row.global_iteration);
+    if(!columns.has(x))columns.set(x,{x,identity:row,sections:[]});
+    columns.get(x)[key]=row;
+  }
+  const phases={selfplay:'Self-play + caches',window:'Window preparation',training:'Training',arena:'Arena',reporting:'Evaluation/reporting',export:'Export',saving:'Model saving',other:'Other overhead'};
+  for(const c of columns.values()){
+    const r=c.identity;c.title=`${r.family} r${r.iteration}`;c.subtitle=`Lineage iteration ${n(c.x)} · ${r.run}`;
+    if(c.volume){const v=c.volume;c.sections.push({title:'Self-play volume',rows:[['Games',`${n(v.games)} · eligible ${n(v.eligible_games)}`],['Positions',`${n(v.positions)} · eligible ${n(v.eligible_positions)}`]]});}
+    if(c.timing){
+      const t=c.timing,total=Object.keys(phases).reduce((sum,key)=>sum+Number(t[key]),0);
+      c.sections.push({title:`Timing · ${t.estimated==='1'?'estimated':'measured'}${t.complete==='1'?'':' · partial'}`,rows:[
+        ['Total recorded',`${n(total/60)} min`],...Object.entries(phases).map(([key,label])=>[label,`${n(Number(t[key])/60)} min`]),
+        ['Moves / second',n(t.moves_per_second)],['Recorded moves / games',`${n(t.moves)} / ${n(t.games)}`]
+      ]});
+    }
+    if(c.draws){const d=c.draws,percent=count=>Number(d.games)>0?`${n(count)} / ${n(d.games)} (${n(Number(count)/Number(d.games)*100)}%)`:'—';c.sections.push({title:'Outcomes',rows:[['Natural draws',percent(d.draws)],['Truncated / unknown',percent(d.truncated)],['Decisive games',percent(Number(d.games)-Number(d.draws)-Number(d.truncated))]]});}
+    const retained=frontiers.filter(f=>Number(f.global_iteration)===c.x);
+    if(retained.length)c.sections.push({title:'Oldest retained training source',rows:retained.map(f=>[`${f.board_size}×${f.board_size}`,`window ${f.target_family} r${f.target_iteration}`])});
+  }
+  return [...columns.values()].sort((a,b)=>a.x-b.x);
+}
+function metricColumns(metrics) {
+  const columns=new Map(),labels={loss:'Total loss',policy_ce:'Policy cross-entropy',value_mse:'Value MSE',score_mse:'Score MSE',ownership_mse:'Ownership MSE'};
+  for(const r of metrics){
+    const x=Number(r.global_epoch);
+    if(!columns.has(x))columns.set(x,{x,title:`${r.family} r${r.iteration} · epoch ${r.epoch}`,subtitle:`Lineage epoch ${hoverNumber(x)} · ${r.run}`,sections:[]});
+    columns.get(x).sections.push({title:r.phase==='train'?'Train':'Validation',rows:Object.entries(labels).map(([key,label])=>[label,hoverNumber(r[key])])});
+  }
+  return [...columns.values()].sort((a,b)=>a.x-b.x);
+}
+function nearestColumn(columns,x) {
+  if(!columns.length||!Number.isFinite(x))return -1;
+  let low=0,high=columns.length;
+  while(low<high){const mid=(low+high)>>>1;if(columns[mid].x<x)low=mid+1;else high=mid;}
+  if(low===0)return 0;if(low===columns.length)return low-1;
+  return x-columns[low-1].x<=columns[low].x-x?low-1:low;
+}
+function columnBand(center,previous,next,grid) {
+  const before=Number.isFinite(previous)?previous:Number.isFinite(next)?2*center-next:center-20;
+  const after=Number.isFinite(next)?next:Number.isFinite(previous)?2*center-previous:center+20;
+  const left=Math.max(grid.x,Math.min(center-1.5,(before+center)/2)),right=Math.min(grid.x+grid.width,Math.max(center+1.5,(center+after)/2));
+  return {left,width:Math.max(1,right-left),line:center-left};
+}
+function fillHoverTooltip(column) {
+  const box=$('hover-tooltip');box.replaceChildren();
+  element('div',column.title,box).className='hover-title';element('div',column.subtitle,box).className='hover-subtitle';
+  for(const section of column.sections){
+    const group=element('section',null,box);group.className='hover-section';element('div',section.title,group).className='hover-section-title';
+    const rows=element('div',null,group);rows.className='hover-rows';
+    for(const [key,value] of section.rows){element('span',key,rows).className='hover-key';element('span',value,rows).className='hover-value';}
+  }
+  box.dataset.column=String(column.x);box.hidden=false;
+}
+function clearHover() {
+  hideHover();hideHover=()=>{};
+  while(hoverCleanup.length)hoverCleanup.pop()();
+}
+function setupHover(columns) {
+  clearHover();
+  if(!columns.length||!charts.length)return;
+  const box=$('hover-tooltip');let active=-1;
+  const overlays=charts.map(instance=>{
+    const dom=instance.getDom(),band=element('div',null,dom);band.className='hover-column';band.hidden=true;band.setAttribute('aria-hidden','true');
+    const line=element('span',null,band);line.className='hover-column-line';
+    hoverCleanup.push(()=>band.remove());return {instance,dom,band,line};
+  });
+  hideHover=()=>{active=-1;box.hidden=true;for(const {band} of overlays)band.hidden=true;};
+  const show=(event,source)=>{
+    const bounds=source.dom.getBoundingClientRect(),grid=source.instance.getModel().getComponent('grid').coordinateSystem.getRect();
+    const point=[event.clientX-bounds.left,event.clientY-bounds.top];
+    if(point[0]<grid.x||point[0]>grid.x+grid.width||point[1]<grid.y||point[1]>grid.y+grid.height){hideHover();return;}
+    const index=nearestColumn(columns,source.instance.convertFromPixel({xAxisIndex:0},point[0]));
+    if(index<0){hideHover();return;}
+    if(index!==active){
+      active=index;const column=columns[index];fillHoverTooltip(column);
+      for(const {instance,band,line} of overlays){
+        const rect=instance.getModel().getComponent('grid').coordinateSystem.getRect(),pixel=x=>instance.convertToPixel({xAxisIndex:0},x);
+        const center=pixel(column.x);
+        if(center<rect.x-0.1||center>rect.x+rect.width+0.1){band.hidden=true;continue;}
+        const geometry=columnBand(center,index?pixel(columns[index-1].x):NaN,index+1<columns.length?pixel(columns[index+1].x):NaN,rect);
+        Object.assign(band.style,{left:geometry.left+'px',width:geometry.width+'px',top:rect.y+'px',height:rect.height+'px'});
+        line.style.left=geometry.line+'px';band.dataset.column=String(column.x);band.hidden=false;
+      }
+    }
+    const width=box.offsetWidth,height=box.offsetHeight;
+    const left=event.clientX+width+28<window.innerWidth?event.clientX+16:event.clientX-width-16;
+    box.style.left=Math.max(12,Math.min(left,window.innerWidth-width-12))+'px';box.style.top=Math.max(12,Math.min(event.clientY+16,window.innerHeight-height-12))+'px';
+  };
+  for(const overlay of overlays){
+    const move=event=>show(event,overlay),leave=()=>hideHover();
+    overlay.dom.addEventListener('pointermove',move);overlay.dom.addEventListener('pointerdown',move);overlay.dom.addEventListener('pointerleave',leave);
+    hoverCleanup.push(()=>{overlay.dom.removeEventListener('pointermove',move);overlay.dom.removeEventListener('pointerdown',move);overlay.dom.removeEventListener('pointerleave',leave);});
+  }
+}
+function chart(id, series, options={}) {
+  const dom=$(id); dom.classList.remove('empty');
+  if(!series.some(s=>s.data?.some(d=>d!=null && (Array.isArray(d)?d[1]!=null:true)))) { dom.textContent='No recorded data for this selection';dom.classList.add('empty');return; }
+  for(const [index,s] of series.entries()){
+    const color=s.itemStyle?.color||s.lineStyle?.color||seriesColors.get(s.name)||palette[index%palette.length];
+    s.itemStyle={...s.itemStyle,color};
+    if(s.type==='line')s.lineStyle={...s.lineStyle,color};
+    seriesColors.set(s.name,color);
+    if(s.type!=='custom'&&s.data?.some(d=>d!=null&&(!Array.isArray(d)||d[1]!=null))&&!legendItems.has(s.name))legendItems.set(s.name,{color,shape:s.type==='bar'?'bar':s.symbol===star?'star':'line',dashed:s.lineStyle?.type==='dashed'});
+  }
+  const instance=echarts.init(dom,null,{renderer:'canvas'}); charts.push(instance);
+  const configuration={color:palette,backgroundColor:'transparent',animation:false,
+    textStyle:{color:'#a2b1c6',fontFamily:'system-ui'},
+    tooltip:{trigger:'axis',renderMode:'richText',confine:true},
+    legend:{show:false,selectedMode:false},
+    grid:{left:65,right:30,top:20,bottom:52},
+    xAxis:{type:'value',name:'Lineage iteration',nameLocation:'middle',nameGap:32,minInterval:1,
+      axisLine:{lineStyle:{color:'#40516b'}}},
+    yAxis:{type:'value',splitLine:{lineStyle:{color:'#2c394d'}},axisLabel:{formatter:v=>fmt(v)}},
+    ...options,series};
+  configuration.xAxis.splitLine={show:true,lineStyle:{color:'#a2b1c6',opacity:0.12,width:1}};
+  configuration.xAxis.axisPointer={show:false};configuration.tooltip={show:false};
+  instance.setOption(configuration);
+}
+const line = (name,data,extra={}) => ({name,type:'line',data,showSymbol:false,symbolSize:6,connectNulls:false,lineStyle:{width:2},...extra});
+function renderLegend() {
+  const list=$('legend');list.replaceChildren();list.hidden=!legendItems.size;
+  for(const [name,item] of legendItems){
+    const entry=element('span',null,list);entry.className='legend-item';entry.setAttribute('role','listitem');
+    const swatch=element('span',null,entry);swatch.className=`legend-swatch legend-${item.shape}${item.dashed?' legend-dashed':''}`;swatch.style.color=item.color;swatch.setAttribute('aria-hidden','true');
+    element('span',name,entry);
+  }
+}
+function tooltip(p) {
+  return p.map(s=>`${s.seriesName}: ${s.value.slice(0,2).map(fmt).join(' → ')}${s.value[2]?'\n'+s.value[2]:''}`).join('\n');
+}
+function boundary(rows,xkey) {
+  const groups=new Map(); for(const r of rows) if(!groups.has(r.family))groups.set(r.family,Number(r[xkey]));
+  return {silent:true,symbol:'none',lineStyle:{color:'#6e819a',type:'dotted',opacity:.45},label:{show:false},
+    data:[...groups].slice(1).map(([name,x])=>({name,xAxis:x}))};
+}
+function groupLines(rows,key,xkey='global_iteration',families=[...new Set(rows.map(r=>r.family))].sort(natural)) {
+  return [...new Set(rows.map(r=>r.family))].map((f,i)=>line(f,rows.filter(r=>r.family===f).map(r=>[Number(r[xkey]),number(r[key]),`${r.family} r${r.iteration}`]),{itemStyle:{color:palette[families.indexOf(f)%palette.length]},markLine:i===0?boundary(rows,xkey):undefined}));
+}
+function iterationRange(groups) {
+  const values=groups.flat().map(r=>Number(r.global_iteration)).filter(Number.isFinite);
+  if(!values.length)return {min:0,max:1,interval:1};
+  const low=Math.min(...values),high=Math.max(...values),rough=Math.max(1,(high-low)/6);
+  const magnitude=10**Math.floor(Math.log10(rough)),interval=[1,2,5,10].find(n=>n*magnitude>=rough)*magnitude;
+  return {min:Math.max(0,Math.floor((low-0.5)/interval)*interval),max:Math.ceil((high+0.5)/interval)*interval,interval};
+}
+function iterationOptions(range,last,extra={}) {
+  const yAxis={type:'value',min:0,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}};
+  return {grid:{left:58,right:18,top:6,bottom:last?46:8},xAxis:{type:'value',...range,name:last?'Lineage iteration':'',nameLocation:'middle',nameGap:28,minInterval:1,axisLabel:{show:last,formatter:v=>fmt(v),hideOverlap:true},axisTick:{show:last},axisLine:{show:last}},tooltip:{trigger:'axis',renderMode:'richText',formatter:tooltip},...extra,yAxis:{...yAxis,...extra.yAxis}};
+}
+function frontierPoints(rows,frontiers,key) {
+  const grouped=new Map();
+  for(const f of frontiers){
+    const r=rows.find(r=>r.global_iteration===f.global_iteration);
+    if(!r)continue;
+    if(!grouped.has(f.global_iteration))grouped.set(f.global_iteration,{row:r,sizes:[],target:`${f.target_family} r${f.target_iteration}`});
+    grouped.get(f.global_iteration).sizes.push(f.board_size);
+  }
+  return [...grouped.values()].map(({row:r,sizes,target})=>[Number(r.global_iteration),Number(r[key]),`SZ ${sizes.sort((a,b)=>Number(a)-Number(b)).join(', ')} · ${r.family} r${r.iteration} · training window: ${target}`]);
+}
+function timingSeries(rows) {
+  const phases={selfplay:'Self-play + caches',window:'Window preparation',training:'Training',arena:'Arena',reporting:'Evaluation/reporting',export:'Export',saving:'Model saving',other:'Other overhead'};
+  // ECharts stacks the first numeric dimension: minutes must precede iteration
+  // so bars stack vertically while sharing the other panels' numeric x axis.
+  return Object.entries(phases).map(([key,name])=>({name,type:'bar',stack:'time',barMaxWidth:16,dimensions:['minutes','iteration'],encode:{x:'iteration',y:'minutes'},data:rows.map(r=>({value:[Number(r[key])/60,Number(r.global_iteration)],itemStyle:{opacity:r.complete==='1'?1:.4,decal:r.estimated==='1'?{symbol:'rect',dashArrayX:[1,0],dashArrayY:[2,4],rotation:-Math.PI/4,color:'#0008'}:undefined}}))}));
+}
+function renderIterations(v,t,d,frontiers,families) {
+  const range=iterationRange([v,t,d]),plots=[];
+  for(const id of ['games','positions']){
+    const series=groupLines(v,id,'global_iteration',families);
+    series.push({name:'Oldest training source',type:'scatter',symbol:star,symbolSize:14,clip:false,itemStyle:{color:'#f4d576'},data:frontierPoints(v,frontiers,id)});
+    plots.push({id,series});
+  }
+  plots.push({id:'timing',series:timingSeries(t),extra:{tooltip:{trigger:'axis',renderMode:'richText',formatter:p=>{
+    if(!p.length)return '';const r=t[p[0].dataIndex];
+    return `${r.family} r${r.iteration} · ${r.estimated==='1'?'estimated':'measured'}${r.complete==='1'?'':' · partial'}\n`+p.map(s=>`${s.seriesName}: ${fmt(s.value[0])} min`).join('\n');
+  }}}});
+  plots.push({id:'speed',series:[line('Measured',t.map(r=>[Number(r.global_iteration),r.estimated==='0'?number(r.moves_per_second):null,`${r.family} r${r.iteration}`])),line('Historical estimate',t.map(r=>[Number(r.global_iteration),r.estimated==='1'?number(r.moves_per_second):null,`${r.family} r${r.iteration}`]),{lineStyle:{type:'dashed',width:2}})]});
+  plots.push({id:'draws',series:[line('Natural draws',d.map(r=>[Number(r.global_iteration),Number(r.draws)/Number(r.games)*100,`${r.family} r${r.iteration} · ${r.draws}/${r.games}`])),line('Truncated / unknown',d.map(r=>[Number(r.global_iteration),Number(r.truncated)/Number(r.games)*100,`${r.family} r${r.iteration} · ${r.truncated}/${r.games}`]),{lineStyle:{type:'dashed',width:1}})],extra:{yAxis:{max:v=>Math.max(1,Math.min(100,Math.ceil(v.max*1.2)))}}});
+  const active=plots.filter(p=>p.series.some(s=>s.data?.some(d=>d!=null&&(Array.isArray(d)?d[1]!=null:true))));
+  for(const plot of plots){
+    const card=$(plot.id).parentElement,last=plot===active.at(-1);card.hidden=!active.includes(plot);card.classList.toggle('iteration-last',last);
+    if(!card.hidden)chart(plot.id,plot.series,iterationOptions(range,last,plot.extra));
+  }
+  if(!active.length){$('games').parentElement.hidden=false;chart('games',[],iterationOptions(range,true));}
+}
+function renderMetrics(rows) {
+  const parent=$('metrics-panel'),labels={loss:'Total loss',policy_ce:'Policy CE',value_mse:'Value MSE',score_mse:'Score MSE',ownership_mse:'Ownership MSE'};
+  if(!rows.length){const card=element('section','No saved training metrics for this selection yet.',parent);card.className='card wide loss-card metric-card';return;}
+  const range=iterationRange([rows.map(r=>({global_iteration:r.global_epoch}))]),keys=Object.keys(labels);
+  for(const [index,key] of keys.entries()){
+    const last=index===keys.length-1,card=element('section',null,parent);
+    card.className='card wide loss-card metric-card'+(key==='loss'?' metric-total':'')+(last?' metric-last':'');
+    const dom=element('div',null,card);dom.id='loss-'+key;dom.className='chart';
+    element('span',labels[key],card).className='metric-label';
+    const series=['train','validation'].map(phase=>{
+      const values=new Map(rows.filter(r=>r.phase===phase).map(r=>[Number(r.global_epoch),r])),epochs=[...values.keys()],data=[];
+      if(epochs.length)for(let epoch=Math.min(...epochs);epoch<=Math.max(...epochs);epoch++){
+        const r=values.get(epoch);data.push([epoch,r?Number(r[key]):null,r?`${r.family} r${r.iteration} · epoch ${r.epoch}`:'Missing saved epoch']);
+      }
+      return line(phase,data,{markLine:phase==='train'?boundary(rows,'global_epoch'):undefined});
+    });
+    const options=iterationOptions(range,last,{yAxis:fittedRange(rows.map(r=>Number(r[key])),true)});
+    options.xAxis.name=last?'Lineage training epoch':'';
+    options.yAxis.axisLabel={formatter:v=>v!==0&&Math.abs(v)<0.001?v.toExponential(1):v.toLocaleString(undefined,{maximumSignificantDigits:4})};
+    chart(dom.id,series,options);
+  }
+}
+function ratingBoards(files) {
+  return files.flatMap(name=>{const match=/^networks(\d+)\.csv$/.exec(name);return match?[match[1]]:[];}).sort((a,b)=>Number(a)-Number(b));
+}
+function ratingRows(ratings,catalog,selected,family) {
+  return ratings.filter(r=>r.network!=='random'&&(!family||net(r.network)?.[1]===family)&&(selected||catalog.lineages.some(l=>l.id===r.lineage&&l.history.includes(r.network))));
+}
+function ratingMaximum(tables,catalog,selected,family) {
+  let maximum=1;
+  for(const [,rows] of tables)for(const r of ratingRows(rows,catalog,selected,family)){
+    const lineage=selected||r.lineage,progress=catalog.lineages.find(l=>l.id===lineage)?.progress?.[r.network];
+    if(progress?.data_positions!=null)maximum=Math.max(maximum,progress.data_positions);
+  }
+  const step=10**Math.floor(Math.log10(maximum))/2;
+  return Math.ceil(maximum/step)*step;
+}
+function fittedRange(values,nonnegative=false) {
+  const known=values.filter(Number.isFinite);
+  if(!known.length)return {min:0,max:1};
+  const low=Math.min(...known),high=Math.max(...known),span=high-low||Math.max(Math.abs(low)*0.02,1);
+  const step=10**Math.floor(Math.log10(span))/(nonnegative?10:2),padding=span*(high===low?0.5:0.05);
+  const min=Math.floor((low-padding)/step)*step,max=Math.ceil((high+padding)/step)*step;
+  return {min:nonnegative?Math.max(0,min):min,max};
+}
+function ratingRange(tables,catalog,selected,family) {
+  if(!family)return {min:0,max:ratingMaximum(tables,catalog,selected,family)};
+  const positions=[];
+  for(const [,rows] of tables)for(const r of ratingRows(rows,catalog,selected,family)){
+    const lineage=selected||r.lineage,value=catalog.lineages.find(l=>l.id===lineage)?.progress?.[r.network]?.data_positions;
+    if(value!=null)positions.push(value);
+  }
+  return fittedRange(positions,true);
+}
+function renderRatings(size,ratings,catalog,current,families,maximum,last,minimum=0) {
+  const card=element('section',null,$('ratings-panel'));card.className=`card wide rating-card rating-size-${Number(size)}`+(last?' rating-last':'');
+  const dom=element('div',null,card);dom.id=`ratings-${size}`;dom.className='chart';
+  element('span',`${Number(size)}×${Number(size)}`,card).className='rating-board';
+  const rated=ratingRows(ratings,catalog,selected,family),reference=ratings.find(r=>r.network==='random');
+  const ratingSeries=[],vertical=[];
+  const ratingGroups=selected?families.map((name,i)=>({name,color:palette[i%palette.length],lineage:current})):catalog.lineages.map((l,i)=>({name:l.id,color:palette[i%palette.length],lineage:l}));
+  let missingPositions=0;
+  for(const {name,color,lineage:l} of ratingGroups){
+    const points=[];
+    for(const r of rated.filter(r=>selected?(l.progress?.[r.network]?.family||net(r.network)?.[1])===name:r.lineage===l.id)){
+      const x=l.progress?.[r.network]?.data_positions;
+      // d includes inherited/bootstrap positions; never substitute volume sums.
+      if(x==null){missingPositions++;continue;}
+      points.push({r,x});vertical.push(Number(r.rating)-Number(r.deviation),Number(r.rating)+Number(r.deviation));
+    }
+    points.sort((a,b)=>a.x-b.x||natural(a.r.network,b.r.network));
+    if(!points.length)continue;
+    const label=({r,x})=>`${r.network} · ${r.rating} ± ${r.deviation} · ${r.games} games\nd · ${fmt(x)} generated positions`;
+    const data=points.map(p=>[p.x,Number(p.r.rating),label(p)]);
+    ratingSeries.push(line(name,data,{showSymbol:true,itemStyle:{color},lineStyle:{color,width:2}}));
+    // The single page legend describes these symbols without interactive toggles.
+    ratingSeries.push({name,type:'scatter',symbol:star,symbolSize:16,itemStyle:{color,borderColor:'#e5edf8',borderWidth:1},
+      data:points.filter(p=>l.history.includes(p.r.network)).map(p=>[p.x,Number(p.r.rating),label(p)])});
+    ratingSeries.push(line(name,points.map(p=>[p.x,Number(p.r.rating),p.r.network]),{type:'custom',silent:true,itemStyle:{color},tooltip:{show:false},renderItem:(params,api)=>{
+      const p=points[params.dataIndex],x=api.coord([p.x,Number(p.r.rating)]),lo=api.coord([p.x,Number(p.r.rating)-Number(p.r.deviation)]),hi=api.coord([p.x,Number(p.r.rating)+Number(p.r.deviation)]);
+      return {type:'line',shape:{x1:x[0],x2:x[0],y1:lo[1],y2:hi[1]},style:{stroke:color,opacity:.4}};
+    }}));
+  }
+  if(!family&&Number(size)===9&&reference)ratingSeries.push({name:'Champion',type:'scatter',symbol:star,symbolSize:18,clip:false,itemStyle:{color:'#e5edf8'},data:[[0,Number(reference.rating),`Random · ${reference.rating} · 0 training games\nd · 0 generated positions`]]});
+  if(missingPositions)element('p',`${missingPositions} checkpoint(s) omitted: cumulative generated positions unknown.`,card).className='note';
+  const yRange=family?fittedRange(vertical):{min:[13,19].includes(Number(size))?1600:0};
+  chart(dom.id,ratingSeries,{grid:{left:58,right:18,top:6,bottom:last?46:8},xAxis:{type:'value',name:last?'d · Cumulative generated positions':'',nameLocation:'middle',nameGap:28,min:minimum,max:maximum,minInterval:1,axisLabel:{show:last,formatter:v=>fmt(v),hideOverlap:true},axisTick:{show:last},axisLine:{show:last}},yAxis:{type:'value',...yRange,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}},tooltip:{trigger:'item',renderMode:'richText',formatter:p=>p.value[2]}});
+  if(ratingSeries.some(s=>s.type==='scatter'&&s.data.length))legendItems.set('Champion',{color:'#e5edf8',shape:'star'});
+  if(ratingSeries.some(s=>s.type==='custom'&&s.data.length))legendItems.set('Rating deviation',{color:'#a2b1c6',shape:'deviation'});
+}
+function renderChampions(catalog,tables) {
+  $('champions-head').replaceChildren();$('champions').replaceChildren();
+  const head=element('tr',null,$('champions-head'));
+  for(const title of ['Lineage','Champion',...tables.map(([size])=>`${Number(size)}×${Number(size)}`)])element('th',title,head);
+  for(const l of catalog.lineages){
+    const row=element('tr',null,$('champions'));
+    link(l.id,trainingURL(l.id,'','ratings'),element('td',null,row));element('td',l.champion||'—',row);
+    for(const [size,ratings] of tables){
+      const r=ratings.find(r=>r.network===l.champion&&r.lineage===l.id),cell=element('td',r?`${r.rating} ± ${r.deviation}`:'—',row);
+      if(r)cell.title=`${fmt(r.games)} rated games on ${Number(size)} × ${Number(size)}`;
+    }
+  }
+}
+function setURL(){history.replaceState(null,'',trainingURL(selected,family,tab));}
+async function render() {
+  if(loading)return;loading=true;
+  $('refresh').disabled=true;
+  $('status').textContent='Reading CSVs…';
+  try {
+    if(!window.echarts)throw new Error('Chart library did not load');
+    const response=await fetch('/api/training',{cache:'no-store'});
+    if(!response.ok)throw new Error(`Catalog: HTTP ${response.status}`);
+    const catalog=await response.json();
+    if(selected&&!catalog.lineages.some(l=>l.id===selected))throw new Error(`Unknown lineage: ${selected}`);
+    const current=catalog.lineages.find(l=>l.id===selected);
+    const root='/artifacts/', base=selected?root+encodeURIComponent(selected)+'/':root;
+    const files=current?.files||catalog.files;
+    const sizes=ratingBoards(files);
+    const iterationFiles=['volume','timing','draws','window-frontiers'];
+    const [tables,volume,metrics,timing,draws,frontiers] = await Promise.all([
+      tab==='ratings'?Promise.all(sizes.map(async size=>[size,await csv(base+`networks${size}.csv`,files)])):Promise.resolve([]),
+      ...['volume','metrics','timing','draws','window-frontiers'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
+    const families=[...new Set([...volume,...metrics,...timing,...Object.values(current?.progress||{})].map(r=>r.family).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
+    if(!families.includes(family)||!selected)family='';
+    setURL();updateBreadcrumbs();updateNavigation(catalog,families);
+    const filtered=rows=>family?rows.filter(r=>r.family===family):rows;
+    const v=filtered(volume),m=filtered(metrics),t=filtered(timing),d=filtered(draws);
+    clearHover();legendItems.clear();seriesColors.clear();
+    for(const c of charts)c.dispose();charts.length=0;
+    for(const node of document.querySelectorAll('.loss-card,.rating-card'))node.remove();
+    for(const node of document.querySelectorAll('.chart'))node.replaceChildren();
+    $('family-control').hidden=!selected;$('champions-card').hidden=!!selected;
+    for(const name of ['ratings','iterations','metrics'])$(name+'-panel').hidden=tab!==name||(name!=='ratings'&&!selected);
+    $('lineage-prompt').hidden=!!selected||tab==='ratings';
+    $('lineage-prompt-text').textContent=`Choose a lineage above to view its ${tab==='metrics'?'learning metrics':'self-play volume, timing and outcomes'}.`;
+    if(tab==='ratings'){
+      if(!selected)renderChampions(catalog,tables);
+      const visible=family?tables.filter(([,rows])=>ratingRows(rows,catalog,selected,family).some(r=>current?.progress?.[r.network]?.data_positions!=null)):tables;
+      const range=ratingRange(visible,catalog,selected,family);
+      for(const [index,[size,rows]] of visible.entries())renderRatings(size,rows,catalog,current,families,range.max,index===visible.length-1,range.min);
+      if(!visible.length){const card=element('section',family?'No rated checkpoints for this family.':'No rating summaries yet.',$('ratings-panel'));card.className='card wide rating-card';}
+    }
+    if(selected&&tab==='iterations')renderIterations(v,t,d,frontiers,families);
+    if(selected&&tab==='metrics')renderMetrics(m);
+    renderLegend();
+    const sources=(tab==='ratings'?sizes.map(size=>`networks${size}.csv`):selected?(tab==='metrics'?['metrics.csv']:iterationFiles.map(name=>name+'.csv')):[]).filter(name=>files.includes(name));
+    $('downloads').replaceChildren();$('downloads').hidden=!sources.length;
+    if(sources.length)element('span','CSV sources:',$('downloads'));
+    for(const name of sources)link(name,base+name,$('downloads'));
+    $('status').textContent=`Read ${new Date().toLocaleTimeString()} · ${selected?'lineage-wide CSVs':'shared rating summaries'}`;
+    // Later panels/downloads can introduce the page scrollbar after the first
+    // chart was sized. Re-measure the completed layout before linking columns.
+    for(const c of charts)c.resize();
+    setupHover(tab==='ratings'?ratingColumns(tables,catalog,selected,family):tab==='iterations'?iterationColumns(v,t,d,frontiers):metricColumns(m));
+  } catch(error){$('status').textContent=`Could not load overview: ${error.message}`;console.error(error);}
+  finally{loading=false;$('refresh').disabled=false;}
+}
+$('refresh').onclick=render;
+window.addEventListener('resize',()=>{hideHover();charts.forEach(c=>c.resize());});
+window.addEventListener('scroll',()=>hideHover(),{passive:true});
+window.addEventListener('keydown',event=>{if(event.key==='Escape')hideHover();});
+setInterval(()=>{if(!document.hidden)render();},60000);updateBreadcrumbs();render();
+</script>
+</body>
+</html>

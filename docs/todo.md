@@ -4,29 +4,6 @@ This is a living document.
 Remove tasks when implemented.
 Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
-## Now: Graphs and training overview
-
-we have various pretty graphs scattered all over the place. i'd like to systematize
-them a little and make them even nicer to view. i'm imagining appending to .csv files
-and then using some js library to make pretty charts out of that. but we need to talk
-where they should live. current list of things i look at often:
-- runs/20261207-074439-cg14/metrics.png - where does it come from? i think i want this
-stored in like artifacts/20261122/metrics.csv for all the 20261122 lineage cg's ?
-- runs/20261207-074439-cg14/timing.png - perhaps same dir as above just timing.csv and
-also for all the lineage's cg's, i want this to also include the moves/s !
-- artifacts/20261122/volume.csv is already in the right place!
-- artifacts/20261122/networks*.csv are in the right place!
-
-perhaps we'll want to use and unify the columns `family` and `iteration` and
-`global_iteration`, and get rid of `network` and `run` and the other ways of
-identifying things? (but be mindful: the current running cg14 will still touch these
-files! so perhaps we do that later?)
-
-so i guess i want like a global overview where i can see perhaps the global champion
-ratings and from which i can get to a concrete lineage to
-see its details?
-
-
 ## Training efficiency experiments — next priority
 
 - [ ] **Investigate policy-target contamination by mandatory exploration:** Neural

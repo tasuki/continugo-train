@@ -113,8 +113,10 @@ class TimingTests(unittest.TestCase):
                 with (
                     patch.object(plot_timing, "collect", return_value=["row"]) as collect,
                     patch.object(plot_timing, "plot") as plot,
+                    patch("continugo_train.training_data.update") as update_csv,
                 ):
                     plot_timing.update(entrypoint)
+                update_csv.assert_called_once_with(entrypoint)
                 collect.assert_called_once_with(root)
                 self.assertEqual(
                     [call.args[1] for call in plot.call_args_list],

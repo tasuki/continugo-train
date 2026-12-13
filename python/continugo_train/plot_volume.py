@@ -32,7 +32,9 @@ def run_name(directory):
 def family_name(directory):
     receipt = directory.parent / "launch.json"
     if receipt.is_file():
-        return json.loads(receipt.read_text())["family"]
+        family = json.loads(receipt.read_text()).get("family")
+        if family:
+            return family
     match = re.search(r"(?:^|-)(cg\d+)(?:-|$)", run_name(directory))
     return match[1] if match else run_name(directory)
 
@@ -49,7 +51,8 @@ def source_runs(store, extra=()):
             runs[directory] = meta["family"]
     for run in extra:
         directory = loop_directory(run)
-        runs.setdefault(directory, family_name(directory))
+        if directory not in runs:
+            runs[directory] = family_name(directory)
     return sorted(runs.items(), key=lambda row: (natural_order(row[1]), natural_order(run_name(row[0]))))
 
 

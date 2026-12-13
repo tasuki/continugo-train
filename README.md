@@ -96,11 +96,17 @@ mise run arena -- --help
 mise run rate-models -- --help
 ```
 
-## Play locally
+## Play locally and training overview
 
 ```sh
+mise run play                         # overview only; no model or native build
 mise run play -- --model artifacts/20261122/models/cg11/r0055
 ```
+
+The [training overview](docs/current/training-overview.md) is at **`/training`** on
+this same server: global champions and ratings, clickable lineages, losses, volume,
+timing and moves/s. Bookmark `/training?lineage=20261122&family=cg14` to focus on a
+campaign. `mise run training-data` refreshes its lineage-wide CSVs without a server.
 
 Open the printed URL (no query flags needed). Under **Play**, choose **Human**
 (both moves) or **Bot**, your colour, board size (presets or custom), and komi,

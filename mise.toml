@@ -132,8 +132,12 @@ depends = ["build-ratings"]
 run = ".venv/bin/python -m continugo_train.round_robin"
 
 [tasks.play]
-description = "Play a saved model in the local browser (CPU by default)"
+description = "Training overview at /training; add --model for browser play (CPU by default)"
 run = ".venv/bin/python -m continugo_train.play"
+
+[tasks.training-data]
+description = "Refresh lineage-wide training overview CSVs (no games or inference)"
+run = ".venv/bin/python -m continugo_train.training_data"
 
 [tasks.infer]
 description = "Native ONNX diagnostics (CUDA by default; --device cpu for CPU)"

@@ -1,4 +1,5 @@
 """The browser bridge uses one JSON line per request, including worker errors."""
+
 import functools
 import io
 import json
@@ -9,7 +10,9 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from continugo_train import play
 from continugo_train.play import Handler
 
 
@@ -18,6 +21,64 @@ class PlayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             check_browser_bridge(Path(directory))
 
+    def test_dashboard_startup_skips_native_build_and_inference(self):
+        with (
+            patch("continugo_train.training_data.refresh") as refresh,
+            patch.object(play, "ThreadingHTTPServer") as http,
+            patch.object(play.subprocess, "run") as build,
+            patch.object(play.subprocess, "Popen") as worker,
+            patch.object(play, "inference_environment") as inference,
+        ):
+            server = http.return_value.__enter__.return_value
+            server.serve_forever.side_effect = KeyboardInterrupt
+            play.main([])
+            refresh.assert_called_once_with(play.ROOT)
+            build.assert_not_called()
+            worker.assert_not_called()
+            inference.assert_not_called()
+            self.assertTrue(server.dashboard_only)
+            self.assertIsNone(server.worker)
+
+    def test_training_routes_without_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "artifacts/lineage").mkdir(parents=True)
+            (root / "artifacts/lineage/metrics.csv").write_text("family,loss\ncg1,2\n")
+            (root / "python/continugo_train").mkdir(parents=True)
+            (root / "python/continugo_train/example.py").write_text("# exposed package file")
+            with ThreadingHTTPServer(
+                ("127.0.0.1", 0), functools.partial(Handler, directory=directory)
+            ) as server:
+                server.worker = None
+                server.simulations = 128
+                server.dashboard_only = True
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                client = HTTPConnection(*server.server_address)
+                try:
+                    for route, status, expected in [
+                        ("/", 302, b""),
+                        ("/training?lineage=lineage", 200, b"ContinuGo"),
+                        ("/training/", 200, b"ContinuGo"),
+                        ("/continugo_train/example.py", 200, b"exposed package file"),
+                        ("/artifacts/lineage/metrics.csv", 200, b"cg1,2"),
+                        ("/api/training", 200, b'"id": "lineage"'),
+                        ("/api/bot", 200, b'"available": false'),
+                    ]:
+                        client.request("GET", route)
+                        response = client.getresponse()
+                        self.assertEqual(response.status, status, route)
+                        self.assertIn(expected, response.read())
+                        self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                    client.request("POST", "/api/move", "{}")
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 503)
+                    self.assertIn(b"No model loaded", response.read())
+                finally:
+                    client.close()
+                    server.shutdown()
+                    thread.join()
+
 
 def check_browser_bridge(tmp_path):
     (tmp_path / "index.html").write_text("board")
@@ -25,7 +86,9 @@ def check_browser_bridge(tmp_path):
         stdin=io.StringIO(),
         stdout=io.StringIO('{"move":null}\n{"error":"Game is finished"}\n'),
     )
-    with ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(tmp_path))) as server:
+    with ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Handler, directory=str(tmp_path))
+    ) as server:
         server.worker = worker
         server.worker_lock = threading.Lock()
         server.simulations = 73
@@ -47,7 +110,10 @@ def check_browser_bridge(tmp_path):
                 response = client.getresponse()
                 assert response.status == status
                 assert json.loads(response.read()) == expected
-            assert [json.loads(line) for line in worker.stdin.getvalue().splitlines()] == [request, request]
+            assert [json.loads(line) for line in worker.stdin.getvalue().splitlines()] == [
+                request,
+                request,
+            ]
             client.request("POST", "/api/move", "not json")
             response = client.getresponse()
             assert response.status == 400

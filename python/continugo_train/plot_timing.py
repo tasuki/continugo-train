@@ -112,14 +112,15 @@ def arena_history(store, family):
     return totals
 
 
-def collect(run, *, estimates=True):
+def collect(run, *, estimates=True, state=None, family=None):
     import torch
 
     run = Path(run).resolve()
     root = run / "loop" if (run / "loop/loop.pt").is_file() else run
-    state = torch.load(root / "loop.pt", map_location="cpu", weights_only=True)
+    if state is None:
+        state = torch.load(root / "loop.pt", map_location="cpu", weights_only=True)
     launch = root.parent / "launch.json"
-    family = json.loads(launch.read_text())["family"] if launch.exists() else None
+    family = family or (json.loads(launch.read_text()).get("family") if launch.exists() else None)
     historical_arena = arena_history(state["config"]["model_store"], family) if estimates else {}
     rounds = []
     for iteration in state["iterations"]:
@@ -198,6 +199,9 @@ def plot(rounds, output, title="Iteration timing"):
 
 
 def update(run):
+    from .training_data import update as update_csv
+
+    update_csv(run)
     run = Path(run)
     if (run / "loop/loop.pt").is_file():
         run = run / "loop"

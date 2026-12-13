@@ -273,6 +273,9 @@ def plot_draws(rates, output, title):
 
 def update(run):
     """Refresh campaign plots after epochs/batches; plotting cannot stop learning."""
+    from .training_data import update as update_csv
+
+    update_csv(run)
     run = plot_directory(run)
     try:
         try:

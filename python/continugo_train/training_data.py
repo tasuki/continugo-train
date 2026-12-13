@@ -1,0 +1,455 @@
+"""Rebuildable lineage-wide CSVs for /training; never modifies training state."""
+
+import argparse
+import csv
+import fcntl
+import io
+import json
+import sys
+from pathlib import Path
+
+from . import plot_metrics, plot_timing, plot_volume
+from .paths import ROOT, plot_directory
+from .timing import journal as timing_journal
+
+VERSION = 2
+IDENTITY = ("family", "iteration", "global_iteration", "run")
+METRICS = (*IDENTITY, "epoch", "global_epoch", "phase", *(name for name, _ in plot_metrics.METRICS))
+TIMING = (
+    *IDENTITY,
+    "estimated",
+    "complete",
+    *plot_timing.PHASES,
+    "games",
+    "moves",
+    "moves_per_second",
+)
+DRAWS = (*IDENTITY, "games", "draws", "truncated")
+FRONTIERS = (
+    "board_size",
+    "global_iteration",
+    "family",
+    "iteration",
+    "target_family",
+    "target_iteration",
+)
+
+
+def atomic_text(path, text):
+    if path.exists() and path.read_text() == text:
+        return
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(text)
+    temporary.replace(path)
+
+
+def write_csv(path, fields, rows):
+    """Publish complete snapshots: live epochs/retries and timing totals can change."""
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    atomic_text(path, stream.getvalue())
+
+
+def discover_runs(store, extra=()):
+    runs = dict(plot_volume.source_runs(store, extra))
+    # Provenance includes saved models only. Launch receipts also cover unsaved actors.
+    for launch in (store.parent.parent / "runs").glob("*/launch.json"):
+        receipt = json.loads(launch.read_text())
+        destination = receipt.get("config", {}).get("model_store")
+        if destination and Path(destination).resolve() == store.resolve():
+            directory = plot_volume.loop_directory(launch.parent)
+            if (directory / "loop.pt").is_file():
+                runs[directory] = receipt["family"]
+    # Keep runs whose last saved checkpoint has been pruned.
+    volume = store / "volume.csv"
+    if volume.exists():
+        with volume.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                directory = plot_volume.loop_directory(store.parent.parent / "runs" / row["run"])
+                if (directory / "loop.pt").is_file():
+                    runs.setdefault(directory, row["family"])
+    return runs
+
+
+def signature(directory, store):
+    campaign = directory.parent if directory.name == "loop" else directory
+    paths = {
+        directory / "loop.pt",
+        campaign / "launch.json",
+        campaign / "initial-training/training.log",
+        store / "ratings/evaluator.log",
+    }
+    for pattern in (
+        "iteration-*/train-attempt-*/training.log",
+        "iteration-*/timing.jsonl",
+        "iteration-*/train-attempt-*.log",
+        "iteration-*/model-export.log",
+        "iteration-*/ratings.log",
+        "iteration-*/selfplay/attempt-*/selfplay.log",
+    ):
+        paths.update(directory.glob(pattern))
+    return [
+        [str(p), s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+        for p in sorted(paths)
+        if p.is_file()
+        for s in [p.stat()]
+    ]
+
+
+def summarize(directory, family, state):
+    losses, draws = [], []
+    campaign = directory.parent if directory.name == "loop" else directory
+    try:
+        jobs = plot_metrics.collect_jobs(campaign)
+    except ValueError as error:
+        if "no saved-epoch" not in str(error):
+            raise
+        jobs = []
+    for job in jobs:
+        number = int(job.label.split()[-1]) if job.label.startswith("Round ") else 0
+        for epoch, phases in sorted(job.epochs.items()):
+            for phase, values in phases.items():
+                losses.append({"iteration": number, "epoch": epoch, "phase": phase, **values})
+    iterations = {item["number"]: item for item in state["iterations"]}
+    for number, item in iterations.items():
+        games = item.get("games") or []
+        if games and all(g is not None for g in games):
+            draws.append(
+                {
+                    "iteration": number,
+                    "games": len(games),
+                    "draws": sum(g["result"] == "0" for g in games),
+                    "truncated": sum(g["result"] is None for g in games),
+                }
+            )
+    try:
+        timings = plot_timing.collect(directory, state=state, family=family)
+    except ValueError as error:
+        if "no iteration timing evidence" not in str(error):
+            raise
+        timings = []
+    times = []
+    for row in timings:
+        games = iterations[row.number].get("games") or []
+        # Never combine a partial batch numerator with a whole-stage denominator.
+        full = bool(games) and all(g is not None for g in games)
+        moves = sum(g["moves"] for g in games) if full else ""
+        seconds = row.seconds["selfplay"]
+        selfplay_done = row.estimated or any(
+            e["phase"] == "selfplay" and e["completed"]
+            for e in plot_timing.read_events(timing_journal(directory, row.number))
+        )
+        times.append(
+            {
+                "iteration": row.number,
+                "estimated": int(row.estimated),
+                "complete": int(row.complete),
+                **row.seconds,
+                "games": len(games) if full else "",
+                "moves": moves,
+                "moves_per_second": moves / seconds
+                if full and seconds > 0 and selfplay_done
+                else "",
+            }
+        )
+    return {
+        "family": family,
+        "metrics": losses,
+        "timing": times,
+        "draws": draws,
+        "last_completed": max(
+            (n for n, item in iterations.items() if item.get("completed")), default=0
+        ),
+    }
+
+
+def csv_history(store, runs):
+    """Tracked CSVs remain usable on checkouts without gitignored runs/caches."""
+    by_run = {}
+    for table, fields in (("metrics", METRICS), ("timing", TIMING), ("draws", DRAWS)):
+        path = store / f"{table}.csv"
+        if not path.exists():
+            continue
+        with path.open(newline="") as stream:
+            reader = csv.DictReader(stream)
+            if reader.fieldnames != list(fields):
+                continue
+            for row in reader:
+                key = (row["family"], row["run"])
+                entry = by_run.setdefault(
+                    key,
+                    {
+                        "family": row["family"],
+                        "metrics": [],
+                        "timing": [],
+                        "draws": [],
+                        "last_completed": 0,
+                    },
+                )
+                integers = {
+                    "iteration",
+                    "epoch",
+                    "estimated",
+                    "complete",
+                    "games",
+                    "moves",
+                    "draws",
+                    "truncated",
+                }
+                record = {}
+                for key, value in row.items():
+                    if key in ("family", "global_iteration", "run", "global_epoch"):
+                        continue
+                    record[key] = (
+                        value
+                        if value == "" or key == "phase"
+                        else (int(value) if key in integers else float(value))
+                    )
+                entry[table].append(record)
+                if table == "timing" and record["complete"]:
+                    entry["last_completed"] = max(entry["last_completed"], record["iteration"])
+    volume = store / "volume.csv"
+    if volume.exists():
+        with volume.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                entry = by_run.get((row["family"], row["run"]))
+                if entry:
+                    entry["last_completed"] = max(entry["last_completed"], int(row["iteration"]))
+    result = {}
+    for (family, name), entry in by_run.items():
+        directory = next(
+            (p for p, f in runs.items() if f == family and plot_volume.run_name(p) == name),
+            store.parent.parent / "runs" / name / "loop",
+        )
+        result[str(directory)] = entry
+    return result
+
+
+def export_store(store, *, extra=(), current=None):
+    """Incremental per-run cache; historical CSV rows survive archived loop states."""
+    import torch
+
+    store = Path(store).resolve()
+    store.mkdir(parents=True, exist_ok=True)
+    current = current or {}
+    with (store / ".training.lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cache_path = store / ".training-cache.json"
+        cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+        entries = cache.get("runs", {}) if cache.get("version") == VERSION else {}
+        runs = discover_runs(store, extra)
+        known = {(e["family"], plot_volume.run_name(Path(p))): p for p, e in entries.items()}
+        for path, entry in csv_history(store, runs).items():
+            identity = (entry["family"], plot_volume.run_name(Path(path)))
+            if identity not in known:
+                entries[path] = entry
+                known[identity] = path
+        for directory, family in runs.items():
+            old = known.get((family, plot_volume.run_name(directory)))
+            if old and old != str(directory):
+                entries[str(directory)] = entries.pop(old)
+        for path, entry in entries.items():
+            runs.setdefault(Path(path), entry["family"])
+        for directory, family in runs.items():
+            key = str(directory)
+            if not (directory / "loop.pt").exists():
+                continue
+            stamp = signature(directory, store)
+            previous = entries.get(key, {})
+            if previous.get("signature") == stamp and previous.get("family") == family:
+                continue
+            state = current.get(directory)
+            if state is None:
+                state = torch.load(directory / "loop.pt", map_location="cpu", weights_only=True)
+            summary = summarize(directory, family, state)
+            # A live writer may advance during collection. Publish the snapshot,
+            # but don't mark it current against evidence we haven't read yet.
+            stable = stamp if signature(directory, store) == stamp else None
+            entries[key] = {**summary, "signature": stable}
+        tables = {"metrics": [], "timing": [], "draws": []}
+        # Reuse canonical volume numbering, including earlier archived runs
+        # that have no training-export cache yet.
+        volume_offsets = {}
+        volume_path = store / "volume.csv"
+        if volume_path.exists():
+            with volume_path.open(newline="") as stream:
+                for row in csv.DictReader(stream):
+                    volume_offsets[row["run"]] = int(row["global_iteration"]) - int(
+                        row["iteration"]
+                    )
+        offset = epoch_offset = 0
+        for path, entry in sorted(
+            entries.items(),
+            key=lambda item: (
+                plot_volume.natural_order(item[1]["family"]),
+                plot_volume.natural_order(plot_volume.run_name(Path(item[0]))),
+            ),
+        ):
+            identity = {"family": entry["family"], "run": plot_volume.run_name(Path(path))}
+            run_offset = volume_offsets.get(identity["run"], offset)
+            local_epoch_offset = 0
+            rounds = {}
+            for row in entry["metrics"]:
+                rounds[row["iteration"]] = max(rounds.get(row["iteration"], 0), row["epoch"])
+            starts = {}
+            for number, epochs in sorted(rounds.items()):
+                starts[number] = local_epoch_offset
+                local_epoch_offset += epochs
+            for table, rows in tables.items():
+                for row in entry[table]:
+                    record = {**identity, "global_iteration": run_offset + row["iteration"], **row}
+                    if table == "metrics":
+                        record["global_epoch"] = (
+                            epoch_offset + starts[row["iteration"]] + row["epoch"]
+                        )
+                    rows.append(record)
+            offset = max(offset, run_offset + entry["last_completed"])
+            epoch_offset += local_epoch_offset
+        for name, fields in (("metrics", METRICS), ("timing", TIMING), ("draws", DRAWS)):
+            write_csv(store / f"{name}.csv", fields, tables[name])
+        export_frontiers(store)
+        atomic_text(cache_path, json.dumps({"version": VERSION, "runs": entries}) + "\n")
+    return tables
+
+
+def export_frontiers(store):
+    """Project the existing exact volume-window evidence, not an estimated cutoff."""
+    cache = store / ".volume-cache.json"
+    rows = []
+    if not cache.exists() and (store / "window-frontiers.csv").exists():
+        return  # Keep the tracked projection when the internal cache isn't present.
+    if cache.exists():
+        entries = json.loads(cache.read_text()).get("runs", {})
+        ordered = sorted(
+            entries.values(),
+            key=lambda e: (
+                plot_volume.natural_order(e["family"]),
+                plot_volume.natural_order(e.get("rows", [{}])[0].get("run", ""))
+                if e.get("rows")
+                else (),
+            ),
+        )
+        history, offset = {}, 0
+        latest = None
+        for entry in ordered:
+            for row in entry.get("rows", []):
+                history[row["run"], row["iteration"]] = {
+                    **row,
+                    "global_iteration": offset + row["iteration"],
+                }
+                latest = row
+            offset += max((r["iteration"] for r in entry.get("rows", [])), default=0)
+        if latest:
+            for size, frontier in latest.get("training_window", {}).items():
+                oldest = frontier.get("oldest")
+                origin = history.get((oldest[1], oldest[2])) if oldest else None
+                if (
+                    origin
+                    and not frontier["unmapped_games"]
+                    and not frontier["unknown_split_games"]
+                ):
+                    rows.append(
+                        {
+                            "board_size": size,
+                            "global_iteration": origin["global_iteration"],
+                            "family": origin["family"],
+                            "iteration": origin["iteration"],
+                            "target_family": latest["family"],
+                            "target_iteration": latest["iteration"],
+                        }
+                    )
+    write_csv(store / "window-frontiers.csv", FRONTIERS, rows)
+
+
+def update(run, *, state=None):
+    """Best-effort runtime hook, also used by the trainer after every saved epoch."""
+    try:
+        import torch
+
+        directory = plot_volume.loop_directory(plot_directory(run))
+        if not (directory / "loop.pt").is_file():
+            return  # Standalone offline trainer, not a lineage loop.
+        store = state.get("config", {}).get("model_store") if state is not None else None
+        if state is None:
+            # Modern launch receipts identify the store without loading loop.pt
+            # before acquiring the export lock (or rereading unchanged history).
+            launch = directory.parent / "launch.json"
+            if launch.exists():
+                store = json.loads(launch.read_text()).get("config", {}).get("model_store")
+            if not store:
+                snapshot = torch.load(directory / "loop.pt", map_location="cpu", weights_only=True)
+                store = snapshot.get("config", {}).get("model_store")
+        if store:
+            export_store(
+                store, extra=[directory], current={directory: state} if state is not None else None
+            )
+    except Exception as error:  # noqa: BLE001 — reporting must not stop training
+        print(f"WARNING: training CSVs not updated: {error}", file=sys.stderr)
+
+
+def refresh(root=ROOT):
+    for store in sorted((Path(root) / "artifacts").glob("*")):
+        if store.is_dir() and ((store / "models").is_dir() or (store / "volume.csv").is_file()):
+            export_store(store)
+
+
+def rating_progress(store):
+    """Use the same checkpoint d counters as the PNGs, not sums of volume rows."""
+    store = Path(store)
+    archived = store / "ratings/pruned-models.json"
+    sources = (
+        {source["id"]: source for source in json.loads(archived.read_text()).values()}
+        if archived.exists()
+        else {}
+    )
+    for path in sorted(store.glob("models/*/r*/metadata.json")):
+        sources[f"{path.parent.parent.name}-{path.parent.name}"] = json.loads(path.read_text())
+    result = {}
+    for name, source in sources.items():
+        positions = source.get("progress", {}).get("data_positions")
+        if positions is None:
+            continue  # Match the old plots: omit unknown legacy counters.
+        if type(positions) is not int or positions < 0:
+            raise ValueError(f"invalid cumulative generated-position count: {store.name}/{name}")
+        result[name] = {
+            "family": source.get("family", name.rsplit("-r", 1)[0]),
+            "data_positions": positions,
+        }
+    return result
+
+
+def manifest(root=ROOT):
+    """Small live catalog; charts fetch CSVs directly from the same HTTP server."""
+    root = Path(root)
+    lineages = []
+    for store in sorted((root / "artifacts").glob("*")):
+        if not store.is_dir() or not any(store.glob("*.csv")):
+            continue
+        registry = store / "champions.json"
+        champions = json.loads(registry.read_text()) if registry.exists() else {}
+        lineages.append(
+            {
+                "id": store.name,
+                "champion": champions.get("champion"),
+                "history": [r["model"] for r in champions.get("history", [])],
+                "progress": rating_progress(store),
+                "files": [p.name for p in store.glob("*.csv")],
+            }
+        )
+    return {"lineages": lineages, "files": [p.name for p in (root / "artifacts").glob("*.csv")]}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-store", type=Path, help="default: all lineage stores")
+    args = parser.parse_args(argv)
+    if args.model_store:
+        export_store(args.model_store)
+    else:
+        refresh()
+
+
+if __name__ == "__main__":
+    main()
