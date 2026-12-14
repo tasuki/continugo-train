@@ -63,6 +63,47 @@ def freeze(root, run, recipe):
     dump(manifest, {"hashes": hashes, "git_revision": revision})
 
 
+def ordered_checkpoint_manifest(parent):
+    """Recover replay recency from source loops, never from SGF pathname order.
+
+    A trainer manifest is path-sorted, not a replay queue. Plain offline corpora
+    without loop provenance retain their supplied order.
+    """
+    import torch
+
+    rows = parent["manifest"]
+    directories = {
+        directory
+        for row in rows
+        for directory in Path(row["path"]).parents
+        if directory.name == "loop"
+    }
+    if not directories:
+        return list(rows)
+    if len(directories) != 1:
+        raise ValueError("Checkpoint corpus spans multiple loops; explicit replay ordering required")
+    directory = directories.pop()
+    if not (directory / "loop.pt").is_file():
+        raise ValueError(f"Replay ordering requires source loop provenance: {directory}")
+    state = torch.load(directory / "loop.pt", map_location="cpu", weights_only=True)
+    records = [
+        record
+        for iteration in sorted(state["iterations"], key=lambda item: item["number"], reverse=True)
+        for record in iteration.get("games", [])
+        if record is not None
+    ]
+    # Campaign bootstrap rank filenames preserve the previous fork's queue.
+    records.extend(sorted(state["bootstrap"], key=lambda r: (
+        (0, r["replay_rank"]) if "replay_rank" in r else (1, Path(r["source"]).name)
+    )))
+    ranks = {}
+    for record in records:
+        ranks.setdefault(record["sha256"], len(ranks))
+    if any(row["file_sha256"] not in ranks for row in rows):
+        raise ValueError("Checkpoint corpus has games without source replay provenance")
+    return sorted(rows, key=lambda row: ranks[row["file_sha256"]])
+
+
 def fork_checkpoint(parent, family, source, digest):
     """Change identity only: model, momentum, counters and holdouts stay intact."""
     import copy
@@ -225,7 +266,7 @@ def prepare(root, run, recipe, lock_fd=None):
         records = [
             {"path": row["path"], "sha256": row["file_sha256"],
              "game_id": row["game_id"], "eligible_positions": len(row["plies"])}
-            for row in sorted(parent["manifest"], key=lambda row: row["path"])
+            for row in ordered_checkpoint_manifest(parent)
         ]
         config = asdict(loop.LoopConfig(model_store=str(root / "artifacts" / CONTINUING_LINEAGE)))
     else:
@@ -348,7 +389,15 @@ def campaign_runner(run, receipt, *, repository=None):
     class CampaignLoop(loop.LoopRunner):
         def __init__(self, root, state, lock_fd):
             super().__init__(root, state, lock_fd)
-            state["bootstrap"].sort(key=lambda r: Path(r["source"]).name)
+            bootstrap = state["bootstrap"]
+            if any("replay_rank" in r for r in bootstrap):
+                if any(type(r.get("replay_rank")) is not int for r in bootstrap) or len(
+                    {r["replay_rank"] for r in bootstrap}
+                ) != len(bootstrap):
+                    raise ValueError("Incomplete or duplicate bootstrap replay ranks")
+                bootstrap.sort(key=lambda r: r["replay_rank"])
+            else:
+                bootstrap.sort(key=lambda r: Path(r["source"]).name)
 
         def verify_runtime(self):
             super().verify_runtime()

@@ -68,6 +68,13 @@ are imported. Rollouts are bootstrap-only; neural self-play remains unchanged.
 
 ## Forks
 
+For family-to-family continuations, **use `source_loop` and `source_round`**,
+not `source_checkpoint`. The loop's replay queue preserves recency; a trainer's
+path-sorted manifest does not. For example, a continuation of cg14 round 60 uses
+`"source_loop": "runs/20261207-074439-cg14/loop", "source_round": 60`,
+alongside the matching `parent_sha256`. Reserve checkpoint-only imports for
+cases where the source loop is genuinely unavailable, not normal family forks.
+
 A fork recipe pins a completed source round/checkpoint and gives only family, output,
 iteration/rating cadence and loop-setting overrides. The runner inherits the
 parent's search/training configuration, model, SGD momentum, cumulative counters,
@@ -132,7 +139,11 @@ A recipe can use `source_checkpoint` and `parent_sha256` instead of
 store. Preparation imports the checkpoint's complete
 manifest corpus and permanent split ledger, preserving weights, BatchNorm,
 optimizer and cumulative counters. Source checkpoint and every SGF are hash-checked;
-compatible feature caches are reused read-only. Loop settings come directly from
+compatible feature caches are reused read-only. For loop-derived corpora, source
+loop provenance is required to restore newest-first replay ordering; path order
+must never be used as recency. Plain offline corpora retain their supplied order.
+Prefer the loop-state fork described above for normal family continuations.
+Loop settings come directly from
 current `LoopConfig` defaults, not from an ancestral campaign. No tuning overrides
 are necessary. Preparation freezes everything before generation starts.
 

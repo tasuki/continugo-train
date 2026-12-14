@@ -112,6 +112,25 @@ class CampaignTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Parent checkpoint changed"):
                 campaign.prepare(root, run, recipe)
 
+    def test_checkpoint_manifest_recovers_loop_recency_not_path_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "loop"
+            source.mkdir()
+            rows = [
+                {"path": str(source / "iteration-0001/a.sgf"), "file_sha256": "old"},
+                {"path": str(source / "bootstrap/game-000000.sgf"), "file_sha256": "seed"},
+                {"path": str(source / "iteration-0002/a.sgf"), "file_sha256": "new"},
+            ]
+            torch.save({"iterations": [
+                {"number": 1, "games": [{"sha256": "old"}]},
+                {"number": 2, "games": [{"sha256": "new"}]},
+            ], "bootstrap": [{"sha256": "seed", "source": "rank-000000.sgf"}]}, source / "loop.pt")
+            ordered = campaign.ordered_checkpoint_manifest({"manifest": rows})
+            self.assertEqual([r["file_sha256"] for r in ordered], ["new", "old", "seed"])
+            (source / "loop.pt").unlink()
+            with self.assertRaisesRegex(ValueError, "source loop provenance"):
+                campaign.ordered_checkpoint_manifest({"manifest": rows})
+
     def test_incompatible_seed_cache_is_rebuilt_locally(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -149,6 +168,20 @@ class CampaignTests(unittest.TestCase):
                 runner.save_milestone({"number": 5})
                 execute.assert_called_once()
                 self.assertEqual(execute.call_args.args[0][2], "continugo_train.empty_board.timeline")
+
+    def test_explicit_replay_ranks_survive_campaign_resume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cls = campaign.campaign_runner(root, {"rating_every": 0, "runtime_hashes": {}})
+            state = {"config": {}, "bootstrap": [
+                {"source": "rank-000000.sgf", "replay_rank": 1},
+                {"source": "rank-000001.sgf", "replay_rank": 0},
+            ]}
+            cls(root, state, None)
+            self.assertEqual(state["bootstrap"][0]["source"], "rank-000001.sgf")
+            state["bootstrap"][0]["replay_rank"] = 1
+            with self.assertRaisesRegex(ValueError, "duplicate bootstrap replay ranks"):
+                cls(root, state, None)
 
     def report_runner(self, root, every=5, lineage="20261122"):
         run = root / "runs/test"
