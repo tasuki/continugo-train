@@ -22,6 +22,7 @@ button { cursor:pointer } #status { margin-left:auto; font-size:12px; max-width:
 .wide { grid-column:1/-1 } .chart { height:360px; width:100% } .tall { height:430px } .note { font-size:12px; margin-top:8px }
 .legend-item { display:inline-flex; align-items:center; gap:7px; white-space:nowrap } .legend-swatch { display:inline-block; width:20px; flex:none } .legend-line { height:0; border-top:2px solid currentColor } .legend-dashed { border-top-style:dashed } .legend-bar { width:12px; height:10px; background:currentColor; border-radius:2px } .legend-star { width:14px; height:14px; background:currentColor; clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 94%,50% 72%,21% 94%,32% 57%,2% 35%,39% 35%) } .legend-deviation { width:12px; height:12px; border-left:1px solid currentColor }
 .card .rating-board.label-top,.card .iteration-label.label-top,.card .metric-label.label-top { top:16px; bottom:auto }
+.card.family-axis .iteration-label.label-top,.card.family-axis .metric-label.label-top { top:40px }
 #ratings-panel,#iterations-panel,#metrics-panel { gap:8px } .rating-card,.iteration-card,.metric-card { position:relative; padding:8px 12px; border-radius:6px; box-shadow:none } .rating-board,.iteration-label,.metric-label { position:absolute; left:82px; bottom:22px; font-size:32px; font-weight:600; line-height:1; color:var(--text); opacity:0.22; pointer-events:none; user-select:none } .rating-last .rating-board,.iteration-last .iteration-label,.metric-last .metric-label { bottom:60px } .iteration-label,.metric-label { font-size:24px } .rating-card .chart { height:180px } .rating-last .chart { height:210px } .rating-size-9 .chart { height:300px } .rating-size-9.rating-last .chart { height:330px } .iteration-card .chart,.metric-card .chart { height:160px } .iteration-timing .chart,.metric-total .chart { height:220px } .iteration-last .chart,.metric-last .chart { height:190px } .iteration-timing.iteration-last .chart { height:250px }
 .card .chart-caption { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; width:max-content; max-width:calc(100% - 112px); opacity:1; z-index:4 } .chart-label-title { opacity:0.22 } .chart-caption .legend-item { color:var(--muted); font-size:12px; font-weight:400; line-height:1.4 }
 table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums } th,td { text-align:left; padding:10px; border-bottom:1px solid var(--line) } th { color:var(--muted); font-weight:normal }
@@ -198,9 +199,9 @@ function iterationColumns(volume,timing,draws,frontiers,behavior=[]) {
 function metricColumns(metrics) {
   const columns=new Map(),labels={loss:'Total loss',policy_ce:'Policy cross-entropy',value_mse:'Value MSE',score_mse:'Score MSE',ownership_mse:'Ownership MSE'};
   for(const r of metrics){
-    const x=Number(r.global_epoch);
-    if(!columns.has(x))columns.set(x,{x,title:`${r.family} r${r.iteration} · epoch ${r.epoch}`,subtitle:`Lineage epoch ${hoverNumber(x)} · ${r.run}`,sections:[]});
-    columns.get(x).sections.push({title:r.phase==='train'?'Train':'Validation',rows:Object.entries(labels).map(([key,label])=>[label,hoverNumber(r[key])])});
+    const x=Number(r.global_iteration);
+    if(!columns.has(x)||Number(r.epoch)>columns.get(x).epoch)columns.set(x,{x,epoch:Number(r.epoch),title:`${r.family} r${r.iteration} · epoch ${r.epoch}`,subtitle:`Lineage iteration ${hoverNumber(x)} · ${r.run}`,sections:[]});
+    if(Number(r.epoch)===columns.get(x).epoch)columns.get(x).sections.push({title:r.phase==='train'?'Train':'Validation',rows:Object.entries(labels).map(([key,label])=>[label,hoverNumber(r[key])])});
   }
   return [...columns.values()].sort((a,b)=>a.x-b.x);
 }
@@ -330,6 +331,7 @@ function placeChartLabel(instance) {
 }
 function chart(id, series, options={}) {
   const dom=$(id); dom.classList.remove('empty');
+  dom.parentElement.classList.toggle('family-axis',Array.isArray(options.xAxis));
   if(!series.some(s=>s.data?.some(d=>d!=null && (Array.isArray(d)?d[1]!=null:true)))) { dom.textContent='No recorded data for this selection';dom.classList.add('empty');return; }
   const items=new Map();
   for(const [index,s] of series.entries()){
@@ -350,8 +352,10 @@ function chart(id, series, options={}) {
       axisLine:{lineStyle:{color:'#40516b'}}},
     yAxis:{type:'value',splitLine:{lineStyle:{color:'#2c394d'}},axisLabel:{formatter:v=>fmt(v)}},
     ...options,series};
-  configuration.xAxis.splitLine={show:true,lineStyle:{color:'#a2b1c6',opacity:0.12,width:1}};
-  configuration.xAxis.axisPointer={show:false};configuration.tooltip={show:false};
+  const axes=Array.isArray(configuration.xAxis)?configuration.xAxis:[configuration.xAxis];
+  axes[0].splitLine={show:axes[0].splitLine?.show!==false,lineStyle:{color:'#a2b1c6',opacity:0.12,width:1}};
+  for(const axis of axes)axis.axisPointer={show:false};
+  configuration.tooltip={show:false};
   instance.setOption(configuration);
 }
 const line = (name,data,extra={}) => ({name,type:'line',data,showSymbol:false,symbolSize:6,connectNulls:false,lineStyle:{width:2},...extra});
@@ -395,6 +399,42 @@ function iterationOptions(range,last,extra={}) {
   const yAxis={type:'value',min:0,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}};
   return {grid:{left:58,right:18,top:6,bottom:last?46:8},xAxis:{type:'value',...range,name:last?'Lineage iteration':'',nameLocation:'middle',nameGap:28,minInterval:1,axisLabel:{show:last,formatter:v=>fmt(v),hideOverlap:true},axisTick:{show:last},axisLine:{show:last}},tooltip:{trigger:'axis',renderMode:'richText',formatter:tooltip},...extra,yAxis:{...yAxis,...extra.yAxis}};
 }
+function familyBoundaryGrid(options,series,rows,last,first=false) {
+  const starts=new Map();
+  for(const r of rows){
+    // A family starts at its local r0, before its first completed iteration.
+    const x=Number(r.global_iteration)-Number(r.iteration);
+    if(!starts.has(r.family)||x<starts.get(r.family))starts.set(r.family,x);
+  }
+  if(starts.size<2)return;
+  options.xAxis.splitLine={show:false};
+  options.xAxis.axisLabel={show:false};
+  options.xAxis.axisTick={show:false};
+  // Mark-line labels provide exact boundary ticks, rather than rounded axis ticks.
+  for(const s of series)delete s.markLine;
+  if(series.length)series[0].markLine={...boundary(rows,'global_iteration'),
+    data:[...starts].sort((a,b)=>a[1]-b[1]).flatMap(([name,x],index,groups)=>{
+      const [family,start]=groups[Math.max(0,index-1)];
+      const tick={name,xAxis:x};
+      return [
+        {...tick,label:{show:last,position:'start',rotate:0,distance:8,formatter:String(x),color:'#a2b1c6',opacity:1}},
+        {...tick,lineStyle:{opacity:0},label:{show:first,position:'end',rotate:0,distance:8,formatter:`${family} ${x-start}`,color:'#a2b1c6',opacity:1}}
+      ];
+    })};
+}
+// The top axis uses the same coordinates, translated to family-local rounds.
+function familyIterationAxis(options,rows) {
+  const rounds=rows.filter(r=>Number.isFinite(Number(r.global_iteration))).sort((a,b)=>Number(a.global_iteration)-Number(b.global_iteration));
+  const singleFamily=new Set(rounds.map(r=>r.family)).size===1;
+  options.grid.top=30;
+  options.xAxis=[options.xAxis,{...options.xAxis,position:'top',name:'',axisLine:{show:true},axisTick:{show:singleFamily},splitLine:{show:false},axisLabel:{show:singleFamily,hideOverlap:true,formatter:value=>{
+    const r=rounds.findLast(r=>Number(r.global_iteration)<=value);
+    if(!r||value>Number(rounds.at(-1).global_iteration))return '';
+    const iteration=Number(r.iteration)+value-Number(r.global_iteration);
+    return singleFamily?String(iteration):`${r.family} r${iteration}`;
+  }}}];
+  return options;
+}
 function frontierPoints(rows,frontiers,key) {
   const grouped=new Map();
   for(const f of frontiers){
@@ -436,28 +476,38 @@ function renderIterations(v,t,d,frontiers,families,behavior=[]) {
   const active=plots.filter(p=>p.series.some(s=>s.data?.some(d=>d!=null&&(Array.isArray(d)?d[1]!=null:true))));
   for(const plot of plots){
     const card=$(plot.id).parentElement,last=plot===active.at(-1);card.hidden=!active.includes(plot);card.classList.toggle('iteration-last',last);
-    if(!card.hidden)chart(plot.id,plot.series,iterationOptions(range,last,plot.extra));
+    if(!card.hidden){
+      const options=iterationOptions(range,last,plot.extra);
+      const rows=[...v,...t,...d,...behavior];
+      familyBoundaryGrid(options,plot.series,rows,last,plot===active[0]);
+      chart(plot.id,plot.series,plot===active[0]?familyIterationAxis(options,rows):options);
+    }
   }
   if(!active.length){$('games').parentElement.hidden=false;chart('games',[],iterationOptions(range,true));}
 }
 function renderMetrics(rows) {
   const parent=$('metrics-panel'),labels={loss:'Total loss',policy_ce:'Policy CE',value_mse:'Value MSE',score_mse:'Score MSE',ownership_mse:'Ownership MSE'};
   if(!rows.length){const card=element('section','No saved training metrics for this selection yet.',parent);card.className='card wide loss-card metric-card';return;}
-  const range=iterationRange([rows.map(r=>({global_iteration:r.global_epoch}))]),keys=Object.keys(labels);
+  // One point per iteration: show its final saved epoch, including bootstrap r0.
+  const latest=new Map();
+  for(const r of rows)latest.set(r.global_iteration,Math.max(latest.get(r.global_iteration)||0,Number(r.epoch)));
+  rows=rows.filter(r=>Number(r.epoch)===latest.get(r.global_iteration));
+  const range=iterationRange([rows]),keys=Object.keys(labels);
   for(const [index,key] of keys.entries()){
     const last=index===keys.length-1,card=element('section',null,parent);
     card.className='card wide loss-card metric-card'+(key==='loss'?' metric-total':'')+(last?' metric-last':'');
     const dom=element('div',null,card);dom.id='loss-'+key;dom.className='chart';
     element('span',labels[key],card).className='metric-label';
     const series=['train','validation'].map(phase=>{
-      const values=new Map(rows.filter(r=>r.phase===phase).map(r=>[Number(r.global_epoch),r])),epochs=[...values.keys()],data=[];
-      if(epochs.length)for(let epoch=Math.min(...epochs);epoch<=Math.max(...epochs);epoch++){
-        const r=values.get(epoch);data.push([epoch,r?Number(r[key]):null,r?`${r.family} r${r.iteration} · epoch ${r.epoch}`:'Missing saved epoch']);
+      const values=new Map(rows.filter(r=>r.phase===phase).map(r=>[Number(r.global_iteration),r])),iterations=[...values.keys()],data=[];
+      if(iterations.length)for(let iteration=Math.min(...iterations);iteration<=Math.max(...iterations);iteration++){
+        const r=values.get(iteration);data.push([iteration,r?Number(r[key]):null,r?`${r.family} r${r.iteration} · epoch ${r.epoch}`:'Missing saved iteration']);
       }
-      return line(phase,data,{markLine:phase==='train'?boundary(rows,'global_epoch'):undefined});
+      return line(phase,data,{markLine:phase==='train'?boundary(rows,'global_iteration'):undefined});
     });
     const options=iterationOptions(range,last,{yAxis:fittedRange(rows.map(r=>Number(r[key])),true)});
-    options.xAxis.name=last?'Lineage training epoch':'';
+    familyBoundaryGrid(options,series,rows,last,index===0);
+    if(index===0)familyIterationAxis(options,rows);
     options.yAxis.axisLabel={formatter:v=>v!==0&&Math.abs(v)<0.001?v.toExponential(1):v.toLocaleString(undefined,{maximumSignificantDigits:4})};
     chart(dom.id,series,options);
   }

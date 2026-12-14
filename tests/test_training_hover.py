@@ -113,10 +113,10 @@ assert.ok(columns[1].sections[0].title.includes('partial audit'));
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("hoverNumber", "metricColumns")
         script += """
-const row={family:'cg14',run:'run-cg14',iteration:'3',epoch:'2',global_epoch:'42',loss:'1.2',policy_ce:'1',value_mse:'0.01',score_mse:'0.001',ownership_mse:'0.000000001'};
-const columns=metricColumns([{...row,phase:'train'},{...row,phase:'validation'}]);
+const row={family:'cg14',run:'run-cg14',iteration:'3',epoch:'2',global_iteration:'39',global_epoch:'42',loss:'1.2',policy_ce:'1',value_mse:'0.01',score_mse:'0.001',ownership_mse:'0.000000001'};
+const columns=metricColumns([{...row,epoch:'1',phase:'train'},{...row,phase:'train'},{...row,phase:'validation'}]);
 assert.equal(columns.length,1);
-assert.equal(columns[0].x,42);
+assert.equal(columns[0].x,39);
 assert.equal(columns[0].title,'cg14 r3 · epoch 2');
 assert.deepEqual(columns[0].sections.map(s=>s.title),['Train','Validation']);
 assert.ok(columns[0].sections.every(s=>s.rows.length===5));

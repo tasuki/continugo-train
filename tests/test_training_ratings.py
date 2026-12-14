@@ -233,7 +233,7 @@ assert.deepEqual(ratingBoards(['metrics.csv','networks19.csv','networks.csv',
   'networks09.csv','networks13.csv','networks11.csv','networks25.csv']),['09','11','13','19','25']);
 assert.deepEqual(ratingBoards([]),[]);
 function node(tag){return {tag,children:[],style:{},dataset:{},attributes:{},classList:{remove(){},add(){}},append(child){this.children.push(child);},replaceChildren(){this.children=[];},setAttribute(k,v){this.attributes[k]=v;}};}
-const nodes=new Map(),captions=[],$=id=>{if(!nodes.has(id)){const dom=node('div'),caption=node('span');caption.textContent=id;dom.parentElement={querySelector:()=>caption};nodes.set(id,dom);captions.push(caption);}return nodes.get(id);};
+const nodes=new Map(),captions=[],$=id=>{if(!nodes.has(id)){const dom=node('div'),caption=node('span');caption.textContent=id;dom.parentElement={querySelector:()=>caption,classList:{toggle(){}}};nodes.set(id,dom);captions.push(caption);}return nodes.get(id);};
 const document={createElement:node,querySelectorAll:()=>captions};
 const charts=[],seriesColors=new Map(),palette=['red'],star='star';let options;
 const echarts={init(dom){return {getDom:()=>dom,setOption(value){options=value;}};}};
@@ -248,7 +248,7 @@ assert.deepEqual(options.xAxis.axisPointer,{show:false});
 assert.deepEqual(options.xAxis.splitLine,{show:true,lineStyle:{color:'#a2b1c6',opacity:0.12,width:1}});
 chart('category',[{name:'curve',type:'line',data:[[1,2]]}],{xAxis:{type:'category',splitLine:{show:false}}});
 assert.equal(options.xAxis.type,'category');
-assert.equal(options.xAxis.splitLine.show,true);
+assert.equal(options.xAxis.splitLine.show,false);
 assert.deepEqual(charts.map(c=>[...c.trainingLegend.keys()]),[['curve'],['other'],['curve']]);
 for(let repeat=0;repeat<2;repeat++){
  renderLegend();
@@ -334,10 +334,38 @@ assert.ok(fittedRange([1200000],true).max>1200000);
 """
         self.run_js(script)
 
-    def test_metrics_use_wide_compact_panels_and_a_single_epoch_axis(self):
+    def test_family_boundaries_replace_grid_only_for_multi_family_views(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("boundary", "familyBoundaryGrid")
+        script += """
+const rows=[{family:'cg11',iteration:'0',global_iteration:'0'},{family:'cg11',iteration:'60',global_iteration:'60'},
+ {family:'cg12',iteration:'1',global_iteration:'61'},{family:'cg12',iteration:'60',global_iteration:'120'}];
+for(const last of [false,true]){
+ const options={xAxis:{axisLabel:{show:last},axisTick:{show:last}}},series=[{data:[]},{data:[]}];
+ familyBoundaryGrid(options,series,rows,last,true);
+ assert.equal(options.xAxis.splitLine.show,false);
+ assert.equal(options.xAxis.axisLabel.show,false);
+ const bottom=series[0].markLine.data.filter(d=>d.label.position==='start');
+ const top=series[0].markLine.data.filter(d=>d.label.position==='end');
+ assert.deepEqual(bottom.map(d=>d.xAxis),[0,60]);
+ assert.deepEqual(bottom.map(d=>d.label.formatter),['0','60']);
+ assert.ok(bottom.every(d=>d.label.show===last));
+ assert.deepEqual(top.map(d=>d.label.formatter),['cg11 0','cg11 60']);
+ assert.ok(top.every(d=>d.label.show));
+ assert.ok([...top,...bottom].every(d=>d.label.rotate===0 && d.label.opacity===1));
+}
+const options={xAxis:{axisLabel:{show:true}}},series=[{data:[]}];
+familyBoundaryGrid(options,series,rows.slice(0,2),true);
+assert.equal(options.xAxis.axisLabel.show,true);
+assert.equal(options.xAxis.splitLine,undefined);
+assert.equal(series[0].markLine,undefined);
+"""
+        self.run_js(script)
+
+    def test_metrics_use_iterations_and_final_epochs_with_family_axis(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions(
-            "iterationRange", "iterationOptions", "fittedRange", "boundary", "renderMetrics"
+            "iterationRange", "iterationOptions", "familyIterationAxis", "familyBoundaryGrid", "fittedRange", "boundary", "renderMetrics"
         )
         script += """
 const fmt=v=>String(v),tooltip=()=>'';
@@ -345,19 +373,22 @@ const parent={children:[]},$=()=>parent;
 function element(tag,text,parent){const n={tag,textContent:text,children:[]};parent.children.push(n);return n;}
 const line=(name,data,extra={})=>({name,data,type:'line',...extra}),captures=[];
 function chart(id,series,options){captures.push({id,series,options});}
-const row={family:'cg1',iteration:'1',epoch:'1',global_epoch:'10',loss:3,policy_ce:2,value_mse:0.01,score_mse:0.001,ownership_mse:0.000001};
+const row={family:'cg1',iteration:'0',global_iteration:'0',epoch:'1',global_epoch:'10',loss:3,policy_ce:2,value_mse:0.01,score_mse:0.001,ownership_mse:0.000001};
 renderMetrics([{...row,phase:'train'},{...row,phase:'validation',loss:4},
  {...row,global_epoch:'12',epoch:'3',phase:'train',loss:2},
- {...row,global_epoch:'12',epoch:'3',phase:'validation',loss:3}]);
+ {...row,global_epoch:'12',epoch:'3',phase:'validation',loss:3},
+ {...row,iteration:'2',global_iteration:'2',global_epoch:'14',phase:'train',loss:4}]);
 assert.equal(captures.length,5);
 assert.ok(parent.children.every(c=>c.className.includes('wide') && c.className.includes('metric-card')));
 assert.ok(parent.children[0].className.includes('metric-total'));
 assert.ok(parent.children[4].className.includes('metric-last'));
 assert.deepEqual(parent.children.map(c=>c.children.find(n=>n.className==='metric-label').textContent),['Total loss','Policy CE','Value MSE','Score MSE','Ownership MSE']);
 assert.ok(parent.children.every(c=>c.children.every(n=>n.tag!=='h2')));
-assert.deepEqual(captures.map(c=>c.options.xAxis.name),['','','','','Lineage training epoch']);
-assert.ok(captures.every(c=>c.options.xAxis.min===9 && c.options.xAxis.max===13));
-assert.ok(captures.every(c=>c.series.every(s=>s.data[1][1]===null))); // Keep missing-epoch gaps.
+assert.deepEqual(captures.map(c=>(Array.isArray(c.options.xAxis)?c.options.xAxis[0]:c.options.xAxis).name),['','','','','Lineage iteration']);
+assert.equal(captures[0].options.xAxis[1].axisLabel.formatter(0),'0');
+assert.equal(captures[0].options.xAxis[1].axisLabel.formatter(2),'2');
+assert.equal(captures[0].series[0].data[0][1],2); // Final bootstrap epoch.
+assert.equal(captures[0].series[0].data[1][1],null); // Missing iteration gap.
 assert.ok(captures[0].options.yAxis.min<=2 && captures[0].options.yAxis.max>=4);
 assert.notEqual(captures[4].options.yAxis.axisLabel.formatter(0.000001),'0');
 renderMetrics([]);
@@ -415,6 +446,8 @@ legendUpper=20;placeChartLabel(instance);assert.equal(top,true);
             "groupLines",
             "iterationRange",
             "iterationOptions",
+            "familyIterationAxis",
+            "familyBoundaryGrid",
             "frontierPoints",
             "timingSeries",
             "renderIterations",
@@ -433,9 +466,9 @@ assert.deepEqual(captures.map(c=>c.id),['lengths','eyes']);
 assert.deepEqual(captures[1].series[0].data.map(d=>d[1]),[10,null,null]);
 assert.deepEqual(captures[1].series[1].data.map(d=>d[1]),[2,null,null]);
 assert.deepEqual(captures[0].series[0].data.map(d=>d[1]),[60,null,80]);
-assert.equal(captures[0].options.xAxis.name,'');
+assert.equal(captures[0].options.xAxis[0].name,'');
 assert.equal(captures[1].options.xAxis.name,'Lineage iteration');
-assert.equal(captures[0].options.xAxis.max,captures[1].options.xAxis.max);
+assert.equal(captures[0].options.xAxis[0].max,captures[1].options.xAxis.max);
 """
         self.run_js(script)
 
