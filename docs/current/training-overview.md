@@ -30,6 +30,16 @@ Do not expose it to an untrusted network.
   training-window frontiers, small-eye-fill rates, game lengths, stacked timing,
   moves/s and outcomes.
 - **Metrics** (`?lineage=20261122&tab=metrics`): five train/validation loss curves.
+- **Games** (`?lineage=20261122&family=cg15&tab=games`, single-family views):
+  browse generated self-play by iteration and board size, then choose an SGF.
+  The `..` entry returns to the iteration list. The embedded ContinuGo viewer
+  provides move buttons, a slider, recorded policy overlays and Left/Right
+  keyboard replay. Refresh preserves the selected game and move. Unavailable
+  archived SGFs are disabled rather than guessed. This reads loop provenance
+  via `/api/training-games` and never starts inference.
+  Replay requires the prebuilt `../continugo/frontend/viewer/dist/continugo-viewer.js`
+  bundle (or `CONTINUGO_VIEWER_BUNDLE`); build it in the sibling repository with
+  `mise run //frontend:build-viewer`. Other overview tabs do not require it.
 - **Empty-board policies** (`?tab=policies`): retained policy snapshots with a
   shared log-intensity scale, six boards per row (three on narrow screens).
   Uses the existing `artifacts/empty-board/data.json` images; no inference runs

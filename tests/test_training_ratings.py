@@ -78,11 +78,12 @@ assert.deepEqual(choices.families.items.map(c=>c.href),[
   '/training?lineage=20261122&family=cg14&tab=metrics'
 ]);
 assert.equal(choices.tabs.current,'metrics');
-assert.deepEqual(choices.tabs.items.map(c=>c.label),['Ratings','Iterations','Metrics','Empty-board policies','Policy & value']);
+assert.deepEqual(choices.tabs.items.map(c=>c.label),['Ratings','Iterations','Metrics','Games','Empty-board policies','Policy & value']);
 assert.deepEqual(choices.tabs.items.map(c=>c.href),[
   '/training?lineage=20261122&family=cg14',
   '/training?lineage=20261122&family=cg14&tab=iterations',
   '/training?lineage=20261122&family=cg14&tab=metrics',
+  '/training?lineage=20261122&family=cg14&tab=games',
   '/training?lineage=20261122&family=cg14&tab=policies',
   '/training?lineage=20261122&family=cg14&tab=policy-value'
 ]);

@@ -3,6 +3,7 @@
 import argparse
 import functools
 import json
+import os
 import subprocess
 import threading
 from contextlib import ExitStack
@@ -20,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 class Handler(SimpleHTTPRequestHandler):
     def translate_path(self, path):
         route = urlsplit(path).path
+        if route == "/training-viewer.js":
+            return str(Path(os.environ.get("CONTINUGO_VIEWER_BUNDLE", str(
+                Path(self.directory).parent / "continugo/frontend/viewer/dist/continugo-viewer.js"
+            ))))
         if route.rstrip("/") == "/training":
             return str(Path(__file__).with_name("training.html"))
         if route == "/continugo_train" or route.startswith("/continugo_train/"):
@@ -58,6 +63,20 @@ class Handler(SimpleHTTPRequestHandler):
             from .training_data import manifest
 
             self.respond(manifest(Path(self.directory)))
+        elif route == "/api/training-games":
+            from .training_games import browse
+
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                self.respond(browse(
+                    Path(self.directory), query.get("lineage", [""])[0],
+                    query.get("family", [""])[0], query.get("iteration", [None])[0],
+                    query.get("game", [None])[0],
+                ))
+            except FileNotFoundError as error:
+                self.respond({"error": str(error)}, 404)
+            except (ValueError, KeyError) as error:
+                self.respond({"error": str(error)}, 400)
         elif route == "/api/champion-wins":
             from .champion_wins import dashboard_data
 
