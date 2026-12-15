@@ -4,59 +4,46 @@ This is a living document.
 Remove tasks when implemented.
 Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
-## Eye filling and search reliability — top priority
-
-Evidence and replayable cases: `scratch/20261214-eye-filling-investigation/`
-(`README.md`, `tree-trace/`, `budget-500/`). In cg15 r12 game 69, search can
-omit every reply capturing Black's 32 stones, or discover a capture but dilute
-it with simulations where White exposes its own 114 stones. Increasing the
-budget to 500 did not reliably prevent this. Distinguish raw neural priors,
-sampled candidates, expanded moves and MCTS visit targets. The original game's
-internal tree was not recorded; scratch traces use new seeds.
-
-Study these **KataGo precedents**, not as a claim that KataGo had our exact bug
-or that its implementation can be copied unchanged into continuous Go. Sources
-below are pinned to commit `3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9`.
-
-- [ ] **Candidate availability versus a permanently sampled queue:** KataGo's
-  board-action PUCT can consider previously unexpanded legal moves; contrast that
-  with our fixed IID coordinate queue (31 draws at 100 simulations, 68 at 500,
-  under widening 3). Study replenishing queues as nodes receive more visits and
-  reserving important verified legal capture witnesses, including at opponent
-  nodes. These are proposed continuous-Go adaptations, **not claims that KataGo
-  implements our proposed tactical reservation**. Do not equate including a
-  capture with declaring it good, or blindly enumerate a million coordinates.
-  Measure omission, admission delay, revisits after finding a refutation, and
-  wall-clock cost. [KataGo action selection][kg-selection].
-
-- [ ] **Endgame safeguards against pointless filling and suicides:** Study
-  `rootEndingBonusPoints` and `rootPruneUselessMoves`. KataGo explicitly documents
-  repeated opponent passes followed by territory filling/suicides; its pruning
-  restricts moves in either player's pass-alive area after four opponent passes.
-  Its small ending bonus discourages territory filling with capture, connection,
-  ko and rules-dependent exceptions. Our ownership-based penalty already has
-  the same 95% activation threshold, but misses the fatal points with ownership
-  estimates below that threshold: increasing its maximum does not fix that.
-  Compare a strong geometric own-eye-fill preference and suitable safety checks;
-  do not conflate filling an own eye with capturing dead opposing stones for
-  cleanup. We have not demonstrated a useful own-eye-fill sacrifice in these
-  cases. A terminal-winning-pass override is a separate, explicit objective
-  decision, not a general tactical fix. [Endgame implementation][kg-ending].
-
-- [ ] **Validate the search teacher before resuming training:** Freeze the known
-  failures plus independent controls across board sizes: legal captures, actual
-  eye fills, sacrifices, ko, cleanup, and positions where passing is wrong.
-  Compare matched-budget and matched-wall-time searches across seeds; inspect
-  selected moves, capture coverage, reply strength and backed-up values, not
-  only geometric eye-fill rates. Follow with paired full games. Only then test
-  reanalysis/new policy targets and further training; do not indiscriminately
-  relabel all captures as good or turn an experimental safeguard into production
-  behavior solely because it passes this example.
-
 [kg-selection]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchexplorehelpers.cpp#L702-L754
 [kg-ending]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchhelpers.cpp#L311-L435
 
-## Training efficiency experiments — next priority
+## Training efficiency experiments
+
+- [ ] **Endgame safeguards against pointless filling and suicides:** Study
+  KataGo's `rootEndingBonusPoints`. Its small ending bonus discourages territory
+  filling with capture, connection, ko and rules-dependent exceptions. Our
+  ownership-based penalty already has the same 95% activation threshold, but
+  misses the fatal points with ownership estimates below that threshold:
+  increasing its maximum does not fix that. Compare a strong geometric
+  own-eye-fill preference and suitable safety checks; do not conflate filling
+  an own eye with capturing dead opposing stones for cleanup. We have not
+  demonstrated a useful own-eye-fill sacrifice in these cases. A
+  terminal-winning-pass override is a separate, explicit objective decision,
+  not a general tactical fix. [Endgame implementation][kg-ending]
+
+- [ ] **Measure the need for repeated-pass endgame pruning:** KataGo's
+  `rootPruneUselessMoves` restricts root moves in either player's pass-alive area
+  after four opponent passes, targeting prolonged territory filling/suicides.
+  First measure residual wasted continuation under our
+  existing safeguards; KataGo reports practical savings but we have not found
+  a numerical ablation. If warranted, test root-only, four-opponent-pass-gated
+  pass-alive safe-area analysis and pruning, including wall-clock savings,
+  policy-target effects and tactical regressions. [Implementation][kg-ending];
+  [KataGo discussion](https://github.com/lightvector/KataGo/pull/1042#issuecomment-2784792922).
+
+- [ ] **Value-responsive candidate admission and exploration efficiency:** Study
+  how KataGo lets the highest-prior unexpanded legal move compete against existing
+  children using PUCT/FPU; contrast with our visit-driven progressive widening
+  and mandatory first evaluations from a fixed IID coordinate queue (31 draws at
+  100 simulations, 68 at 500, under widening 3). Drawing the same samples upfront
+  or incrementally does not change exploration; a longer unused queue tail does
+  not improve coverage. Investigate admission that responds to explored move
+  values, and additional candidate coverage only if measurements justify its
+  cost. Verified legal capture witnesses are a separate proposed continuous-Go
+  adaptation, not a KataGo feature or proof that a capture is good. Measure
+  omission, admission delay, revisits after discovering refutations, and playing
+  strength per wall-clock hour. Do not blindly enumerate a million coordinates
+  or assume replenishment helps. [KataGo action selection][kg-selection].
 
 - [ ] **Investigate policy-target contamination by mandatory exploration:** Neural
   progressive widening gives every newly admitted coordinate one mandatory visit;
