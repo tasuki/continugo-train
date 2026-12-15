@@ -190,12 +190,12 @@ class NnViewerTests(unittest.TestCase):
         self.assertAlmostEqual(f["score"], score.item())
         self.assertAlmostEqual(f["pass"], f["coarse_pass"] if f["legal"] else 1.0)
         self.assertAlmostEqual(f["policy_mass"], 1.0, places=5)
-        from continugo_train.utility import score_utility
+        from continugo_train.utility import head_utility
 
         self.assertAlmostEqual(f["score_stdev"], stdev.item())
         self.assertAlmostEqual(
             f["utility"],
-            (value.item() + score_utility(score.item(), stdev.item(), sample.board_size)) / 2,
+            head_utility(value.item(), score.item(), stdev.item(), sample.board_size),
         )
         self.assertLessEqual(sum(row["p"] for row in f["candidates"]), 1.00001)
 

@@ -470,8 +470,12 @@ class NativeInferenceTests(unittest.TestCase):
         source = self.root / "score-search.sgf"
         source.write_text(SGF)
         before = source.read_bytes()
-        for weight in (0, 0.3, 1):
-            extra = ["--simulations", "8", "--seed", "73", "--score-weight", str(weight)]
+        for weight in (None, 0, 0.3, 1):
+            extra = ["--simulations", "8", "--seed", "73"]
+            if weight is not None:
+                extra += ["--win-loss-utility-factor", str(1 - weight),
+                          "--static-score-utility-factor", str(weight),
+                          "--dynamic-score-utility-factor", "0"]
             runs = [self.infer(source, [1000000], extra=extra) for _ in range(2)]
             for result in runs:
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -479,18 +483,20 @@ class NativeInferenceTests(unittest.TestCase):
             self.assertEqual(a["visits"], b["visits"])
             self.assertEqual(a["best"], b["best"])
             self.assertEqual(sum(v["visits"] for v in a["visits"]), 8)
-            from continugo_train.utility import score_utility
+            from continugo_train.utility import head_utility, score_center
 
             self.assertAlmostEqual(
                 a["utility"],
-                (1 - weight) * a["value"]
-                + weight * score_utility(a["score"], a["score_stdev"], 13),
+                head_utility(a["value"], a["score"], a["score_stdev"], 13, a["search"]),
             )
             self.assertAlmostEqual(
                 a["eye_fill_visit_fraction"],
                 sum(v["visits"] for v in a["visits"] if v["eye_fill"]) / 8,
             )
-            self.assertEqual(a["search"]["score_weight"], weight)
+            self.assertEqual(a["search"]["static_score_utility_factor"], .1 if weight is None else weight)
+            self.assertEqual(a["search"]["dynamic_score_utility_factor"], .3 if weight is None else 0)
+            self.assertAlmostEqual(abs(a["score_center_black"]), abs(score_center(a["score"] * 13**2, 13, a["search"])))
+            self.assertNotIn("score_weight", a["search"])
         self.assertEqual(source.read_bytes(), before)
 
     def test_legacy_cell_budgets_are_not_exported_and_runtime_preserves_pass_mass(self):

@@ -2,7 +2,7 @@
 //! No unfinished-board scoring, eye filter, neural value or fabricated cap draws.
 
 use super::{SearchValue, color_sign, terminal_estimate};
-use crate::action::Proposals;
+use crate::{action::Proposals, score_utility::UtilityContext};
 use continugo_rules::Game;
 use rand::Rng;
 use serde::Serialize;
@@ -82,7 +82,7 @@ pub(super) fn evaluate(
     source: &Game,
     config: &RolloutConfig,
     proposal_attempts: usize,
-    score_weight: f64,
+    context: UtilityContext,
     rng: &mut impl Rng,
     stats: &mut RolloutStats,
 ) -> Option<SearchValue> {
@@ -117,9 +117,13 @@ pub(super) fn evaluate(
             stats.draws += u64::from(value == 0.0);
             let mut evidence = SearchValue {
                 value: estimate
-                    .utility(score_weight, f64::from(game.board().size()))
-                    .expect("validated score weight"),
-                jigo_penalty: if jigo { 1.0 - score_weight } else { 0.0 },
+                    .utility(context, color_sign(game.on_move()))
+                    .expect("validated utility context"),
+                jigo_penalty: if jigo {
+                    context.config.win_loss_utility_factor
+                } else {
+                    0.0
+                },
             };
             if sign < 0.0 {
                 evidence = evidence.flipped();
@@ -143,6 +147,19 @@ mod tests {
     use continugo_rules::{Board, Spot};
     use rand::{SeedableRng, rngs::StdRng};
 
+    fn utility(weight: f64) -> UtilityContext {
+        UtilityContext::new(
+            crate::score_utility::UtilityConfig {
+                win_loss_utility_factor: 1.0 - weight,
+                static_score_utility_factor: weight,
+                dynamic_score_utility_factor: 0.0,
+                ..Default::default()
+            },
+            9.0,
+            0.0,
+        )
+    }
+
     fn config(max_moves: usize) -> RolloutConfig {
         RolloutConfig {
             playouts: 4,
@@ -158,7 +175,7 @@ mod tests {
             &Game::default(),
             &config(1),
             128,
-            1.0,
+            utility(1.0),
             &mut StdRng::seed_from_u64(0),
             &mut stats,
         );
@@ -176,8 +193,8 @@ mod tests {
             .unwrap();
         let mut rng = StdRng::seed_from_u64(0);
         assert_eq!(
-            evaluate(&game, &config(2), 128, 1.0, &mut rng, &mut stats).map(|v| v.value),
-            Some(crate::score_utility::score_utility(-1.0, 0.0, 9.0))
+            evaluate(&game, &config(2), 128, utility(1.0), &mut rng, &mut stats).map(|v| v.value),
+            Some(utility(1.0).score(-1.0, 0.0, 1.0))
         );
         assert_eq!(stats.losses, 4);
         assert_eq!(stats.draws, 0);
@@ -186,16 +203,24 @@ mod tests {
                 &game.pass().unwrap(),
                 &config(1),
                 128,
-                1.0,
+                utility(1.0),
                 &mut rng,
                 &mut stats
             )
             .map(|v| v.value),
-            Some(crate::score_utility::score_utility(1.0, 0.0, 9.0))
+            Some(utility(1.0).score(1.0, 0.0, 1.0))
         );
         assert_eq!(stats.wins, 4);
         assert_eq!(
-            evaluate(&Game::default(), &config(2), 128, 1.0, &mut rng, &mut stats).map(|v| v.value),
+            evaluate(
+                &Game::default(),
+                &config(2),
+                128,
+                utility(1.0),
+                &mut rng,
+                &mut stats
+            )
+            .map(|v| v.value),
             Some(0.0)
         );
         assert_eq!(stats.draws, 4);
@@ -209,7 +234,7 @@ mod tests {
                 &game,
                 &config(2),
                 128,
-                0.5,
+                utility(0.5),
                 &mut StdRng::seed_from_u64(0),
                 &mut stats,
             )
@@ -239,7 +264,7 @@ mod tests {
             &game,
             &cfg,
             128,
-            1.0,
+            utility(1.0),
             &mut StdRng::seed_from_u64(0),
             &mut stats,
         );
@@ -262,27 +287,52 @@ mod tests {
             .unwrap();
         let expected = -terminal_estimate(&game.pass().unwrap())
             .0
-            .utility(1.0, f64::from(game.board().size()))
+            .utility(utility(1.0), color_sign(game.pass().unwrap().on_move()))
             .unwrap();
         assert!(expected > 0.0);
         let terminal = game.pass().unwrap();
         let estimate = terminal_estimate(&terminal).0;
-        assert_eq!(
-            expected,
-            -estimate.score * f64::from(game.board().size()).powi(2) / 100.0
-        );
+        assert_eq!(expected, -utility(1.0).score(estimate.score, 0.0, 1.0));
         for (weight, expected) in [(1.0, expected), (0.0, 1.0)] {
             let mut stats = RolloutStats::default();
             let value = evaluate(
                 &game,
                 &config(1),
                 128,
-                weight,
+                utility(weight),
                 &mut StdRng::seed_from_u64(0),
                 &mut stats,
             );
             assert_eq!(value.map(|v| v.value), Some(expected));
             assert_eq!(stats.wins, 4);
+        }
+    }
+
+    #[test]
+    fn completed_rollouts_keep_the_root_reference_across_turns() {
+        let game = Game::new(Board::new(9).unwrap())
+            .play(Spot { x: 500, y: 500 })
+            .unwrap();
+        let context =
+            UtilityContext::new(crate::score_utility::UtilityConfig::default(), 9.0, 30.0);
+        for source in [game.clone(), game.pass().unwrap()] {
+            let terminal = game.pass().unwrap().pass().unwrap();
+            let mut expected = super::super::terminal_search_value(&terminal, context);
+            if source.on_move() != terminal.on_move() {
+                expected = expected.flipped();
+            }
+            let mut stats = RolloutStats::default();
+            let actual = evaluate(
+                &source,
+                &config(2),
+                128,
+                context,
+                &mut StdRng::seed_from_u64(2),
+                &mut stats,
+            )
+            .unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(stats.completed, 4);
         }
     }
 

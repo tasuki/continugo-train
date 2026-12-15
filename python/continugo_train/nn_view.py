@@ -32,7 +32,7 @@ from .features import (
 from .model import NetworkConfig, PolicyValueNet, cell_ids, local_log_probs, validate_feature_config
 from .selfplay import DEFAULT_TOP_CELLS
 from .train import feature_spec
-from .utility import score_utility
+from .utility import head_utility
 
 
 def json_safe(value):
@@ -337,7 +337,7 @@ def frame(client, sgf, ply, loaded, info):
         (actor and actor != identity)
         or (not actor and player_name and not player_name.startswith("neural-"))
     )
-    weight = (root.get("search") or {}).get("score_weight", 0.5)
+    utility_settings = root.get("search") or {}
     return {
         "ply": ply,
         "player": sample.player,
@@ -360,9 +360,8 @@ def frame(client, sgf, ply, loaded, info):
         "counterfactual": counterfactual,
         "actor": actor,
         "train_policy": ply in info["policy_training_plies"],
-        "utility": (1 - weight) * value.item()
-        + weight * score_utility(score, stdev, sample.board_size),
-        "score_weight": weight,
+        "utility": head_utility(value.item(), score, stdev, sample.board_size, utility_settings),
+        "utility_settings": utility_settings,
         "value": value.item(),
         "points_pct": 50 * (value.item() + 1),
         "score": score,

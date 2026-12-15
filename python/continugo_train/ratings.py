@@ -51,6 +51,10 @@ COUNTS = ["games", "wins", "draws", "losses", "truncated"]
 NETWORK_COLUMNS = META + ["status", "rating", "deviation", "rating ± RD"] + COUNTS
 LEGACY_NETWORK_COLUMNS = [column for column in NETWORK_COLUMNS if column != "registered_at"]
 POOLED_NETWORK_COLUMNS = META + ["pool", "status", "rating", "deviation", "rating ± RD"] + COUNTS
+UTILITY_FIELDS = (
+    "win_loss_utility_factor", "static_score_utility_factor", "dynamic_score_utility_factor",
+    "dynamic_score_center_zero_weight", "dynamic_score_center_scale",
+)
 SEARCH_TYPES = {
     "simulations": int,
     "cpuct": float,
@@ -58,8 +62,9 @@ SEARCH_TYPES = {
     "widening_exponent": float,
     "proposal_attempts": int,
     "independent_exploration": float,
-    "score_weight": float,
+    "score_weight": float,  # Historical protocols only.
     "useless_move_penalty_points": float,
+    **dict.fromkeys(UTILITY_FIELDS, float),
 }
 PROTOCOL_COLUMNS = [
     "version",
@@ -98,6 +103,9 @@ LEGACY_MATCH_COLUMNS = [
     column for column in MATCH_COLUMNS if column not in {"batch_number", "game_number", "sgf_path"}
 ]
 POOLED_MATCH_COLUMNS = ["event", "pool", *MATCH_COLUMNS[1:]]
+PRE_BOUNDED_MATCH_COLUMNS = [c for c in MATCH_COLUMNS if c not in UTILITY_FIELDS]
+PRE_BOUNDED_LEGACY_MATCH_COLUMNS = [c for c in LEGACY_MATCH_COLUMNS if c not in UTILITY_FIELDS]
+PRE_BOUNDED_POOLED_MATCH_COLUMNS = [c for c in POOLED_MATCH_COLUMNS if c not in UTILITY_FIELDS]
 
 
 def canonical(value):
@@ -112,9 +120,19 @@ def protocol(config, *, legacy=False, version=None):
     counts = Counter(weighted_sizes(config.sizes, config.size_weights))
     divisor = math.gcd(*counts.values())
     search = {**config.search(), "simulations": config.gate_simulations}
-    if version not in (None, 1, 2, 3):
+    if version not in (None, 1, 2, 3, 4):
         raise ValueError("unsupported rating protocol version")
-    version = version or (1 if legacy else (3 if "useless_move_penalty_points" in search else 2))
+    version = version or (1 if legacy else (4 if "static_score_utility_factor" in search
+                                           else (3 if "useless_move_penalty_points" in search else 2)))
+    if version < 4:
+        for name in UTILITY_FIELDS:
+            search.pop(name, None)
+        if version >= 2:
+            # Reconstruct historical protocol metadata only; never translate this
+            # field into bounded utility flags for a new native executable.
+            search.setdefault("score_weight", getattr(config, "score_weight", 0.5))
+    else:
+        search.pop("score_weight", None)
     if version == 1:
         search.pop("score_weight", None)
     if version < 3:
@@ -136,8 +154,7 @@ def protocol(config, *, legacy=False, version=None):
 def _protocol_columns(settings):
     return {
         **{k: settings[k] for k in PROTOCOL_COLUMNS if k not in SEARCH_TYPES},
-        **({"score_weight": ""} if settings["version"] == 1 else {}),
-        **({"useless_move_penalty_points": ""} if settings["version"] < 3 else {}),
+        **dict.fromkeys(SEARCH_TYPES, ""),
         **settings["search"],
         "board_mix": ",".join(f"{k}:{v}" for k, v in settings["board_mix"].items()),
     }
@@ -152,7 +169,8 @@ def _protocol_from_row(row):
     settings["search"] = {
         k: kind(row[k])
         for k, kind in SEARCH_TYPES.items()
-        if (k != "score_weight" or settings["version"] != 1)
+        if (k != "score_weight" or settings["version"] in (2, 3))
+        and (k not in UTILITY_FIELDS or settings["version"] >= 4)
         and (k != "useless_move_penalty_points" or settings["version"] >= 3)
     }
     return settings
@@ -432,6 +450,10 @@ def _load(directory):
             header
             for columns in [
                 MATCH_COLUMNS, LEGACY_MATCH_COLUMNS, POOLED_MATCH_COLUMNS,
+                PRE_BOUNDED_MATCH_COLUMNS, PRE_BOUNDED_LEGACY_MATCH_COLUMNS,
+                PRE_BOUNDED_POOLED_MATCH_COLUMNS,
+                [c for c in PRE_BOUNDED_POOLED_MATCH_COLUMNS
+                 if c not in {"batch_number", "game_number", "sgf_path"}],
                 [c for c in POOLED_MATCH_COLUMNS
                  if c not in {"batch_number", "game_number", "sgf_path"}],
             ]
@@ -776,7 +798,7 @@ def ingest(
 ):
     """Read recorded results, retain evidence, and commit previously unseen games."""
     if (
-        settings.get("version") not in {1, 2, 3}
+        settings.get("version") not in {1, 2, 3, 4}
         or settings.get("algorithm") != "static-glicko-v1"
         or settings.get("reference") != REFERENCE_ID
     ):

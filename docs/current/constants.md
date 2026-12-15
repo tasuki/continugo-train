@@ -99,7 +99,11 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | Evaluation independent placement exploration fraction | 0.5 |
 | Expensive self-play root Dirichlet total concentration | 11; per finite coarse cell `alpha = total / K` |
 | Root Dirichlet mixing weight | 0.25 |
-| Score fraction `score_weight` | 0.5 |
+| Outcome utility factor `win_loss_utility_factor` | 1.0 |
+| Bounded static score factor `static_score_utility_factor` | 0.1 |
+| Bounded dynamic score factor `dynamic_score_utility_factor` | 0.3 |
+| Dynamic center zero nudge `dynamic_score_center_zero_weight` | 0.2 (20%; capped at dynamic width) |
+| Dynamic width `dynamic_score_center_scale` | 0.75 × sqrt(board area); static width fixed at 2 × sqrt(board area) |
 | Neural useless-move penalty `useless_move_penalty_points` | 5 board points; 0 disables |
 | Bootstrap eye avoidance | Off; unguided MCTS opt-in only |
 | Rollout move cap / pass probability | 512 / `1/32` |
@@ -152,13 +156,14 @@ These are choices, with the following formulas and constraints:
   tempers the flat policy including pass before noise. KataGo shares its
   move-selection half-life parameter; our root-policy half-life stays fixed at
   19 independently of move-selection overrides.
-- Search utility: `(1-score_weight)*outcome + score_weight*E[f(points)]`, where
-  `f(p)=p/100`. Convert normalized mean to points using `SZ²`; the scale is
-  board-independent. Uncertainty does not affect the linear expectation.
-  No clipping or dynamic center.
-  The weight is a fraction in `[0,1]`, **not** an additive coefficient. Observed
-  terminal jigo is a loss for both sides: outcome `-1`, score `0`; backup retains
-  the shared penalty `1-score_weight` rather than turning it into a win by negation.
+- Search utility: `1.0*outcome + 0.1*static + 0.3*dynamic`. Independent additive
+  factors; static/dynamic are Gaussian expectations of `(2/pi)*atan((p-c)/h)`.
+  Widths are 2 and 0.75 times sqrt(board area). Static center is zero; dynamic
+  center is the root expected score nudged 20% toward zero, capped at its width,
+  shared throughout the search. Convert normalized mean/stdev using `SZ²`.
+  See [utility details](auxiliary.md#search-utility). Observed terminal jigo is a
+  loss for both sides: outcome `-1`, score `0`; backup retains a shared penalty
+  equal to `win_loss_utility_factor` rather than turning it into a win by negation.
 - Self-play samples moves proportional to `visits**(1/T)`. Cheap/fixed-budget
   defaults are `chosen_move_temperature_early=0.50`, `chosen_move_temperature=0.10`,
   `chosen_move_temperature_halflife=19`. Expensive defaults are `0.75`, `0.15`, `19`.
@@ -324,7 +329,7 @@ The default objective is `policy_CE + outcome_MSE + 0.5*score_NLL + 0.5*ownershi
 Gaussian score NLL trains both mean and standard deviation; it omits its constant
 and may be negative.
 Policy CE averages only policy-enabled samples; critics average all samples.
-These are **training-loss multipliers**, distinct from search `score_weight=0.5`.
+These are **training-loss multipliers**, distinct from search utility factors `1.0/0.1/0.3`.
 Per the user's instruction, cg9 remains unchanged at `score_loss_weight=1.0` and
 `ownership_loss_weight=0.25`. For identical errors, its score-loss contribution is
 twice the new default and its ownership-loss contribution is half the new default.
@@ -405,8 +410,8 @@ projections use 1×1 kernels.
 Shared value spatial features use leaky-ReLU slope 0.1; outcome and ownership
 end in tanh. Score mean is linear; standard deviation is softplus + 0.001,
 positive with no upper cap (`shared-gaussian-linear-v2`).
-Score training uses Gaussian NLL. Search uses expected `points/100`, without
-clipping or uncertainty integration. Fine policy uses ReLU and bilinear sampling with
+Score training uses Gaussian NLL. Search integrates bounded static/dynamic
+arctan score utilities over predicted uncertainty. Fine policy uses ReLU and bilinear sampling with
 `align_corners=True`, mapping coordinates by `2*x/999-1`. These architecture
 choices are checkpoint-pinned, not replaced when defaults change.
 

@@ -427,7 +427,6 @@ mod tests {
             "widening_exponent",
             "proposal_attempts",
             "independent_exploration",
-            "score_weight",
             "komi",
             "komi_stddev",
             "max_moves",

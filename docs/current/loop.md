@@ -8,8 +8,9 @@ It never automatically promotes a network; accepted publication follows the
 
 ## Three independent roles (v6)
 
-New loops require score/ownership checkpoints and record `--score-weight`, the
-linear score fraction. See [search defaults](constants.md#search-effort-and-action-selection)
+New loops require score/ownership checkpoints and record independent outcome,
+static-score and dynamic-score utility factors (defaults 1.0/0.1/0.3), plus the
+dynamic center nudge and scale. The former `--score-weight` flag is removed. See [search defaults](constants.md#search-effort-and-action-selection)
 and [auxiliary supervision](auxiliary.md).
 
 | Role | Behaviour | Location |

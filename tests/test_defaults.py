@@ -72,7 +72,7 @@ class LoopOptionTests(unittest.TestCase):
         from continugo_train.selfplay import SelfplayConfig
 
         settings = {
-            "version": 3, "algorithm": "static-glicko-v1", "reference": ratings.REFERENCE_ID,
+            "version": 4, "algorithm": "static-glicko-v1", "reference": ratings.REFERENCE_ID,
             "board_mix": {"9": 1}, "search": SelfplayConfig().evaluation_search(),
             "neural_max_moves": 512, "reference_max_moves": 512,
             "selection": "maximum-visits-random-ties", "arena_sha256": "a" * 64,
@@ -82,10 +82,12 @@ class LoopOptionTests(unittest.TestCase):
         self.assertEqual(restored, settings)
         disabled = {**settings, "search": {**settings["search"], "useless_move_penalty_points": 0}}
         self.assertNotEqual(ratings.identity(settings), ratings.identity(disabled))
-        for version in (1, 2):
-            search = {k: v for k, v in settings["search"].items() if k != "useless_move_penalty_points"}
-            if version == 1:
-                search.pop("score_weight")
+        for version in (1, 2, 3):
+            search = {k: v for k, v in settings["search"].items() if k not in ratings.UTILITY_FIELDS}
+            if version < 3:
+                search.pop("useless_move_penalty_points")
+            if version >= 2:
+                search["score_weight"] = 0.5
             old = {**settings, "version": version, "search": search}
             self.assertEqual(ratings._protocol_from_row(ratings._protocol_columns(old)), old)
 
@@ -95,8 +97,10 @@ class LoopOptionTests(unittest.TestCase):
         config = EvaluationConfig()
         with patch.object(ratings.archive, "digest", return_value="a" * 64):
             current = ratings.protocol(config)
-            self.assertEqual(current["version"], 3)
+            self.assertEqual(current["version"], 4)
             self.assertIn("useless_move_penalty_points", current["search"])
+            self.assertNotIn("score_weight", current["search"])
+            self.assertEqual(current["search"]["static_score_utility_factor"], 0.1)
             for version in (1, 2):
                 frozen = ratings.protocol(config, version=version)
                 self.assertEqual(frozen["version"], version)

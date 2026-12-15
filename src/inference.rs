@@ -65,10 +65,7 @@ pub struct LeafEstimate {
 }
 
 impl LeafEstimate {
-    pub fn utility(self, weight: f64, board_size: f64) -> Result<f64, String> {
-        if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
-            return Err("score weight must be finite and in [0,1]".into());
-        }
+    pub fn validate(self, board_size: f64) -> Result<(), String> {
         if !board_size.is_finite() || board_size <= 0.0 {
             return Err("board size must be finite and positive".into());
         }
@@ -82,12 +79,25 @@ impl LeafEstimate {
                 self.value, self.score
             ));
         }
-        if weight == 0.0 {
-            return Ok(self.value);
+        let area = board_size.powi(2);
+        if !(self.score * area).is_finite() || !(self.score_stdev * area * 5.0).is_finite() {
+            return Err("score point conversion overflow".into());
         }
-        Ok((1.0 - weight) * self.value
-            + weight
-                * crate::score_utility::score_utility(self.score, self.score_stdev, board_size))
+        Ok(())
+    }
+
+    pub fn utility(
+        self,
+        context: crate::score_utility::UtilityContext,
+        perspective: f64,
+    ) -> Result<f64, String> {
+        self.validate(context.board_size)?;
+        context.config.validate()?;
+        if !context.center_black.is_finite() || !matches!(perspective, -1.0 | 1.0) {
+            return Err("invalid utility center or perspective".into());
+        }
+        Ok(context.config.win_loss_utility_factor * self.value
+            + context.score(self.score, self.score_stdev, perspective))
     }
 }
 
@@ -96,45 +106,54 @@ mod utility_tests {
     use super::*;
 
     #[test]
-    fn blends_outcome_with_linear_score_and_validates_uncertainty() {
+    fn blends_bounded_components_and_validates_uncertainty() {
         let estimate = LeafEstimate {
             value: 0.8,
             score: -0.2,
             score_stdev: 0.3,
         };
-        let score = crate::score_utility::score_utility(-0.2, 0.3, 9.0);
-        assert!((estimate.utility(0.5, 9.0).unwrap() - (0.4 + 0.5 * score)).abs() < 1e-12);
-        assert_eq!(estimate.utility(1.0, 9.0).unwrap(), score);
-        assert_eq!(estimate.utility(0.0, 9.0).unwrap(), estimate.value);
-        for invalid in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
-            assert!(estimate.utility(invalid, 9.0).is_err());
-        }
+        use crate::score_utility::{UtilityConfig, UtilityContext};
+        let context = UtilityContext::new(UtilityConfig::default(), 9.0, 10.0);
+        let score = context.score(-0.2, 0.3, 1.0);
+        assert!((estimate.utility(context, 1.0).unwrap() - (0.8 + score)).abs() < 1e-12);
+        let outcome = UtilityContext::new(UtilityConfig::outcome_only(), 9.0, 0.0);
+        assert_eq!(estimate.utility(outcome, 1.0).unwrap(), estimate.value);
         for invalid in [-0.1, f64::NAN, f64::INFINITY] {
             assert!(
                 LeafEstimate {
                     score_stdev: invalid,
                     ..estimate
                 }
-                .utility(0.5, 9.0)
+                .utility(context, 1.0)
                 .is_err()
             );
         }
         for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert!(estimate.utility(0.5, invalid).is_err());
+            assert!(
+                estimate
+                    .utility(
+                        UtilityContext {
+                            board_size: invalid,
+                            ..context
+                        },
+                        1.0
+                    )
+                    .is_err()
+            );
         }
         let unbounded = LeafEstimate {
             score: 3.0,
             score_stdev: 2.0,
             ..estimate
         };
-        assert!(unbounded.utility(0.5, 9.0).unwrap().is_finite());
+        assert!(unbounded.utility(context, 1.0).unwrap().is_finite());
         for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(
                 LeafEstimate {
                     score: invalid,
                     ..estimate
                 }
-                .utility(0.5, 9.0)
+                .utility(context, 1.0)
                 .is_err()
             );
         }

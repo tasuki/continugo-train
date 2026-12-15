@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 pub mod rollout;
 mod useless_move;
+use crate::score_utility::{UtilityConfig, UtilityContext};
 use rollout::{RolloutConfig, RolloutStats};
 
 #[derive(Clone, Debug, Serialize)]
@@ -30,9 +31,8 @@ pub struct SearchConfig {
     pub top_cells: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exploration_cells: Option<usize>,
-    /// Linear score fraction: 0.5 equally weights outcome and normalized score;
-    /// 1 uses only score, 0 only outcome.
-    pub score_weight: f64,
+    #[serde(flatten)]
+    pub utility: UtilityConfig,
     /// Maximum root-only useless move penalty, in board points; zero disables it.
     pub useless_move_penalty_points: f64,
     /// Explicit unguided bootstrap guidance; never enabled for neural search.
@@ -57,8 +57,8 @@ pub struct SearchParameters {
     pub proposal_attempts: usize,
     #[arg(long)]
     pub independent_exploration: f64,
-    #[arg(long)]
-    pub score_weight: f64,
+    #[command(flatten)]
+    pub utility: UtilityConfig,
     #[arg(long, default_value_t = 5.0)]
     pub useless_move_penalty_points: f64,
 }
@@ -79,7 +79,7 @@ impl SearchParameters {
             independent_exploration: self.independent_exploration,
             top_cells: Some(crate::inference::DEFAULT_TOP_CELLS),
             exploration_cells: Some(crate::inference::DEFAULT_EXPLORATION_CELLS),
-            score_weight: self.score_weight,
+            utility: self.utility,
             useless_move_penalty_points: self.useless_move_penalty_points,
             bootstrap_avoid_eyes: false,
             rollout: None,
@@ -103,7 +103,7 @@ impl Default for SearchConfig {
             independent_exploration: 0.25,
             top_cells: None,
             exploration_cells: None,
-            score_weight: 0.5,
+            utility: UtilityConfig::default(),
             useless_move_penalty_points: 0.0,
             bootstrap_avoid_eyes: false,
             rollout: None,
@@ -139,9 +139,7 @@ impl SearchConfig {
         if !self.useless_move_penalty_points.is_finite() || self.useless_move_penalty_points < 0.0 {
             return Err("useless move penalty must be finite and nonnegative".into());
         }
-        if !self.score_weight.is_finite() || !(0.0..=1.0).contains(&self.score_weight) {
-            return Err("score weight must be finite and in [0,1]".into());
-        }
+        self.utility.validate()?;
         if let Some(rollout) = &self.rollout {
             rollout.validate()?;
             if self.bootstrap_avoid_eyes {
@@ -287,6 +285,8 @@ struct Node {
     importance: f64,
     is_root: bool,
     root_noise: bool,
+    // Fixed Black-relative reference, inherited by every descendant.
+    score_center_black: f64,
     useless_move_penalty: Option<useless_move::UselessMovePenalty>,
     // Cached on insertion; never backed up into value evidence.
     useless_move_cost: f64,
@@ -308,9 +308,24 @@ impl Node {
             importance: 0.0,
             is_root: false,
             root_noise: false,
+            score_center_black: 0.0,
             useless_move_penalty: None,
             useless_move_cost: 0.0,
         }
+    }
+
+    fn utility_context(&self, config: &SearchConfig) -> UtilityContext {
+        UtilityContext {
+            config: config.utility,
+            board_size: f64::from(self.game.board().size()),
+            center_black: self.score_center_black,
+        }
+    }
+
+    fn child(&self, game: Game, rng: &mut impl Rng) -> Self {
+        let mut child = Self::new(game, rng);
+        child.score_center_black = self.score_center_black;
+        child
     }
 
     fn evaluate_neural(
@@ -327,27 +342,35 @@ impl Node {
             config.top_cells,
             config.exploration_cells,
         )?;
-        let value = LeafEstimate {
+        if self.is_root {
+            let size = f64::from(self.game.board().size());
+            // No reused tree: initialize once from the already-requested root critic.
+            self.score_center_black = config.utility.center(
+                color_sign(self.game.on_move()) * evaluation.score * size.powi(2),
+                size,
+            );
+        }
+        let estimate = LeafEstimate {
             value: evaluation.value,
             score: evaluation.score,
             score_stdev: evaluation.score_stdev,
-        }
-        .utility(config.score_weight, f64::from(self.game.board().size()))?;
-        // Older bundles did not export ownership. Keep their search behavior
-        // unchanged; only ownership-capable exports opt into this preference.
+        };
+        let context = self.utility_context(config);
+        let value = estimate.utility(context, color_sign(self.game.on_move()))?;
+        // Older bundles did not export ownership; only ownership-capable
+        // exports opt into this additional root preference.
         if self.is_root
             && config.useless_move_penalty_points > 0.0
             && let Some(ownership) = evaluation.ownership.as_ref()
         {
-            // Fixed linear utility makes the conversion independent of margin,
-            // uncertainty and board size. Outcome utility is untouched.
-            let utility_per_point = config.score_weight / crate::score_utility::SCORE_LINEAR_POINTS;
-            self.useless_move_penalty = Some(useless_move::UselessMovePenalty::new(
+            let mut penalty = useless_move::UselessMovePenalty::new(
                 &self.game,
                 ownership,
                 config.useless_move_penalty_points,
-                utility_per_point,
-            )?);
+                1.0,
+            )?;
+            penalty.convert_score_costs(estimate, context, color_sign(self.game.on_move()));
+            self.useless_move_penalty = Some(penalty);
         }
         self.neural = Some(SampledPolicy::new(evaluation, config, rng)?);
         Ok(value)
@@ -361,9 +384,10 @@ impl Node {
         stats: &mut RolloutStats,
     ) -> Result<Option<SearchValue>, String> {
         if self.game.is_finished() {
-            return Ok(
-                self.update_estimate(Some(terminal_search_value(&self.game, config.score_weight)))
-            );
+            return Ok(self.update_estimate(Some(terminal_search_value(
+                &self.game,
+                self.utility_context(config),
+            ))));
         }
         self.expand_pass(config, rng)?;
         if self.visits == 0 {
@@ -372,7 +396,7 @@ impl Node {
                     &self.game,
                     rollout,
                     config.proposal_attempts,
-                    config.score_weight,
+                    self.utility_context(config),
                     rng,
                     stats,
                 )
@@ -380,7 +404,10 @@ impl Node {
                 Some(
                     evaluator
                         .estimate(&self.game)?
-                        .utility(config.score_weight, f64::from(self.game.board().size()))?
+                        .utility(
+                            self.utility_context(config),
+                            color_sign(self.game.on_move()),
+                        )?
                         .into(),
                 )
             };
@@ -401,7 +428,7 @@ impl Node {
                 .prepared
                 .get_or_init(|| self.game.prepare())
                 .play(action.spot().unwrap())?;
-            let mut child = Node::new(game, rng);
+            let mut child = self.child(game, rng);
             child.importance = importance;
             child.useless_move_cost = self
                 .useless_move_penalty
@@ -462,8 +489,8 @@ impl Node {
             let next = self.game.pass()?;
             let terminal = next
                 .is_finished()
-                .then(|| terminal_search_value(&next, config.score_weight));
-            let mut child = Node::new(next, rng);
+                .then(|| terminal_search_value(&next, self.utility_context(config)));
+            let mut child = self.child(next, rng);
             child.terminal_value = terminal;
             self.children.push(Edge {
                 action: Action::PASS,
@@ -511,7 +538,7 @@ impl Node {
         stats: &mut RolloutStats,
     ) -> Option<SearchValue> {
         if self.game.is_finished() {
-            let value = terminal_search_value(&self.game, config.score_weight);
+            let value = terminal_search_value(&self.game, self.utility_context(config));
             return self.update_estimate(Some(value));
         }
         self.expand_pass(config, rng).expect("unfinished game");
@@ -521,7 +548,7 @@ impl Node {
                     &self.game,
                     rollout,
                     config.proposal_attempts,
-                    config.score_weight,
+                    self.utility_context(config),
                     rng,
                     stats,
                 )
@@ -547,7 +574,7 @@ impl Node {
             // consume proposal work, but never become actions in the tree.
             self.children.push(Edge {
                 action,
-                child: Node::new(game, rng),
+                child: self.child(game, rng),
             });
         }
         // Uniform prior conditional on the admitted candidates (including pass).
@@ -715,7 +742,8 @@ pub(crate) fn search_neural_selfplay(
     root.is_root = true;
     root.root_noise = root_noise;
     let value = root.evaluate_neural(evaluator, config, rng)?;
-    // In rollout mode the network supplies policy only, never leaf values.
+    // In rollout mode the root critic sets the common score reference, but
+    // supplies no return evidence; subsequent values come only from playouts.
     root.update_estimate(config.rollout.is_none().then_some(value.into()));
     let mut rollout_stats = RolloutStats::default();
     for _ in 0..config.simulations {
@@ -775,23 +803,27 @@ fn terminal_estimate(game: &Game) -> (LeafEstimate, bool) {
     )
 }
 
-fn terminal_search_value(game: &Game, weight: f64) -> SearchValue {
+fn terminal_search_value(game: &Game, context: UtilityContext) -> SearchValue {
     let (estimate, jigo) = terminal_estimate(game);
     SearchValue {
         value: estimate
-            .utility(weight, f64::from(game.board().size()))
-            .expect("valid score weight"),
-        jigo_penalty: if jigo { 1.0 - weight } else { 0.0 },
+            .utility(context, color_sign(game.on_move()))
+            .expect("valid utility context"),
+        jigo_penalty: if jigo {
+            context.config.win_loss_utility_factor
+        } else {
+            0.0
+        },
     }
 }
 
 /// Terminal, neural and rollout estimates share the same objective.
 #[cfg(test)]
-fn terminal_utility(game: &Game, weight: f64) -> f64 {
+fn terminal_utility(game: &Game, context: UtilityContext) -> f64 {
     terminal_estimate(game)
         .0
-        .utility(weight, f64::from(game.board().size()))
-        .expect("valid terminal estimate and score weight")
+        .utility(context, color_sign(game.on_move()))
+        .expect("valid terminal estimate and utility context")
 }
 
 pub fn search(
@@ -827,6 +859,20 @@ mod tests {
     use super::*;
     use continugo_rules::Spot;
     use rand::{SeedableRng, rngs::StdRng};
+
+    // Pure-static/outcome controls, not a legacy production objective.
+    fn control(weight: f64, size: f64) -> UtilityContext {
+        UtilityContext::new(
+            UtilityConfig {
+                win_loss_utility_factor: 1.0 - weight,
+                static_score_utility_factor: weight,
+                dynamic_score_utility_factor: 0.0,
+                ..Default::default()
+            },
+            size,
+            0.0,
+        )
+    }
 
     #[test]
     fn temperature_schedule_scales_by_board_width_and_is_configurable() {
@@ -947,7 +993,13 @@ mod tests {
                     &mut RolloutStats::default()
                 )
                 .map(|v| v.value),
-            Some(terminal_search_value(&terminal.game, SearchConfig::default().score_weight).value)
+            Some(
+                terminal_search_value(
+                    &terminal.game,
+                    terminal.utility_context(&SearchConfig::default())
+                )
+                .value
+            )
         );
         let config = SearchConfig {
             simulations: 32,
@@ -964,6 +1016,71 @@ mod tests {
             "search should favor the immediate win"
         );
         assert!(search(&terminal.game, &config, &mut rng).is_err());
+    }
+
+    #[test]
+    fn root_center_is_initialized_once_and_shared_across_perspectives() {
+        struct Scored;
+        impl Evaluator for Scored {
+            fn evaluate(&mut self, game: &Game) -> Result<Evaluation, String> {
+                let mut e = FixedEvaluator { calls: 0 }.evaluate(game)?;
+                e.score = 0.25;
+                e.score_stdev = 0.1;
+                Ok(e)
+            }
+            fn model_id(&self) -> &str {
+                "scored"
+            }
+        }
+        let config = SearchConfig::default();
+        let mut rng = StdRng::seed_from_u64(72);
+        for size in [9, 13, 19] {
+            let game = Game::new(continugo_rules::Board::new(size).unwrap());
+            for game in [game.clone(), game.pass().unwrap()] {
+                let mut root = Node::new(game, &mut rng);
+                root.is_root = true;
+                root.evaluate_neural(&mut Scored, &config, &mut rng)
+                    .unwrap();
+                let points = 0.25 * f64::from(size).powi(2);
+                let expected = color_sign(root.game.on_move())
+                    * config.utility.center(points, f64::from(size));
+                assert_eq!(root.score_center_black, expected);
+                root.expand_pass(&config, &mut rng).unwrap();
+                let child = &mut root.children[0].child;
+                assert_eq!(child.score_center_black, expected);
+                if !child.game.is_finished() {
+                    child
+                        .evaluate_neural(&mut Scored, &config, &mut rng)
+                        .unwrap();
+                    // Its own critic has the opposite color perspective, but
+                    // must not move/recompute the common Black-relative center.
+                    assert_eq!(child.score_center_black, expected);
+                } else {
+                    assert_eq!(
+                        child.terminal_value,
+                        Some(terminal_search_value(
+                            &child.game,
+                            child.utility_context(&config)
+                        ))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nonzero_center_jigo_flips_only_score_not_shared_outcome_penalty() {
+        let game = Game::default().pass().unwrap().pass().unwrap();
+        let context = UtilityContext::new(
+            UtilityConfig::default(),
+            f64::from(game.board().size()),
+            50.0,
+        );
+        let value = terminal_search_value(&game, context);
+        let opposite = value.flipped();
+        assert_eq!(value.jigo_penalty, 1.0);
+        assert!((value.value + opposite.value + 2.0).abs() < 1e-12);
+        assert!((value.flipped().flipped().value - value.value).abs() < 1e-12);
     }
 
     #[test]
@@ -1099,7 +1216,12 @@ mod tests {
         assert_eq!(root.children.len(), 2);
         assert_eq!(root.children[0].child.useless_move_cost, 0.0);
         let child = &mut root.children[1].child;
-        assert!(child.useless_move_cost > 0.0 && child.useless_move_cost < 0.01);
+        assert!(child.useless_move_cost > 0.0);
+        assert_eq!(
+            child.useless_move_cost,
+            UtilityContext::new(config.utility, f64::from(child.game.board().size()), 0.0)
+                .point_cost(0.0, 0.0, 0.5, 1.0)
+        );
         assert!((root.value_sum - (initial - child.mean())).abs() < 1e-12);
         child
             .evaluate_neural(&mut evaluator, &config, &mut rng)
@@ -1189,7 +1311,10 @@ mod tests {
             score: 0.0,
             score_stdev: 0.0,
         }
-        .utility(config.score_weight, f64::from(root.game.board().size()))
+        .utility(
+            root.utility_context(&config),
+            color_sign(root.game.on_move()),
+        )
         .unwrap();
         assert_eq!(root.value_sum, expected); // +root, -child, -child (side-to-move).
         assert_eq!(evaluator.calls, 3);
@@ -1217,7 +1342,7 @@ mod tests {
                 )
                 .unwrap()
                 .map(|v| v.value),
-            Some(terminal_search_value(&terminal.game, config.score_weight).value)
+            Some(terminal_search_value(&terminal.game, terminal.utility_context(&config)).value)
         );
         assert_eq!(evaluator.calls, 3);
     }
@@ -1403,7 +1528,7 @@ mod tests {
         let config = SearchConfig {
             cpuct: 0.001,
             widening: 0.01,
-            score_weight: 1.0,
+            utility: control(1.0, 9.0).config,
             ..Default::default()
         };
         for neural in [false, true] {
@@ -1513,7 +1638,10 @@ mod tests {
             };
             let pass_value = color_sign(game.on_move())
                 * color_sign(terminal.on_move())
-                * terminal_utility(&terminal, config.score_weight);
+                * terminal_utility(
+                    &terminal,
+                    UtilityContext::new(config.utility, f64::from(game.board().size()), 0.0),
+                );
             // Both choices lose. Score distinguishes preserving the position
             // from a continuation estimated to lose the entire board.
             let whole_board_loss = -LeafEstimate {
@@ -1521,7 +1649,10 @@ mod tests {
                 score: 1.0,
                 score_stdev: 0.0,
             }
-            .utility(config.score_weight, f64::from(game.board().size()))
+            .utility(
+                UtilityContext::new(config.utility, f64::from(game.board().size()), 0.0),
+                color_sign(game.on_move()),
+            )
             .unwrap();
             assert!(pass_value > whole_board_loss && pass_value < 0.0);
             for neural in [false, true] {
@@ -1567,7 +1698,7 @@ mod tests {
         let config = SearchConfig {
             simulations: 16,
             widening: 0.5,
-            score_weight: 0.0,
+            utility: UtilityConfig::outcome_only(),
             rollout: Some(RolloutConfig {
                 playouts: 2,
                 max_moves: 2,
@@ -1650,83 +1781,46 @@ mod tests {
     }
 
     #[test]
-    fn linear_score_utility_prefers_narrow_losses_without_hiding_tradeoffs() {
+    fn bounded_utility_prefers_narrow_losses_and_preserves_a_common_center() {
+        let context = UtilityContext::new(UtilityConfig::default(), 19.0, 80.0);
         let narrow = LeafEstimate {
             value: -1.0,
             score: -0.1,
             score_stdev: 0.0,
-        }
-        .utility(0.3, 9.0)
-        .unwrap();
+        };
         let wide = LeafEstimate {
-            value: -1.0,
             score: -0.9,
-            score_stdev: 0.0,
-        }
-        .utility(0.3, 9.0)
-        .unwrap();
-        assert!(narrow > wide);
+            ..narrow
+        };
+        assert!(narrow.utility(context, 1.0).unwrap() > wide.utility(context, 1.0).unwrap());
         for value in [-1.0, 0.0, 1.0] {
             for score in [-1.0, 0.0, 1.0] {
                 let estimate = LeafEstimate {
                     value,
                     score,
-                    score_stdev: 0.0,
+                    score_stdev: 0.3,
                 };
-                let u = estimate.utility(0.3, 9.0).unwrap();
-                assert!((-1.0..=1.0).contains(&u));
-                assert!(
-                    (u + LeafEstimate {
-                        value: -value,
-                        score: -score,
-                        score_stdev: 0.0,
-                    }
-                    .utility(0.3, 9.0)
-                    .unwrap())
-                    .abs()
-                        < 1e-12
-                );
-                assert_eq!(estimate.utility(0.0, 9.0).unwrap(), value);
-                assert_eq!(
-                    estimate.utility(1.0, 9.0).unwrap(),
-                    crate::score_utility::score_utility(score, 0.0, 9.0)
-                );
+                let opposite = LeafEstimate {
+                    value: -value,
+                    score: -score,
+                    ..estimate
+                };
+                let u = estimate.utility(context, 1.0).unwrap();
+                assert!(u.abs() <= 1.4);
+                assert!((u + opposite.utility(context, -1.0).unwrap()).abs() < 1e-12);
+                assert_eq!(estimate.utility(control(0.0, 19.0), 1.0).unwrap(), value);
             }
         }
-        assert!(
-            LeafEstimate {
-                value: 0.6,
-                score: -0.1,
-                score_stdev: 0.0,
-            }
-            .utility(0.3, 9.0)
-            .unwrap()
-                < LeafEstimate {
-                    value: 0.5,
-                    score: 0.9,
-                    score_stdev: 0.0,
-                }
-                .utility(0.3, 9.0)
-                .unwrap()
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut root = Node::new(Game::default(), &mut rng);
+        root.score_center_black = 23.0;
+        let child = root.child(root.game.pass().unwrap(), &mut rng);
+        assert_eq!(child.score_center_black, 23.0);
+        let config = SearchConfig::default();
+        assert_eq!(
+            child.utility_context(&config).center_black,
+            root.utility_context(&config).center_black
         );
-        assert!(
-            LeafEstimate {
-                value: 0.0,
-                score: f64::NAN,
-                score_stdev: 0.0,
-            }
-            .utility(0.3, 9.0)
-            .is_err()
-        );
-        let config = SearchConfig {
-            rollout: Some(RolloutConfig {
-                playouts: 1,
-                max_moves: 2,
-                pass_probability: 1.0,
-            }),
-            ..Default::default()
-        };
-        assert!(config.validate().is_ok());
     }
 
     #[test]
@@ -1745,11 +1839,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(7);
         let mut node = Node::new(game, &mut rng);
         let config = SearchConfig {
-            score_weight: 1.0,
+            utility: control(1.0, 9.0).config,
             ..Default::default()
         };
         node.expand_pass(&config, &mut rng).unwrap();
-        let u = terminal_utility(&terminal, 1.0);
+        let u = terminal_utility(&terminal, control(1.0, f64::from(terminal.board().size())));
         assert_eq!(
             node.children[0].child.terminal_value.map(|v| v.value),
             Some(u)
@@ -1758,19 +1852,25 @@ mod tests {
         assert_eq!(node.children[0].child.value_visits, 0);
         assert_eq!(node.children[0].child.mean(), u);
         assert!(u < 0.0);
-        assert_eq!(terminal_utility(&terminal, 0.0), -1.0);
+        assert_eq!(
+            terminal_utility(&terminal, control(0.0, f64::from(terminal.board().size()))),
+            -1.0
+        );
         let score =
             crate::targets::normalized_score(territory::areas(terminal.position().stones()));
         assert_eq!(
             u,
-            crate::score_utility::score_utility(
+            control(1.0, f64::from(terminal.board().size())).score(
                 color_sign(terminal.on_move()) * score,
                 0.0,
-                terminal.board().size() as f64
+                1.0
             )
         );
         let draw = Game::default().pass().unwrap().pass().unwrap();
-        assert_eq!(terminal_utility(&draw, 0.3), -0.7);
+        assert_eq!(
+            terminal_utility(&draw, control(0.3, f64::from(draw.board().size()))),
+            -0.7
+        );
     }
 
     #[test]
@@ -1780,7 +1880,10 @@ mod tests {
         assert_eq!(black_outcome(&terminal), 0.0); // The recorded result stays a draw.
         for weight in [0.0, 0.5, 1.0] {
             let expected = -(1.0 - weight);
-            let value = terminal_search_value(&terminal, weight);
+            let value = terminal_search_value(
+                &terminal,
+                control(weight, f64::from(terminal.board().size())),
+            );
             assert_eq!(value.value, expected);
             assert_eq!(value.flipped().value, expected);
             assert_eq!(value.flipped().flipped(), value);
@@ -1793,14 +1896,14 @@ mod tests {
             assert_eq!(root.mean(), expected);
             assert_eq!(root.opponent_mean(), expected);
             let config = SearchConfig {
-                score_weight: weight,
+                utility: control(weight, 9.0).config,
                 ..Default::default()
             };
             parent.expand_pass(&config, &mut rng).unwrap();
             assert_eq!(parent.children[0].child.opponent_mean(), expected);
         }
         let mut node = Node::new(Game::default(), &mut rng);
-        node.update_estimate(Some(terminal_search_value(&terminal, 0.5)));
+        node.update_estimate(Some(terminal_search_value(&terminal, control(0.5, 9.0))));
         node.update_estimate(Some(0.75.into())); // Ordinary scalar neural evidence.
         node.update_estimate(None); // Unknown rollouts must not dilute either component.
         assert_eq!(node.mean(), 0.125);

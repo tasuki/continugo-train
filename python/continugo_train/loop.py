@@ -165,8 +165,12 @@ class LoopConfig(SelfplayConfig):
             or self.widening <= 0
             or not 0 < self.widening_exponent < 1
             or not 0 < self.independent_exploration <= 1
-            or not math.isfinite(self.score_weight)
-            or not 0 <= self.score_weight <= 1
+            or any(not math.isfinite(v) or not 0 <= v <= 1 for v in (
+                self.win_loss_utility_factor, self.static_score_utility_factor,
+                self.dynamic_score_utility_factor, self.dynamic_score_center_zero_weight))
+            or self.win_loss_utility_factor + self.static_score_utility_factor + self.dynamic_score_utility_factor <= 0
+            or not math.isfinite(self.dynamic_score_center_scale)
+            or not 0.2 <= self.dynamic_score_center_scale <= 5
             or not math.isfinite(self.useless_move_penalty_points)
             or self.useless_move_penalty_points < 0
             or not 0 < self.validation_fraction < 1

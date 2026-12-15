@@ -270,7 +270,7 @@ impl MoveEvaluation {
         } else {
             return Ok(Self::default());
         };
-        estimate.utility(0.0, game.board().size() as f64)?; // Reject invalid estimates, rather than emitting fake nulls.
+        estimate.validate(game.board().size() as f64)?; // Reject invalid estimates, rather than emitting fake nulls.
         let board_points = f64::from(game.board().size()).powi(2);
         let rounded = |value: f64| {
             let value = (value * 10.0).round() / 10.0;

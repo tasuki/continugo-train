@@ -35,8 +35,9 @@ Black score targets and terminal estimates are `d - komi/A`, flipped for
 White-to-move. The score mean head is **linear**, with no clipping or nonlinear
 squashing; uncertainty is `softplus(raw) + 0.001`, positive with no upper cap.
 Multiply predicted mean/uncertainty by `A` for board-point presentation. Search
-converts normalized score back to points and divides by a fixed 100-point
-linear utility scale, independent of board size.
+converts normalized mean and uncertainty back to points and integrates bounded
+static/dynamic arctan utilities, with widths proportional to sqrt(board area).
+The score already includes komi; utility does not subtract it again.
 Ownership targets remain pure territory; add the signed komi scalar to their
 integral before comparing with net score.
 

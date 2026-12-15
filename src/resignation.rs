@@ -6,7 +6,7 @@ pub const REQUIRED_TURNS: usize = 5;
 
 pub fn win_pct(game: &Game, evaluator: &mut dyn Evaluator) -> Result<f64, String> {
     let estimate = evaluator.estimate(game)?;
-    estimate.utility(0.0, f64::from(game.board().size()))?;
+    estimate.validate(f64::from(game.board().size()))?;
     Ok(50.0 * (estimate.value + 1.0))
 }
 

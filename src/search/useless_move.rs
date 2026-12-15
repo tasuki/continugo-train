@@ -5,8 +5,8 @@ use continugo_rules::Game;
 pub(super) struct UselessMovePenalty {
     pub resolution: usize,
     pub points: Vec<f32>,
-    // Root-local linear conversion from board points to blended search utility.
-    pub utility_per_point: f64,
+    // Cached root-local score utility differences, never backed up.
+    costs: Vec<f64>,
 }
 
 impl UselessMovePenalty {
@@ -87,7 +87,7 @@ impl UselessMovePenalty {
                 }
             }
         }
-        let points = ownership
+        let points: Vec<f32> = ownership
             .iter()
             .enumerate()
             .map(|(i, &v)| {
@@ -100,17 +100,43 @@ impl UselessMovePenalty {
             .collect();
         Ok(Self {
             resolution: n,
+            costs: points
+                .iter()
+                .map(|&p| f64::from(p) * utility_per_point)
+                .collect(),
             points,
-            utility_per_point,
         })
+    }
+
+    pub fn convert_score_costs(
+        &mut self,
+        estimate: crate::inference::LeafEstimate,
+        context: crate::score_utility::UtilityContext,
+        perspective: f64,
+    ) {
+        let mut cached = std::collections::HashMap::new();
+        cached.insert(0.0_f32.to_bits(), 0.0);
+        self.costs = self
+            .points
+            .iter()
+            .map(|&points| {
+                *cached.entry(points.to_bits()).or_insert_with(|| {
+                    context.point_cost(
+                        estimate.score,
+                        estimate.score_stdev,
+                        f64::from(points),
+                        perspective,
+                    )
+                })
+            })
+            .collect();
     }
 
     pub fn utility(&self, action: crate::action::Action) -> f64 {
         if action == crate::action::Action::PASS {
             return 0.0;
         }
-        f64::from(self.points[crate::cells::cell(action.index(), self.resolution)])
-            * self.utility_per_point
+        self.costs[crate::cells::cell(action.index(), self.resolution)]
     }
 }
 

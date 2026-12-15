@@ -1,4 +1,7 @@
-"""Playing defaults owned by Python; native workers require explicit values."""
+"""Workflow playing defaults, including the native shared utility defaults.
+
+Historical search-effort settings remain explicit native worker arguments.
+"""
 
 from dataclasses import dataclass
 
@@ -19,7 +22,11 @@ class SelfplayConfig:
     independent_exploration: float = 0.10
     top_cells: int | None = DEFAULT_TOP_CELLS
     exploration_cells: int | None = DEFAULT_EXPLORATION_CELLS
-    score_weight: float = 0.5
+    win_loss_utility_factor: float = 1.0
+    static_score_utility_factor: float = 0.1
+    dynamic_score_utility_factor: float = 0.3
+    dynamic_score_center_zero_weight: float = 0.2
+    dynamic_score_center_scale: float = 0.75
     useless_move_penalty_points: float = 5.0
     chosen_move_temperature_early: float = 0.50
     chosen_move_temperature: float = 0.10
@@ -46,7 +53,9 @@ class SelfplayConfig:
         return {name: getattr(self, name) for name in (
             "simulations", "cpuct", "widening", "widening_exponent", "proposal_attempts",
             "independent_exploration", "top_cells", "exploration_cells",
-            "score_weight", "useless_move_penalty_points", "chosen_move_temperature_early",
+            "win_loss_utility_factor", "static_score_utility_factor", "dynamic_score_utility_factor",
+            "dynamic_score_center_zero_weight", "dynamic_score_center_scale",
+            "useless_move_penalty_points", "chosen_move_temperature_early",
             "chosen_move_temperature", "chosen_move_temperature_halflife",
         ) if getattr(self, name) is not None}
 

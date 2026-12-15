@@ -134,18 +134,20 @@ CPU preparation and model execution use a bounded pipeline. See
 
 ## Search semantics
 
-Search uses `--score-weight` (see [search defaults](constants.md#search-effort-and-action-selection)) in
-`(1-weight)*outcome + weight*expected_points/100`.
-Convert normalized score mean to points using board area. The 100-point scale
-is fixed across board sizes. Uncertainty does not affect a linear expectation.
-Combined utility is uncapped, with no dynamic centering. Weight 1
-is score-utility-only and 0 outcome-only. Old weights need retuning; native fingerprints
-change. See [score utility](auxiliary.md#search-utility). Terminal, neural and completed-rollout
-values share the objective. Known terminal jigos count as a loss for both players;
-search preserves their shared penalty through backups instead of negating it.
-At weight 0.5 an empty-board jigo is -0.5 for each. Ordinary neural leaves retain
-sign-flipping, assuming negligible unobserved draw probability; no network head is
-added. Actual results and ratings still count jigo as a draw.
+Search defaults to `1.0*outcome + 0.1*static + 0.3*dynamic`, with independent
+additive utility factors. Static/dynamic scores are Gaussian expectations of
+bounded arctan curves, centered at zero / near the root expected score, with
+widths 2 / 0.75 times sqrt(board area). The dynamic center moves 20% toward zero,
+capped at its width, and remains common across all branches of one search.
+See [score utility](auxiliary.md#search-utility) for integration, perspectives,
+configuration and migration. `--score-weight` is no longer accepted.
+Terminal, neural and completed-rollout values share the objective. Known terminal
+jigos count as a loss for both players; search preserves the outcome-factor
+penalty through backups instead of negating it. With zero center and default
+factors an empty-board jigo is -1 for each; a nonzero center can also contribute
+opposite dynamic score terms. Ordinary neural leaves retain sign-flipping,
+assuming negligible unobserved draw probability; no network head is added.
+Actual results and ratings still count jigo as a draw.
 Old independent value/score ONNX graphs are rejected; retrain from scratch.
 
 Neural and unguided `--engine mcts` share PUCT, progressive widening, side-to-move
@@ -170,11 +172,13 @@ there is no configurable proximity radius, Benson analysis, or liberty calculati
 Ownership is an expected signed final-ownership prediction, not calibrated confidence.
 
 The mask is built once at the root, with constant-time candidate lookups. Each
-expanded root edge caches its cost. Multiplying board points by
-`score_weight / 100` converts them to blended utility, independent of margin,
-uncertainty and board size. Root PUCT subtracts that cost from Q without changing
-priors or backing costs into value evidence. The preference vanishes at score
-weight zero. Deeper nodes are unpenalized.
+expanded root edge caches its cost. Point deductions are converted using the
+**difference in expected static+dynamic score utility** at the root score estimate,
+holding uncertainty and center fixed. Thus conversion depends on margin, board
+size and uncertainty; outcome is untouched. Equal point deductions share cached
+conversions. Root PUCT subtracts that cost from Q without changing priors or backing
+costs into value evidence. The preference vanishes when both score factors are
+zero. Deeper nodes are unpenalized.
 
 Self-play, rated evaluation and the human-facing search worker share this setting.
 Policy visit targets reflect the preference; score/value/ownership labels and SGF

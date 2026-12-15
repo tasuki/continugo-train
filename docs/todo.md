@@ -27,19 +27,6 @@ below are pinned to commit `3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9`.
   minimum over noisy one-visit evaluations. Separately test targeted tactical
   re-search or implicit-minimax blends if needed. [Backup implementation][kg-backup].
 
-- [ ] **Bounded score utility, separating static and dynamic components:**
-  Compare our unbounded linear points utility against KataGo-style bounded
-  arctan utility. The static component is centered at score zero; the dynamic
-  component is centered near the current root's expected score, nudged toward
-  zero, with the center held common across the search. Both are separate from
-  win/loss utility and account for predicted score uncertainty. Test bounded
-  static utility first, then dynamic centering/weights separately: dynamic
-  centering deliberately preserves incentives to gain points while ahead, not
-  an anti-eye-fill rule or a guaranteed-win safeguard. Check board-size scaling,
-  terminal scores, komi, and the influence of +200-point opponent-blunder lines.
-  [Utility and center][kg-utility], [arctan transform][kg-arctan],
-  [root center calculation][kg-center].
-
 - [ ] **Candidate availability versus a permanently sampled queue:** KataGo's
   board-action PUCT can consider previously unexpanded legal moves; contrast that
   with our fixed IID coordinate queue (31 draws at 100 simulations, 68 at 500,
@@ -76,9 +63,6 @@ below are pinned to commit `3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9`.
   behavior solely because it passes this example.
 
 [kg-backup]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchupdatehelpers.cpp#L428-L514
-[kg-utility]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchhelpers.cpp#L274-L294
-[kg-arctan]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/neuralnet/nninputs.cpp#L48-L62
-[kg-center]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/search.cpp#L1227-L1255
 [kg-selection]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchexplorehelpers.cpp#L702-L754
 [kg-ending]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchhelpers.cpp#L311-L435
 
