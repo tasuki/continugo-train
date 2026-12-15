@@ -4,6 +4,84 @@ This is a living document.
 Remove tasks when implemented.
 Prioritize playing strength per wall-clock hour, not profiling for its own sake.
 
+## Eye filling and search reliability — top priority
+
+Evidence and replayable cases: `scratch/20261214-eye-filling-investigation/`
+(`README.md`, `tree-trace/`, `budget-500/`). In cg15 r12 game 69, search can
+omit every reply capturing Black's 32 stones, or discover a capture but dilute
+it with simulations where White exposes its own 114 stones. Increasing the
+budget to 500 did not reliably prevent this. Distinguish raw neural priors,
+sampled candidates, expanded moves and MCTS visit targets. The original game's
+internal tree was not recorded; scratch traces use new seeds.
+
+Study these **KataGo precedents**, not as a claim that KataGo had our exact bug
+or that its implementation can be copied unchanged into continuous Go. Sources
+below are pinned to commit `3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9`.
+
+- [ ] **Value-weighted backups / reducing dilution by bad opponent replies:**
+  Study KataGo's `downweightBadChildrenAndNormalizeWeight` and
+  `valueWeightExponent`: children bad for the player choosing them receive less
+  backup weight. Compare an adaptation against our mean over all simulation
+  returns, particularly when a strong opponent capture has already been found.
+  Preserve perspective/sign conventions; avoid replacing averages with a blind
+  minimum over noisy one-visit evaluations. Separately test targeted tactical
+  re-search or implicit-minimax blends if needed. [Backup implementation][kg-backup].
+
+- [ ] **Bounded score utility, separating static and dynamic components:**
+  Compare our unbounded linear points utility against KataGo-style bounded
+  arctan utility. The static component is centered at score zero; the dynamic
+  component is centered near the current root's expected score, nudged toward
+  zero, with the center held common across the search. Both are separate from
+  win/loss utility and account for predicted score uncertainty. Test bounded
+  static utility first, then dynamic centering/weights separately: dynamic
+  centering deliberately preserves incentives to gain points while ahead, not
+  an anti-eye-fill rule or a guaranteed-win safeguard. Check board-size scaling,
+  terminal scores, komi, and the influence of +200-point opponent-blunder lines.
+  [Utility and center][kg-utility], [arctan transform][kg-arctan],
+  [root center calculation][kg-center].
+
+- [ ] **Candidate availability versus a permanently sampled queue:** KataGo's
+  board-action PUCT can consider previously unexpanded legal moves; contrast that
+  with our fixed IID coordinate queue (31 draws at 100 simulations, 68 at 500,
+  under widening 3). Study replenishing queues as nodes receive more visits and
+  reserving important verified legal capture witnesses, including at opponent
+  nodes. These are proposed continuous-Go adaptations, **not claims that KataGo
+  implements our proposed tactical reservation**. Do not equate including a
+  capture with declaring it good, or blindly enumerate a million coordinates.
+  Measure omission, admission delay, revisits after finding a refutation, and
+  wall-clock cost. [KataGo action selection][kg-selection].
+
+- [ ] **Endgame safeguards against pointless filling and suicides:** Study
+  `rootEndingBonusPoints` and `rootPruneUselessMoves`. KataGo explicitly documents
+  repeated opponent passes followed by territory filling/suicides; its pruning
+  restricts moves in either player's pass-alive area after four opponent passes.
+  Its small ending bonus discourages territory filling with capture, connection,
+  ko and rules-dependent exceptions. Our ownership-based penalty already has
+  the same 95% activation threshold, but misses the fatal points with ownership
+  estimates below that threshold: increasing its maximum does not fix that.
+  Compare a strong geometric own-eye-fill preference and suitable safety checks;
+  do not conflate filling an own eye with capturing dead opposing stones for
+  cleanup. We have not demonstrated a useful own-eye-fill sacrifice in these
+  cases. A terminal-winning-pass override is a separate, explicit objective
+  decision, not a general tactical fix. [Endgame implementation][kg-ending].
+
+- [ ] **Validate the search teacher before resuming training:** Freeze the known
+  failures plus independent controls across board sizes: legal captures, actual
+  eye fills, sacrifices, ko, cleanup, and positions where passing is wrong.
+  Compare matched-budget and matched-wall-time searches across seeds; inspect
+  selected moves, capture coverage, reply strength and backed-up values, not
+  only geometric eye-fill rates. Follow with paired full games. Only then test
+  reanalysis/new policy targets and further training; do not indiscriminately
+  relabel all captures as good or turn an experimental safeguard into production
+  behavior solely because it passes this example.
+
+[kg-backup]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchupdatehelpers.cpp#L428-L514
+[kg-utility]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchhelpers.cpp#L274-L294
+[kg-arctan]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/neuralnet/nninputs.cpp#L48-L62
+[kg-center]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/search.cpp#L1227-L1255
+[kg-selection]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchexplorehelpers.cpp#L702-L754
+[kg-ending]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchhelpers.cpp#L311-L435
+
 ## Training efficiency experiments — next priority
 
 - [ ] **Investigate policy-target contamination by mandatory exploration:** Neural
