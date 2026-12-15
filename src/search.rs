@@ -274,6 +274,9 @@ struct Node {
     value_sum: f64,
     jigo_penalty_sum: f64,
     value_visits: u32,
+    // Direct leaf evidence is retained separately when child aggregates change.
+    direct_value_sum: SearchValue,
+    direct_value_visits: u32,
     // Exact utility of a terminal child, available without inventing visit counts.
     // A winning pass never suppresses higher-scoring continuations.
     terminal_value: Option<SearchValue>,
@@ -300,6 +303,8 @@ impl Node {
             value_sum: 0.0,
             jigo_penalty_sum: 0.0,
             value_visits: 0,
+            direct_value_sum: SearchValue::default(),
+            direct_value_visits: 0,
             terminal_value: None,
             proposals: Proposals::new(rng),
             prepared: OnceLock::new(),
@@ -444,7 +449,7 @@ impl Node {
                 .child
                 .simulate_neural(evaluator, config, rng, stats)?
                 .map(SearchValue::flipped);
-            return Ok(self.update_estimate(value));
+            return Ok(self.backup_children(value));
         }
         let placement_weight: f64 = self
             .children
@@ -478,7 +483,7 @@ impl Node {
             .child
             .simulate_neural(evaluator, config, rng, stats)?
             .map(SearchValue::flipped);
-        Ok(self.update_estimate(value))
+        Ok(self.backup_children(value))
     }
 
     /// Pass is an ordinary action. Only a terminal pass has a known utility;
@@ -506,7 +511,62 @@ impl Node {
             self.value_sum += value.value;
             self.jigo_penalty_sum += value.jigo_penalty;
             self.value_visits += 1;
+            self.direct_value_sum.value += value.value;
+            self.direct_value_sum.jigo_penalty += value.jigo_penalty;
+            self.direct_value_visits += 1;
         }
+        value
+    }
+
+    /// Rebuild from CURRENT child values, rather than accumulating stale leaf
+    /// returns. Adapted from KataGo's downweightBadChildrenAndNormalizeWeight:
+    /// pinned 3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9, exponent 0.5,
+    /// Student-t(3) CDF and precision 1.5*sqrt(weight). No visit pruning.
+    /// We normalize back to the number of known returns, keeping real visits
+    /// (selection, widening and policy targets) distinct from backup weights.
+    fn backup_children(&mut self, value: Option<SearchValue>) -> Option<SearchValue> {
+        self.visits += 1;
+        let total: f64 = self
+            .children
+            .iter()
+            .map(|e| f64::from(e.child.value_visits))
+            .sum();
+        self.value_visits = self.direct_value_visits + total as u32;
+        self.value_sum = self.direct_value_sum.value;
+        self.jigo_penalty_sum = self.direct_value_sum.jigo_penalty;
+        if total > 0.0 {
+            let simple = self
+                .children
+                .iter()
+                .filter(|e| e.child.value_visits > 0)
+                .map(|e| e.child.opponent_mean() * f64::from(e.child.value_visits))
+                .sum::<f64>()
+                / total;
+            let mut weight_sum = 0.0;
+            let mut weighted = SearchValue::default();
+            for edge in &self.children {
+                let child = &edge.child;
+                if child.value_visits == 0 {
+                    continue;
+                }
+                let n = f64::from(child.value_visits);
+                let stdev = (1e-8 + 1.0 / (1.5 * n.sqrt())).sqrt();
+                let z = (child.opponent_mean() - simple) / stdev;
+                // Closed-form Student-t CDF for three degrees of freedom.
+                let x = z / 3.0_f64.sqrt();
+                let cdf = 0.5 + (x.atan() + x / (1.0 + x * x)) / std::f64::consts::PI;
+                let weight = n * (cdf + 0.0001).sqrt();
+                weight_sum += weight;
+                weighted.value += weight * child.opponent_mean();
+                weighted.jigo_penalty += weight * child.jigo_penalty_sum / n;
+            }
+            let scale = total / weight_sum;
+            self.value_sum += weighted.value * scale;
+            self.jigo_penalty_sum += weighted.jigo_penalty * scale;
+        }
+        // Preserve the leaf-return/unknown protocol. Ancestors rebuild from
+        // these updated statistics, not by adding this returned scalar.
+        // Unknown rollouts do not become observed draws (or extra evidence).
         value
     }
 
@@ -596,7 +656,7 @@ impl Node {
             .child
             .simulate(config, rng, stats)
             .map(SearchValue::flipped);
-        self.update_estimate(value)
+        self.backup_children(value)
     }
 }
 
@@ -1282,6 +1342,139 @@ mod tests {
     }
 
     #[test]
+    fn value_weighted_backup_reduces_bad_reply_dilution_without_taking_a_maximum() {
+        let mut rng = StdRng::seed_from_u64(71);
+        let mut node = Node::new(Game::default(), &mut rng);
+        node.update_estimate(Some(0.0.into()));
+        for (index, visits, value) in [(0, 15, 1.3), (1, 9, -1.2)] {
+            let mut child = node.child(node.game.pass().unwrap(), &mut rng);
+            for _ in 0..visits {
+                child.update_estimate(Some(value.into()));
+            }
+            node.children.push(Edge {
+                action: Action::from_index(index).unwrap(),
+                child,
+            });
+        }
+        let raw = (-15.0 * 1.3 + 9.0 * 1.2) / 25.0;
+        node.backup_children(Some(0.0.into()));
+        assert!(node.mean() > raw + 0.3);
+        assert!(node.mean() < 1.2); // Not minimax over noisy children.
+        assert_eq!(node.value_visits, 25);
+        assert_eq!(node.children[0].child.visits, 15);
+        assert_eq!(node.children[1].child.visits, 9);
+        assert_eq!(node.direct_value_visits, 1);
+    }
+
+    #[test]
+    fn recorded_g69_discovered_capture_is_not_outvoted_by_bad_white_replies() {
+        // Frozen child35-seed3 from the eye-filling investigation. These are
+        // historical LINEAR utilities, not new critic predictions. Reweighting
+        // this fixed frontier isolates backups from candidate/RNG changes.
+        let evidence = [
+            (10, 0.5568959763674066),
+            (1, 1.4364520040154458),
+            (1, 1.4489336490631104),
+            (1, 1.6192210391163826),
+            (1, 1.6126263415813447),
+            (1, 1.6162733498215676),
+            (1, 1.4482921522855758),
+            (1, 1.611287765800953),
+            (1, 1.6172751426696776),
+            (1, 1.6267786526679993),
+            (1, 1.446828834116459),
+            (1, 1.611943266093731),
+            (1, 1.626103813648224),
+            (1, 1.6128556272387504),
+            (1, 1.6140508806705476),
+            (1, 1.6173198843002319),
+            (9, -0.8846541763014265),
+        ];
+        let mut rng = StdRng::seed_from_u64(74);
+        let mut white = Node::new(Game::default().pass().unwrap(), &mut rng);
+        let direct_black =
+            0.5 * (1.0 - 2.0 * 0.015510976314544678) + 0.5 * 25.800621531903744 / 100.0;
+        white.update_estimate(Some((-direct_black).into()));
+        let mut raw = direct_black;
+        for (index, (visits, black_value)) in evidence.into_iter().enumerate() {
+            let mut child = white.child(white.game.pass().unwrap(), &mut rng);
+            for _ in 0..visits {
+                child.update_estimate(Some(black_value.into()));
+            }
+            raw += f64::from(visits) * black_value;
+            white.children.push(Edge {
+                action: Action::from_index(index as u32).unwrap(),
+                child,
+            });
+        }
+        white.backup_children(Some(0.0.into()));
+        assert_eq!(white.value_visits, 35);
+        assert!((raw / 35.0 - 0.6224801917541771).abs() < 1e-12);
+        assert!((white.opponent_mean() - 0.2702449647072157).abs() < 1e-12);
+        let safe_pass = 0.5654897419022578;
+        assert!(raw / 35.0 > safe_pass);
+        assert!(white.opponent_mean() < safe_pass);
+    }
+
+    #[test]
+    fn weighted_backup_replaces_old_child_evidence_and_propagates_current_values() {
+        let mut rng = StdRng::seed_from_u64(72);
+        let mut parent = Node::new(Game::default(), &mut rng);
+        let mut child = parent.child(parent.game.pass().unwrap(), &mut rng);
+        child.update_estimate(Some(1.0.into()));
+        parent.children.push(Edge {
+            action: Action::PASS,
+            child,
+        });
+        parent.backup_children(Some((-1.0).into()));
+        assert_eq!(parent.mean(), -1.0);
+        parent.children[0]
+            .child
+            .update_estimate(Some((-1.0).into()));
+        parent.backup_children(Some(1.0.into()));
+        assert_eq!(parent.mean(), 0.0);
+        assert_eq!(parent.value_visits, 2);
+        assert_eq!(parent.direct_value_visits, 0);
+        // Unknown playouts increase structural visits, not evidence weight.
+        assert_eq!(parent.backup_children(None), None);
+        assert_eq!(parent.value_visits, 2);
+        assert_eq!(parent.mean(), 0.0);
+    }
+
+    #[test]
+    fn weighted_backup_keeps_jigo_penalty_under_both_perspective_flips() {
+        let mut rng = StdRng::seed_from_u64(73);
+        let mut node = Node::new(Game::default(), &mut rng);
+        for (index, value) in [
+            SearchValue {
+                value: -0.8,
+                jigo_penalty: 1.0,
+            },
+            0.6.into(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut child = node.child(node.game.pass().unwrap(), &mut rng);
+            child.update_estimate(Some(value));
+            node.children.push(Edge {
+                action: Action::from_index(index as u32).unwrap(),
+                child,
+            });
+        }
+        node.backup_children(Some(0.0.into()));
+        let mean = SearchValue {
+            value: node.mean(),
+            jigo_penalty: node.jigo_penalty_sum / f64::from(node.value_visits),
+        };
+        assert!((node.opponent_mean() - mean.flipped().value).abs() < 1e-12);
+        assert!((mean.flipped().flipped().value - mean.value).abs() < 1e-12);
+        // Jigo is worse for the chooser (-1.2) than the scalar reply (-0.6).
+        assert!(node.mean() > -0.9);
+        assert!(mean.jigo_penalty > 0.0 && mean.jigo_penalty < 0.5);
+    }
+
+    #[test]
     fn neural_backup_explores_low_prior_moves_and_does_not_evaluate_terminal_nodes() {
         let config = SearchConfig {
             simulations: 2,
@@ -1316,7 +1509,7 @@ mod tests {
             color_sign(root.game.on_move()),
         )
         .unwrap();
-        assert_eq!(root.value_sum, expected); // +root, -child, -child (side-to-move).
+        assert!((root.value_sum - expected).abs() < 1e-12); // Equal children retain equal weights.
         assert_eq!(evaluator.calls, 3);
         assert_eq!(root.children.iter().map(|e| e.child.visits).sum::<u32>(), 2);
         assert!(

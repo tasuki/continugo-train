@@ -157,6 +157,28 @@ unguided values. Selective policies are deferred until node expansion; their den
 vectors are discarded after candidate sampling. Neither search applies the direct
 random reference's eye filter by default.
 
+### Value-weighted backups
+
+Both searches rebuild node values from current child aggregates plus the node's
+retained direct leaf evidence. Replies bad for the player choosing them receive
+less backup weight, rather than permanently diluting ancestors with every old
+simulation return. For child evidence count `n`, use
+`stdev = sqrt(1e-8 + 1/(1.5*sqrt(n)))` and multiply its weight by
+`sqrt(StudentT3CDF((Q - visitWeightedMeanQ)/stdev) + 0.0001)`.
+`Q` is from the choosing player's perspective. Normalize child weights back to
+their total known-evidence count; direct leaf evidence keeps its original weight.
+The same weights apply to the shared jigo penalty. Unknown rollouts add no evidence.
+
+This adapts KataGo's [bad-child weighting][kg-value-backup] with exponent 0.5;
+we evaluate the Student-t(3) CDF analytically rather than through a lookup table.
+There is no minimax override, visit subtraction, policy-target pruning or new flag.
+Real visits still drive PUCT exploration, widening, move selection and training
+targets. Mandatory exploration and candidate sampling remain unchanged: an
+opponent capture absent from the candidate queue cannot be rescued by weighting.
+See the [comparison report](../history/2026-12-14-value-weighted-backups.md).
+
+[kg-value-backup]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchupdatehelpers.cpp#L428-L514
+
 ### Useless move penalty
 
 `--useless-move-penalty-points` configures the neural search penalty (zero disables

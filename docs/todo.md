@@ -18,15 +18,6 @@ Study these **KataGo precedents**, not as a claim that KataGo had our exact bug
 or that its implementation can be copied unchanged into continuous Go. Sources
 below are pinned to commit `3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9`.
 
-- [ ] **Value-weighted backups / reducing dilution by bad opponent replies:**
-  Study KataGo's `downweightBadChildrenAndNormalizeWeight` and
-  `valueWeightExponent`: children bad for the player choosing them receive less
-  backup weight. Compare an adaptation against our mean over all simulation
-  returns, particularly when a strong opponent capture has already been found.
-  Preserve perspective/sign conventions; avoid replacing averages with a blind
-  minimum over noisy one-visit evaluations. Separately test targeted tactical
-  re-search or implicit-minimax blends if needed. [Backup implementation][kg-backup].
-
 - [ ] **Candidate availability versus a permanently sampled queue:** KataGo's
   board-action PUCT can consider previously unexpanded legal moves; contrast that
   with our fixed IID coordinate queue (31 draws at 100 simulations, 68 at 500,
@@ -62,7 +53,6 @@ below are pinned to commit `3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9`.
   relabel all captures as good or turn an experimental safeguard into production
   behavior solely because it passes this example.
 
-[kg-backup]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchupdatehelpers.cpp#L428-L514
 [kg-selection]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchexplorehelpers.cpp#L702-L754
 [kg-ending]: https://github.com/lightvector/KataGo/blob/3bb29ccc40c0d3126bd65881a200c3f2d0aa97e9/cpp/search/searchhelpers.cpp#L311-L435
 

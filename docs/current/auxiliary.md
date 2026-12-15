@@ -148,8 +148,9 @@ Convert area-normalized mean and standard deviation to points using board area.
 Both score terms integrate the predicted Gaussian using symmetric ±5-sigma,
 0.1-sigma quadrature, following KataGo's table-construction convention without
 its lookup-table discretization/interpolation. Known terminal scores use sigma
-zero. Mean backups still average **transformed returns**, not a transform of the
-average score; KataGo's moment-based backup reconstruction is not adopted.
+zero. [Value-weighted backups](inference.md#value-weighted-backups) aggregate
+**transformed utilities**, not a transform of the average score; KataGo's
+moment-based score reconstruction is not adopted.
 
 Raw score outputs, komi handling, training targets and loss weights are unchanged.
 Boundedness limits extreme-score leverage but can still trade win probability for
