@@ -425,6 +425,8 @@ def rating_progress(store):
 
 def manifest(root=ROOT):
     """Small live catalog; charts fetch CSVs directly from the same HTTP server."""
+    from .training_games import campaign_runs
+
     root = Path(root)
     lineages = []
     for store in sorted((root / "artifacts").glob("*")):
@@ -438,6 +440,7 @@ def manifest(root=ROOT):
                 "champion": champions.get("champion"),
                 "history": [r["model"] for r in champions.get("history", [])],
                 "progress": rating_progress(store),
+                "families": sorted({family for _, family in campaign_runs(root, store.name)}),
                 "files": [p.name for p in store.glob("*.csv")],
             }
         )

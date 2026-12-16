@@ -36,11 +36,30 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .policy-sheet { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; margin:12px 0 24px } .policy-sheet figure { margin:0; background:var(--card); padding:8px; border-radius:6px } .policy-sheet img { display:block; width:100%; image-rendering:pixelated } .policy-sheet figcaption { font-size:10px; overflow-wrap:anywhere; margin-top:5px } .policy-sheet small { color:var(--muted) }
 @media(max-width:750px) { .policy-sheet { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 #games-panel { display:grid; grid-template-columns:280px minmax(0,1fr); gap:24px }
-.games-list { display:flex; flex-direction:column; gap:5px; max-height:75vh; overflow:auto }
-.games-list button { height:auto; min-height:40px; flex-shrink:0; justify-content:flex-start; text-align:left }
+.games-list { display:flex; flex-direction:column; gap:5px; max-height:calc(100dvh - 110px); overflow:auto }
+.games-list button { height:auto; min-height:40px; flex-shrink:0; justify-content:flex-start; text-align:left; font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace }
 .games-list button[aria-current] { border-color:var(--accent); color:var(--accent) }
 .games-list button:disabled { opacity:.4; cursor:default }
-.games-replay { min-width:0 } .games-board { width:100%; max-width:700px }
+.games-replay { min-width:0 }
+.games-list .games-row { display:grid; grid-template-columns:auto minmax(3ch,1fr) auto minmax(3ch,1fr) auto auto minmax(6ch,1.3fr); gap:5px; font-variant-numeric:tabular-nums }
+.games-number,.games-count,.games-result { text-align:right }
+.games-position { display:flex; align-items:stretch; gap:12px; max-width:800px }
+.games-board { width:100%; max-width:700px; min-width:0; flex:1 }
+.games-gauges { display:flex; gap:8px; flex:none }
+.games-gauge { display:flex; flex-direction:column; align-items:center; width:54px; gap:5px; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap }
+.games-gauge output { font-size:12px }
+.games-track { position:relative; flex:1; width:12px; min-height:80px; background:#fff; border:1px solid #888; border-radius:3px; overflow:hidden }
+.games-black { position:absolute; bottom:0; left:0; width:100%; height:var(--black-share,50%); background:#171717 }
+.games-track.unknown { opacity:.25 }
+@media(max-width:750px) {
+  .games-position { flex-direction:column; gap:8px }
+  .games-gauges { flex-direction:column; width:100%; max-width:700px; gap:8px }
+  .games-gauge { position:relative; flex:none; min-width:0; width:100%; gap:0 }
+  .games-gauge > span { display:none }
+  .games-gauge output { position:absolute; z-index:1; top:50%; left:50%; transform:translate(-50%,-50%); padding:0 5px; border-radius:3px; background:#19212ee6; color:#fff; line-height:20px; pointer-events:none }
+  .games-track { flex:none; width:100%; height:26px; min-height:0 }
+  .games-black { width:var(--black-share,50%); height:100% }
+}
 .games-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px }
 .games-controls input { flex:1; min-width:80px } .games-move { font-variant-numeric:tabular-nums }
 @media(max-width:750px) { #games-panel { grid-template-columns:1fr } .games-list { max-height:220px } }
@@ -791,7 +810,13 @@ function renderPolicies(data) {
   }
   if(!groups.length)element('p','No empty-board policy snapshots yet.',panel);
 }
-function setURL(){history.replaceState(null,'',trainingURL(selected,family,tab));}
+function setURL(){
+  const url=new URL(trainingURL(selected,family,tab),location.href),previous=new URL(location.href);
+  if(tab==='games'&&previous.searchParams.get('lineage')===selected&&previous.searchParams.get('family')===family){
+    for(const key of ['iteration','game'])if(previous.searchParams.has(key))url.searchParams.set(key,previous.searchParams.get(key));
+  }
+  history.replaceState(null,'',url.pathname+url.search);
+}
 async function render() {
   if(loading)return;loading=true;
   $('refresh').disabled=true;
@@ -816,7 +841,7 @@ async function render() {
       if(!response.ok)throw new Error(`Empty-board policies: HTTP ${response.status}`);
       policies=await response.json();
     }
-    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat((policies.lineages[selected]||[]).map(r=>net(r.id)?.[1]).filter(Boolean)).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
+    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat(current?.families||[]).concat((policies.lineages[selected]||[]).map(r=>net(r.id)?.[1]).filter(Boolean)).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
     if(!families.includes(family)||!selected)family='';
     setURL();updateBreadcrumbs();updateNavigation(catalog,families);
     const filtered=rows=>family?rows.filter(r=>r.family===family):rows;

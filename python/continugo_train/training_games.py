@@ -1,8 +1,10 @@
 """Read-only self-play browsing, using loop provenance rather than directory guesses."""
 import csv
+import json
+import math
+import re
 from functools import lru_cache
 from pathlib import Path
-import re
 
 
 def identifier(value):
@@ -16,28 +18,126 @@ def snapshot(path, signature):
     import torch
 
     state = torch.load(path, map_location="cpu", weights_only=True)
-    return tuple((item["number"], tuple({key: game[key] for key in
-                  ("path", "board_size", "moves")}
-                 for game in item.get("games", []) if game is not None))
-                 for item in state["iterations"] if any(item.get("games") or []))
+    return state["iterations"]
+
+
+def campaign_runs(root, lineage):
+    """Use prepared launch receipts, not directory names or completed CSV rows."""
+    root = Path(root).resolve()
+    store = root / "artifacts" / identifier(lineage)
+    for receipt in sorted((root / "runs").glob("*/launch.json")):
+        try:
+            launch = json.loads(receipt.read_text())
+            model_store = Path(launch["config"]["model_store"])
+            if not model_store.is_absolute():
+                model_store = root / model_store
+            if model_store.resolve() != store:
+                continue
+            family = identifier(launch["family"])
+            identifier(receipt.parent.name)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if (receipt.parent / "loop/loop.pt").is_file():
+            yield receipt.parent.name, family
+
+
+@lru_cache(maxsize=1024)
+def live_game(path, signature):
+    from .rated_sgf import match_info
+
+    path = Path(path)
+    # Native writers may still be writing a record. Never expose a partial SGF.
+    if not path.read_text().rstrip().endswith(")"):
+        return None
+    info = match_info(path)
+    return {key: info[key] for key in ("board_size", "moves", "result")}
+
+
+def iteration_games(directory, item):
+    """Merge adopted records with finished output from recorded attempt jobs."""
+    games = {index: {key: game[key] for key in ("path", "board_size", "moves")}
+             for index, game in enumerate(item.get("games", [])) if game is not None}
+    for attempt in item.get("selfplay_attempts", []):
+        folder = (directory / attempt["path"]).resolve()
+        if not folder.is_relative_to(directory.resolve()):
+            continue
+        indices = attempt["indices"]
+        for path in sorted(folder.glob("game-*-size*-seed*.sgf")):
+            match = re.fullmatch(r"game-(\d+)-size\d+-seed\d+\.sgf", path.name)
+            if not match or not path.resolve().is_relative_to(directory.resolve()):
+                continue
+            local = int(match[1]) - 1
+            if not 0 <= local < len(indices) or indices[local] in games:
+                continue
+            try:
+                stat = path.stat()
+                info = live_game(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            except (OSError, ValueError, KeyError, IndexError):
+                continue
+            if info is not None:
+                games[indices[local]] = {"path": str(path.relative_to(directory)), **info}
+    return tuple(dict(record, game=index + 1) for index, record in sorted(games.items()))
 
 
 def family_runs(root, lineage, family):
     root = Path(root).resolve()
     lineage, family = identifier(lineage), identifier(family)
     volume = root / "artifacts" / lineage / "volume.csv"
-    if not volume.is_file():
-        raise FileNotFoundError("Lineage has no self-play history")
-    with volume.open(newline="") as stream:
-        runs = sorted({row["run"] for row in csv.DictReader(stream) if row["family"] == family})
+    runs = {run for run, candidate in campaign_runs(root, lineage) if candidate == family}
+    if volume.is_file():
+        with volume.open(newline="") as stream:
+            runs.update(row["run"] for row in csv.DictReader(stream) if row["family"] == family)
     if not runs:
         raise FileNotFoundError("Family has no self-play history")
-    for run in runs:
+    for run in sorted(runs):
         directory = root / "runs" / identifier(run) / "loop"
         path = directory / "loop.pt"
         if path.is_file():
             stat = path.stat()
-            yield directory, snapshot(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            items = snapshot(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+            rows = [(item["number"], iteration_games(directory, item)) for item in items]
+            yield directory, [(number, games) for number, games in rows if games]
+
+
+def evaluations(sgf):
+    """Recorded post-move estimates, converted from mover to Black perspective."""
+    tokens = re.compile(r"\(|\)|;|([A-Z]+)\s*((?:\[(?:\\.|[^\]\\])*\]\s*)+)", re.DOTALL)
+    values = re.compile(r"\[((?:\\.|[^\]\\])*)\]", re.DOTALL)
+    rows = [None]
+    color = None
+    for token in tokens.finditer(sgf):
+        if token[0] == ")":
+            break  # First continuation only, as in the board viewer.
+        if token[0] == ";":
+            color = None
+        elif token[1] in ("B", "W"):
+            color = token[1]
+            rows.append(None)
+        elif token[1] == "C" and color is not None:
+            text = values.search(token[2])[1]
+            text = re.sub(r"\\(?:\r\n|[\r\n])", "", text)
+            text = re.sub(r"\\(.)", r"\1", text, flags=re.DOTALL)
+            try:
+                annotation = json.loads(text)
+                win, score = (annotation.get(key) for key in ("win_pct", "score"))
+                win, score = (value if type(value) in (int, float) and math.isfinite(value)
+                              else None for value in (win, score))
+                rows[-1] = {
+                    "win_pct": win if color == "B" or win is None else 100 - win,
+                    "score": score if color == "B" or score is None else -score,
+                }
+                policy = annotation.get("policy")
+                if isinstance(policy, list) and all(
+                    isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)
+                    and type(pair[1]) is int and pair[1] >= 0 for pair in policy
+                ):
+                    rows[-1].update(
+                        pass_visits=sum(visits for coordinate, visits in policy if coordinate == ""),
+                        policy_visits=sum(visits for _, visits in policy),
+                    )
+            except (ValueError, TypeError, AttributeError):
+                pass
+    return rows
 
 
 def browse(root, lineage, family, iteration=None, game=None):
@@ -61,14 +161,32 @@ def browse(root, lineage, family, iteration=None, game=None):
         return path
 
     if game is None:
-        return {"games": [{"game": index, "board_size": g["board_size"], "moves": g["moves"],
-                           "available": source(g).is_file()}
-                          for index, g in enumerate(games, 1)]}
+        rows = []
+        for record in games:
+            path = source(record)
+            available = path.is_file()
+            result = None
+            if available:
+                try:
+                    stat = path.stat()
+                    info = live_game(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+                    result = info.get("result") if info else None
+                except (OSError, ValueError, KeyError, IndexError):
+                    pass
+            rows.append({"game": record["game"], "board_size": record["board_size"],
+                         "moves": record["moves"], "result": result, "available": available})
+        return {"games": rows}
     index = int(game)
-    if not 1 <= index <= len(games):
+    record = next((record for record in games if record["game"] == index), None)
+    if record is None:
         raise FileNotFoundError("Unknown game")
-    record = games[index - 1]
     path = source(record)
     if not path.is_file():
         raise FileNotFoundError("SGF is archived or unavailable")
-    return {"sgf": path.read_text(), "moves": record["moves"], "board_size": record["board_size"]}
+    from .rated_sgf import properties
+
+    sgf = path.read_text()
+    komi = properties(path).get("KM", [None])[0]
+    return {"sgf": sgf, "moves": record["moves"], "board_size": record["board_size"],
+            "komi": float(komi) if komi is not None else None,
+            "evaluations": evaluations(sgf)}

@@ -36,7 +36,24 @@ Do not expose it to an untrusted network.
   provides move buttons, a slider, recorded policy overlays and Left/Right
   keyboard replay. Refresh preserves the selected game and move. Unavailable
   archived SGFs are disabled rather than guessed. This reads loop provenance
-  via `/api/training-games` and never starts inference.
+  via `/api/training-games` and never starts inference. Prepared campaigns are
+  discovered from their launch receipts as soon as their loop state exists, without
+  waiting for a first completed-iteration volume row. Finished SGFs from recorded
+  active self-play attempts are visible before adoption; partial files are omitted.
+  Iteration and original game number are linkable as `&iteration=1&game=17`;
+  reloading restores that game. Game numbers preserve the planned job indices,
+  including gaps while games are still running, rather than numbering completed
+  files consecutively. Changing family clears the game selection in the URL.
+  The game list aligns game numbers, move counts and recorded results (no repeated
+  board-size column). Wide layouts use a taller scrolling sidebar. Two slim
+  black/white bars beside the board show recorded post-move win probability and
+  score in **Black's perspective**, with numeric labels. The score bar saturates
+  at ±100 points while its label retains the actual margin; missing estimates
+  (including the opening position) show `—`. These are recorded SGF evaluations
+  (exact at termination), not new inference or policy-visit percentages.
+  Above the board, the game's recorded komi and pass visits (count / total) are
+  shown on the iteration/game/board-size line, separated by dots. Pass visits use the **next move's** policy annotation,
+  which describes search at the displayed position; they show `—` when absent.
   Replay requires the prebuilt `../continugo/frontend/viewer/dist/continugo-viewer.js`
   bundle (or `CONTINUGO_VIEWER_BUNDLE`); build it in the sibling repository with
   `mise run //frontend:build-viewer`. Other overview tabs do not require it.

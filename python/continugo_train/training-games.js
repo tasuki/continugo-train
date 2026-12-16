@@ -3,7 +3,7 @@
 class TrainingGames {
   constructor(panel) {
     this.panel=panel;this.iteration=null;this.game=null;this.viewer=null;this.serial=0;
-    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p class="games-message">Choose an iteration.</p><div class="games-board"></div><div class="games-controls" hidden><button data-step="start" aria-label="First move">|◀</button><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><button data-step="end" aria-label="Last move">▶|</button><span class="games-move"></span><button class="games-copy">Copy SGF</button><span class="games-copy-status" role="status"></span></div></section>';
+    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><span>Black win</span><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><span>Score</span><output>—</output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div></div><div class="games-controls" hidden><button data-step="start" aria-label="First move">|◀</button><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><button data-step="end" aria-label="Last move">▶|</button><span class="games-move"></span><button class="games-copy">Copy SGF</button><span class="games-copy-status" role="status"></span></div></section>';
     this.list=panel.querySelector('.games-list');this.message=panel.querySelector('.games-message');
     this.board=panel.querySelector('.games-board');this.controls=panel.querySelector('.games-controls');
     this.slider=this.controls.querySelector('input');
@@ -21,15 +21,27 @@ class TrainingGames {
   }
   button(label,action,disabled=false,current=false) {
     const button=document.createElement('button');button.textContent=label;button.disabled=disabled;
-    if(current)button.setAttribute('aria-current','true');button.onclick=action;this.list.append(button);
+    if(current)button.setAttribute('aria-current','true');button.onclick=action;this.list.append(button);return button;
+  }
+  updateURL() {
+    const url=new URL(location.href);
+    if(this.iteration!=null)url.searchParams.set('iteration',this.iteration);else url.searchParams.delete('iteration');
+    if(this.game&&this.iteration!=null)url.searchParams.set('game',this.game.split('/')[1]);else url.searchParams.delete('game');
+    history.replaceState(null,'',url.pathname+url.search+url.hash);
   }
   async refresh(lineage,family) {
+    let restoreGame=null;
     if(this.lineage!==lineage||this.family!==family){
       this.serial++;this.viewer?.destroy();this.viewer=null;this.iteration=null;this.game=null;
-      this.sgf=null;this.controls.hidden=true;this.message.textContent='Choose an iteration.';
+      this.sgf=null;this.controls.hidden=true;this.panel.querySelector('.games-info').hidden=true;this.message.textContent='Choose an iteration.';
+      const params=new URLSearchParams(location.search);
+      const positive=name=>/^[1-9]\d*$/.test(params.get(name)||'')&&Number.isSafeInteger(Number(params.get(name)))?Number(params.get(name)):null;
+      this.iteration=positive('iteration');
+      if(this.iteration!=null)restoreGame=positive('game');
     }
     this.lineage=lineage;this.family=family;
     await this.showList();
+    if(restoreGame!=null&&this.lineage===lineage&&this.family===family)await this.selectGame(restoreGame);
   }
   async showList() {
     const serial=++this.serial;
@@ -39,13 +51,19 @@ class TrainingGames {
       this.list.replaceChildren();
       if(this.iteration==null){
         for(const row of result.iterations)this.button(`r${row.iteration} · ${row.board_sizes.map(s=>`${s}×${s}`).join(', ')} · ${row.games} games`,()=>{
-          this.iteration=row.iteration;this.showList();
+          this.iteration=row.iteration;this.game=null;this.updateURL();this.showList();
         });
         if(!result.iterations.length)this.list.textContent='No recorded self-play games available.';
       } else {
-        this.button('..',()=>{this.iteration=null;this.showList();});
-        for(const row of result.games)this.button(`Game ${row.game} · ${row.board_size}×${row.board_size} · ${row.moves} moves${row.available?'':' · unavailable'}`,
-          ()=>this.selectGame(row.game),!row.available,this.game===`${this.iteration}/${row.game}`);
+        this.button('..',()=>{this.iteration=null;this.game=null;this.updateURL();this.showList();});
+        for(const row of result.games){
+          const button=this.button('',()=>this.selectGame(row.game),!row.available,this.game===`${this.iteration}/${row.game}`);
+          button.classList.add('games-row');button.dataset.game=row.game;
+          for(const [name,text] of [['word','Game'],['number',row.game],['dot','·'],['count',row.moves],['word','moves'],['dot','·'],['result',row.result||'—']]){
+            const span=document.createElement('span');span.className=`games-${name}`;span.textContent=text;button.append(span);
+          }
+          if(!row.available)button.title='SGF unavailable';
+        }
       }
     } catch(error){if(serial===this.serial)this.message.textContent=error.message;}
   }
@@ -65,11 +83,14 @@ class TrainingGames {
       if(this.viewer)this.viewer.update({sgf:result.sgf,move:0});
       else this.viewer=ContinugoViewer.mount(this.board,{sgf:result.sgf,move:0,showPolicy:true});
       this.sgf=result.sgf;this.copyStatus.textContent='';
+      this.evaluations=result.evaluations||[];
+      this.panel.querySelector('.games-info').hidden=false;
+      this.panel.querySelector('.games-komi').textContent=`komi ${result.komi??'—'}`;
       this.moves=result.moves;this.ply=0;this.slider.max=this.moves;this.controls.hidden=false;
-      this.game=`${iteration}/${index}`;this.message.textContent=`r${iteration} · Game ${index} · ${result.board_size}×${result.board_size}`;
+      this.game=`${iteration}/${index}`;this.updateURL();this.message.textContent=`r${iteration}g${index} · ${result.board_size}×${result.board_size}`;
       this.move(0);
       for(const button of this.list.querySelectorAll('button'))button.removeAttribute('aria-current');
-      this.list.children[index]?.setAttribute('aria-current','true');
+      this.list.querySelector(`[data-game="${index}"]`)?.setAttribute('aria-current','true');
     } catch(error){if(serial===this.serial)this.message.textContent=error.message;}
   }
   async copySGF() {
@@ -97,5 +118,20 @@ class TrainingGames {
     this.ply=Math.max(0,Math.min(this.moves,ply));this.slider.value=this.ply;
     this.controls.querySelector('.games-move').textContent=`${this.ply} / ${this.moves}`;
     this.viewer.update({move:this.ply});
+    const policy=this.evaluations?.[this.ply+1];
+    const visits=policy?.pass_visits,total=policy?.policy_visits;
+    this.panel.querySelector('.games-pass').textContent=Number.isFinite(visits)&&Number.isFinite(total)
+      ?`pass: ${visits} / ${total}`:'pass: —';
+    const estimate=this.evaluations?.[this.ply];
+    for(const kind of ['win','score']){
+      const gauge=this.panel.querySelector(`[data-estimate="${kind}"]`),track=gauge.querySelector('.games-track');
+      const value=estimate?.[kind==='win'?'win_pct':'score'],valid=Number.isFinite(value);
+      const bounded=valid?Math.max(kind==='win'?0:-100,Math.min(100,value)):0;
+      gauge.querySelector('output').textContent=!valid?'—':kind==='win'?`${value.toFixed(1)}%`:value===0?'0.0':`${value>0?'B':'W'}+${Math.abs(value).toFixed(1)}`;
+      track.classList.toggle('unknown',!valid);
+      track.style.setProperty('--black-share',`${!valid?50:kind==='win'?bounded:(bounded+100)/2}%`);
+      if(valid)track.setAttribute('aria-valuenow',bounded);else track.removeAttribute('aria-valuenow');
+      track.setAttribute('aria-valuetext',valid?gauge.querySelector('output').textContent:'No recorded estimate');
+    }
   }
 }

@@ -33,6 +33,37 @@ class TrainingPageTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_game_deep_links(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0]
+        script += "\nfunction setURL(){" + self.page.split("function setURL(){", 1)[1].split("\nasync function render", 1)[0]
+        script += (Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js").read_text()
+        script += """
+let selected='20261122',family='cg15',tab='games';
+let location=new URL('http://localhost/training?lineage=20261122&family=cg15&tab=games&iteration=2&game=17');
+const history={replaceState(_a,_b,url){location=new URL(url,location);}};
+setURL();assert.equal(location.searchParams.get('game'),'17');
+const browser=Object.create(TrainingGames.prototype);
+browser.panel={querySelector(){return {};}};browser.controls={};browser.message={};
+browser.showList=async()=>{};
+browser.selectGame=async index=>{browser.game=`${browser.iteration}/${index}`;};
+await browser.refresh(selected,family);
+assert.equal(browser.iteration,2);assert.equal(browser.game,'2/17');
+browser.game='2/18';browser.updateURL();
+assert.equal(location.searchParams.get('game'),'18');
+browser.iteration=null;browser.game=null;browser.updateURL();
+assert.equal(location.searchParams.has('iteration'),false);
+assert.equal(location.searchParams.has('game'),false);
+location.searchParams.set('iteration','2');location.searchParams.set('game','18');
+family='cg14';setURL();
+assert.equal(location.searchParams.has('game'),false);
+await browser.refresh(selected,family);assert.equal(browser.iteration,null);
+location.searchParams.set('iteration','-1');location.searchParams.set('game','NaN');
+browser.family=null;await browser.refresh(selected,family);
+assert.equal(browser.iteration,null);
+"""
+        self.run_js(script)
+
     def test_breadcrumbs_and_direct_tab_links(self):
         self.assertNotIn("<select", self.page)
         self.assertNotIn('id="boards"', self.page)
