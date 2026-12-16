@@ -54,6 +54,25 @@ class TrainingBehaviorTests(unittest.TestCase):
     def export(self, **kwargs):
         return behavior.export_store(self.store, binary=BINARY, **kwargs)
 
+    def test_public_csv_does_not_change_with_analyzer_identity(self):
+        first = self.game("iteration-0001/a.sgf")
+        self.publish([first])
+        self.export()
+        path = self.store / "behavior.csv"
+        before = path.read_bytes()
+        self.assertNotIn(b"sha256", before)
+        original = behavior.digest
+        with patch.object(behavior, "digest", side_effect=lambda p: "f" * 64 if p == BINARY else original(p)):
+            # Force binary identity recomputation without changing audit semantics.
+            cache_path = self.store / ".behavior-cache.json"
+            cache = json.loads(cache_path.read_text())
+            cache.pop("binary_stamp", None)
+            cache_path.write_text(json.dumps(cache))
+            self.export()
+        self.assertEqual(path.read_bytes(), before)
+        cache = json.loads((self.store / ".behavior-cache.json").read_text())
+        self.assertEqual(cache["runs"][self.loop.parent.name]["rows"][0]["analyzer_sha256"], "f" * 64)
+
     def test_selected_retry_paths_only_and_canonical_global_iteration(self):
         first = self.game("iteration-0001/selfplay/attempt-0002/game-1.sgf")
         second = self.game("iteration-0001/selfplay/attempt-0003/game-2.sgf", size=13)
@@ -141,7 +160,7 @@ class TrainingBehaviorTests(unittest.TestCase):
             self.export()
         self.assertEqual((self.store / "behavior.csv").read_bytes(), before)
 
-    def test_portable_audit_is_reused_only_for_the_identical_game_selection(self):
+    def test_hash_free_csv_cannot_validate_selection_after_cache_loss(self):
         first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
         self.publish([first])
         self.export()
@@ -149,8 +168,8 @@ class TrainingBehaviorTests(unittest.TestCase):
         (self.store / ".behavior-cache.json").unlink()
         self.export()
         row = rows(self.store / "behavior.csv")[0]
-        self.assertEqual(row["coverage_complete"], "1")
-        self.assertEqual(row["audited_games"], "1")
+        self.assertEqual(row["coverage_complete"], "0")
+        self.assertEqual(row["audited_games"], "0")
         self.assertEqual(row["available_games"], "0")
         self.publish([{**first, "sha256": "0" * 64}])
         self.export()

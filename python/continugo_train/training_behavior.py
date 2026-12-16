@@ -35,9 +35,8 @@ FIELDS = (
     "winning_eye_rate",
     "mean_moves",
     "median_moves",
-    "analyzer_sha256",
-    "selection_sha256",
 )
+LEGACY_FIELDS = (*FIELDS, "analyzer_sha256", "selection_sha256")
 
 
 def stamp(path):
@@ -173,7 +172,7 @@ def retained_csv(store):
         return {}
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames not in (list(FIELDS), list(FIELDS[:-1])):
+        if reader.fieldnames not in (list(FIELDS), list(LEGACY_FIELDS), list(LEGACY_FIELDS[:-1])):
             raise ValueError("unsupported behavior.csv schema")
         entries = {}
         for row in reader:
@@ -321,7 +320,11 @@ def export_store(store, *, extra=(), current=None, binary=None, workers=2):
             offset = max(
                 offset, start + max((int(r["iteration"]) for r in entry["rows"]), default=0)
             )
-        training_data.write_csv(store / "behavior.csv", FIELDS, rows)
+        # Audit identities belong in the private cache, not every public stats row.
+        training_data.write_csv(
+            store / "behavior.csv", FIELDS,
+            [{field: row[field] for field in FIELDS} for row in rows],
+        )
         training_data.atomic_text(path, json.dumps(cache) + "\n")
     return rows
 

@@ -168,10 +168,12 @@ plus file/control-state identities; unchanged games are never replayed again.
 Two native CPU workers are used by default (`--workers N` is available). A
 lineage-local `.behavior.lock` serializes writers, and cache checkpoints make long
 backfills resumable. Atomic CSV snapshots and cached receipts preserve history
-after archival. Portable CSVs can seed history without the internal cache:
-`selection_sha256` proves that a retained full audit describes the exact selected
-SGF multiset and expected batch size, so changed retries cannot inherit old counts.
-`analyzer_sha256` identifies the executable that computed each row. Audit/reporting
+after archival. Selection and analyzer hashes live only in the private cache,
+not the public `behavior.csv`, so rebuilding an auditor does not create hash-only
+CSV diffs. The selection identity prevents changed retries from inheriting old
+counts. Legacy CSVs containing hash columns remain readable. Preserve the cache
+when archiving SGFs; a hash-free CSV alone cannot validate a changed selection.
+Audit/reporting
 failures warn rather than abort training. Original scratch files are not changed.
 
 The initial backfill covers **485 iterations / 49,840 games** across both lineages.
