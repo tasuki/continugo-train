@@ -312,7 +312,7 @@ after per-game caps. `uniform` bypasses this quota reduction.
 | Choice | Fresh-training default / rule |
 |---|---|
 | Optimizer | FP32 SGD with momentum; no learning-rate schedule |
-| Learning rate | `0.01` |
+| Learning rate | `0.0003` (continuations inherit the parent checkpoint unless explicitly overridden) |
 | Momentum | `0.9` |
 | Weight decay | `1e-4` |
 | Gradient-norm clip | `5.0`; 0 disables clipping |

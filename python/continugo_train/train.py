@@ -65,7 +65,7 @@ class Options:
     steps_per_epoch: int = 0
     seed: int = 0
     validation_fraction: float = 0.02
-    lr: float = 0.01
+    lr: float = 0.0003
     momentum: float = 0.9
     weight_decay: float = 1e-4
     grad_clip: float = 5.0
