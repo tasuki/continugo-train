@@ -3,7 +3,7 @@
 class TrainingGames {
   constructor(panel) {
     this.panel=panel;this.iteration=null;this.game=null;this.viewer=null;this.serial=0;
-    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><span>Black win</span><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><span>Score</span><output>—</output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div></div><div class="games-controls" hidden><button data-step="start" aria-label="First move">|◀</button><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><button data-step="end" aria-label="Last move">▶|</button><span class="games-move"></span><button class="games-copy">Copy SGF</button><span class="games-copy-status" role="status"></span></div></section>';
+    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><span>Black win</span><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><span>Score</span><output>—</output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div></div><div class="games-controls" hidden><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><span class="games-move"></span><button class="games-copy">Copy SGF</button><span class="games-copy-status" role="status"></span></div></section>';
     this.list=panel.querySelector('.games-list');this.message=panel.querySelector('.games-message');
     this.board=panel.querySelector('.games-board');this.controls=panel.querySelector('.games-controls');
     this.slider=this.controls.querySelector('input');
@@ -12,7 +12,7 @@ class TrainingGames {
     this.copyStatus=this.controls.querySelector('.games-copy-status');
     this.copyButton.onclick=()=>this.copySGF();
     for(const button of this.controls.querySelectorAll('button[data-step]'))button.onclick=()=>{
-      const step=button.dataset.step;this.move(step==='start'?0:step==='end'?this.moves:this.ply+Number(step));
+      this.move(this.ply+Number(button.dataset.step));
     };
   }
   async request(extra={}) {
@@ -33,6 +33,7 @@ class TrainingGames {
     let restoreGame=null;
     if(this.lineage!==lineage||this.family!==family){
       this.serial++;this.viewer?.destroy();this.viewer=null;this.iteration=null;this.game=null;
+      this.panel.classList.remove('viewing-game');
       this.sgf=null;this.controls.hidden=true;this.panel.querySelector('.games-info').hidden=true;this.message.textContent='Choose an iteration.';
       const params=new URLSearchParams(location.search);
       const positive=name=>/^[1-9]\d*$/.test(params.get(name)||'')&&Number.isSafeInteger(Number(params.get(name)))?Number(params.get(name)):null;
@@ -44,13 +45,14 @@ class TrainingGames {
     if(restoreGame!=null&&this.lineage===lineage&&this.family===family)await this.selectGame(restoreGame);
   }
   async showList() {
+    if(!this.game)this.panel.classList.remove('viewing-game');
     const serial=++this.serial;
     try {
       const result=await this.request(this.iteration==null?{}:{iteration:this.iteration});
       if(serial!==this.serial)return;
       this.list.replaceChildren();
       if(this.iteration==null){
-        for(const row of result.iterations)this.button(`r${row.iteration} · ${row.board_sizes.map(s=>`${s}×${s}`).join(', ')} · ${row.games} games`,()=>{
+        for(const row of [...result.iterations].sort((a,b)=>b.iteration-a.iteration))this.button(`r${row.iteration} · ${row.board_sizes.map(s=>`${s}×${s}`).join(', ')} · ${row.games} games`,()=>{
           this.iteration=row.iteration;this.game=null;this.updateURL();this.showList();
         });
         if(!result.iterations.length)this.list.textContent='No recorded self-play games available.';
@@ -82,6 +84,7 @@ class TrainingGames {
       if(serial!==this.serial)return;
       if(this.viewer)this.viewer.update({sgf:result.sgf,move:0});
       else this.viewer=ContinugoViewer.mount(this.board,{sgf:result.sgf,move:0,showPolicy:true});
+      this.panel.classList.add('viewing-game');
       this.sgf=result.sgf;this.copyStatus.textContent='';
       this.evaluations=result.evaluations||[];
       this.panel.querySelector('.games-info').hidden=false;
@@ -129,9 +132,14 @@ class TrainingGames {
       const bounded=valid?Math.max(kind==='win'?0:-100,Math.min(100,value)):0;
       gauge.querySelector('output').textContent=!valid?'—':kind==='win'?`${value.toFixed(1)}%`:value===0?'0.0':`${value>0?'B':'W'}+${Math.abs(value).toFixed(1)}`;
       track.classList.toggle('unknown',!valid);
-      track.style.setProperty('--black-share',`${!valid?50:kind==='win'?bounded:(bounded+100)/2}%`);
+      const blackShare=!valid?50:kind==='win'?bounded:(bounded+100)/2;
+      track.style.setProperty('--black-share',`${blackShare}%`);
+      gauge.classList.toggle('white-leading',blackShare<50);
+      gauge.style.setProperty('--estimate-color',blackShare>=50?'#fff':'#171717');
+      const output=gauge.querySelector('output');
+      output.dataset.leading=kind==='win'&&valid?`${Math.max(value,100-value).toFixed(1)}%`:output.textContent;
       if(valid)track.setAttribute('aria-valuenow',bounded);else track.removeAttribute('aria-valuenow');
-      track.setAttribute('aria-valuetext',valid?gauge.querySelector('output').textContent:'No recorded estimate');
+      track.setAttribute('aria-valuetext',valid?(kind==='win'?`${value.toFixed(1)}% Black win probability`:gauge.querySelector('output').textContent):'No recorded estimate');
     }
   }
 }
