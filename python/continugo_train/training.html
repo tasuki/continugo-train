@@ -41,8 +41,20 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .games-list button[aria-current] { border-color:var(--accent); color:var(--accent) }
 .games-list button:disabled { opacity:.4; cursor:default }
 .games-replay { min-width:0 }
-.games-list .games-row { display:grid; grid-template-columns:auto minmax(3ch,1fr) auto minmax(3ch,1fr) auto auto minmax(6ch,1.3fr); gap:5px; font-variant-numeric:tabular-nums }
+.games-list .games-iteration-row { display:grid; grid-template-columns:5ch 5ch auto; justify-content:space-between; gap:1ch; font-variant-numeric:tabular-nums }
+.games-iteration-label,.games-sizes { white-space:pre }
+.games-sizes { text-align:center }
+.games-sizes > span { display:block }
+.games-total-group { display:grid; grid-template-columns:minmax(3ch,max-content) auto; column-gap:1ch; justify-self:end; white-space:nowrap }
+.games-total { text-align:right }
+.games-list .games-row { display:grid; grid-template-columns:auto 3ch minmax(3ch,1fr) auto auto; gap:5px; font-variant-numeric:tabular-nums }
 .games-number,.games-count,.games-result { text-align:right }
+.games-result { display:grid; grid-template-columns:2ch 3ch; column-gap:1ch; margin-left:3ch; justify-self:end; text-align:left }
+.games-margin { text-align:right }
+.games-winner-b { color:#000 }
+.games-winner-w { color:#fff }
+.games-margin { color:color-mix(in srgb,#707e92,#fff var(--result-contrast,0%)) }
+.games-count,.games-moves { color:color-mix(in srgb,#707e92,#fff var(--move-contrast,100%)) }
 .games-position { display:flex; align-items:stretch; gap:12px; max-width:800px }
 .games-board { width:100%; max-width:700px; min-width:0; flex:1 }
 .games-gauges { display:flex; gap:8px; flex:none }

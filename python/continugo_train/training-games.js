@@ -52,17 +52,55 @@ class TrainingGames {
       if(serial!==this.serial)return;
       this.list.replaceChildren();
       if(this.iteration==null){
-        for(const row of [...result.iterations].sort((a,b)=>b.iteration-a.iteration))this.button(`r${row.iteration} · ${row.board_sizes.map(s=>`${s}×${s}`).join(', ')} · ${row.games} games`,()=>{
-          this.iteration=row.iteration;this.game=null;this.updateURL();this.showList();
-        });
+        for(const row of [...result.iterations].sort((a,b)=>b.iteration-a.iteration)){
+          const button=this.button('',()=>{
+            this.iteration=row.iteration;this.game=null;this.updateURL();this.showList();
+          });
+          button.classList.add('games-iteration-row');
+          const iteration=document.createElement('span');iteration.className='games-iteration-label';
+          iteration.textContent=`r${String(row.iteration).padStart(4,' ')}`;
+          const sizes=document.createElement('span');sizes.className='games-sizes';
+          for(const size of row.board_sizes){
+            const board=document.createElement('span');
+            board.textContent=`${String(size).padStart(2,' ')}x${String(size).padEnd(2,' ')}`;
+            sizes.append(board);
+          }
+          const count=document.createElement('span');count.className='games-total';count.textContent=row.games;
+          const label=document.createElement('span');label.textContent='games';
+          const games=document.createElement('span');games.className='games-total-group';games.append(count,label);
+          button.append(iteration,sizes,games);
+        }
         if(!result.iterations.length)this.list.textContent='No recorded self-play games available.';
       } else {
         this.button('..',()=>{this.iteration=null;this.game=null;this.updateURL();this.showList();});
+        const moveCounts=result.games.map(row=>row.moves).filter(Number.isFinite);
+        const minMoves=Math.min(...moveCounts),maxMoves=Math.max(...moveCounts);
+        const maxMargin=Math.max(0,...result.games.map(row=>{
+          const match=/^[BW]\+(\d+(?:\.\d+)?)$/.exec(row.result||'');
+          return match?Number(match[1]):0;
+        }));
         for(const row of result.games){
           const button=this.button('',()=>this.selectGame(row.game),!row.available,this.game===`${this.iteration}/${row.game}`);
           button.classList.add('games-row');button.dataset.game=row.game;
-          for(const [name,text] of [['word','Game'],['number',row.game],['dot','·'],['count',row.moves],['word','moves'],['dot','·'],['result',row.result||'—']]){
-            const span=document.createElement('span');span.className=`games-${name}`;span.textContent=text;button.append(span);
+          if(Number.isFinite(row.moves)){
+            const contrast=maxMoves===minMoves?1:(row.moves-minMoves)/(maxMoves-minMoves);
+            button.style.setProperty('--move-contrast',`${contrast*100}%`);
+          }
+          for(const [name,text] of [['word','Game'],['number',row.game],['count',row.moves],['moves','moves'],['result',(row.result||'—').replace(/^([BW]\+)(\d+(?:\.\d+)?)$/,(_,winner,margin)=>winner+Number(margin).toFixed(0))]]){
+            const span=document.createElement('span');span.className=`games-${name}`;span.textContent=text;
+            if(name==='result'){
+              const winner=/^([BW])(\+.+)$/.exec(text);
+              if(winner){
+                const letter=document.createElement('span');
+                letter.className=`games-winner-${winner[1].toLowerCase()}`;letter.textContent=winner[1]+'+';
+                const margin=document.createElement('span');margin.className='games-margin';margin.textContent=winner[2].slice(1);
+                const numeric=/^[BW]\+(\d+(?:\.\d+)?)$/.exec(row.result||'');
+                const contrast=numeric&&maxMargin>0?Number(numeric[1])/maxMargin:0;
+                margin.style.setProperty('--result-contrast',`${contrast*100}%`);
+                span.replaceChildren(letter,margin);
+              }
+            }
+            button.append(span);
           }
           if(!row.available)button.title='SGF unavailable';
         }
