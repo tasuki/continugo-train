@@ -119,6 +119,7 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 <section class="card wide iteration-card iteration-timing"><div id="timing" class="chart"></div><span class="iteration-label">Timing (min)</span></section>
 <section class="card wide iteration-card"><div id="speed" class="chart"></div><span class="iteration-label">Moves/s</span></section>
 <section class="card wide iteration-card"><div id="eyes" class="chart"></div><span class="iteration-label">Eye fills (%)</span></section>
+<section class="card wide iteration-card"><div id="benson" class="chart"></div><span class="iteration-label">Opposing stones in Benson-alive (per game)</span></section>
 <section class="card wide iteration-card iteration-last"><div id="draws" class="chart"></div><span class="iteration-label">Outcomes (%)</span></section>
 </div>
 <div id="metrics-panel" class="grid" hidden>
@@ -247,6 +248,12 @@ function iterationColumns(volume,timing,draws,frontiers,behavior=[]) {
         ['Available SGFs',n(b.available_games)],['Post-move estimate coverage',fraction(b.annotated_moves,b.all_moves)],
         ['All eye fills',fraction(b.all_eye_fills,b.all_moves)],['≤5% recorded estimate',fraction(b.losing_eye_fills,b.losing_moves)],['≥95% recorded estimate',fraction(b.winning_eye_fills,b.winning_moves)],
         ['Recorded passes',fraction(b.all_passes,b.all_moves)],['Mean / median moves',`${n(b.mean_moves)} / ${n(b.median_moves)}`]
+      ]});
+      c.sections.push({title:`Opposing stones in Benson-alive${b.coverage_complete==='1'?'':' · partial audit'}`,rows:[
+        ['Mean stones / finished game',n(b.mean_benson_stones)],
+        ['Total stones (Black + White)',n(b.benson_stones)],
+        ['Naturally finished games',n(b.benson_games)],
+        ['Definition','Uncertified stones inside opponent certified vital regions; unfinished games excluded']
       ]});
     }
     const retained=frontiers.filter(f=>Number(f.global_iteration)===c.x);
@@ -530,6 +537,9 @@ function renderIterations(v,t,d,frontiers,families,behavior=[]) {
     line('Eye fills · ≤5% estimate',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'losing_eye_rate',100),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#ef91ad'}}),
     line('Eye fills · ≥95% estimate',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'winning_eye_rate',100),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#79c3ef'}})
   ],extra:{yAxis:{max:v=>Math.max(1,Math.min(100,Math.ceil(v.max*1.15)))}}});
+  plots.push({id:'benson',series:[
+    line('Opposing stones in Benson-alive · per finished game',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'mean_benson_stones'),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#f4ad66'}})
+  ]});
   plots.push({id:'draws',series:[line('Natural draws',d.map(r=>[Number(r.global_iteration),Number(r.draws)/Number(r.games)*100,`${r.family} r${r.iteration} · ${r.draws}/${r.games}`])),line('Truncated / unknown',d.map(r=>[Number(r.global_iteration),Number(r.truncated)/Number(r.games)*100,`${r.family} r${r.iteration} · ${r.truncated}/${r.games}`]),{lineStyle:{type:'dashed',width:1}})],extra:{yAxis:{max:v=>Math.max(1,Math.min(100,Math.ceil(v.max*1.2)))}}});
   const active=plots.filter(p=>p.series.some(s=>s.data?.some(d=>d!=null&&(Array.isArray(d)?d[1]!=null:true))));
   for(const plot of plots){

@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,7 +63,9 @@ class TrainingBehaviorTests(unittest.TestCase):
         before = path.read_bytes()
         self.assertNotIn(b"sha256", before)
         original = behavior.digest
-        with patch.object(behavior, "digest", side_effect=lambda p: "f" * 64 if p == BINARY else original(p)):
+        with patch.object(
+            behavior, "digest", side_effect=lambda p: "f" * 64 if p == BINARY else original(p)
+        ):
             # Force binary identity recomputation without changing audit semantics.
             cache_path = self.store / ".behavior-cache.json"
             cache = json.loads(cache_path.read_text())
@@ -71,7 +74,9 @@ class TrainingBehaviorTests(unittest.TestCase):
             self.export()
         self.assertEqual(path.read_bytes(), before)
         cache = json.loads((self.store / ".behavior-cache.json").read_text())
-        self.assertEqual(cache["runs"][self.loop.parent.name]["rows"][0]["analyzer_sha256"], "f" * 64)
+        self.assertEqual(
+            cache["runs"][self.loop.parent.name]["rows"][0]["analyzer_sha256"], "f" * 64
+        )
 
     def test_selected_retry_paths_only_and_canonical_global_iteration(self):
         first = self.game("iteration-0001/selfplay/attempt-0002/game-1.sgf")
@@ -124,6 +129,61 @@ class TrainingBehaviorTests(unittest.TestCase):
         self.assertEqual(row["losing_eye_rate"], "")
         self.assertEqual(row["winning_eye_rate"], "")
         self.assertEqual(float(row["all_eye_rate"]), 0)
+
+    def test_final_benson_mean_uses_natural_endings_including_zero_not_truncations(self):
+        records = []
+        for n in (1, 70):
+            text = (ROOT / f"tests/fixtures/benson/r15-game-{n}.sgf").read_text()
+            moves = len(re.findall(r";[BW]\[", text))
+            name = f"iteration-0001/game-{n}.sgf"
+            (self.loop / "iteration-0001").mkdir(exist_ok=True)
+            (self.loop / name).write_text(text)
+            records.append(
+                {
+                    "path": name,
+                    "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                    "board_size": 13,
+                    "moves": moves,
+                }
+            )
+        truncated = self.game("iteration-0001/truncated.sgf")
+        path = self.loop / truncated["path"]
+        text = "(;FF[9071]GM[9071]SZ[9];B[])"
+        path.write_text(text)
+        records.append(
+            {**truncated, "moves": 1, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+        )
+        self.publish(records)
+        self.export()
+        row = rows(self.store / "behavior.csv")[0]
+        self.assertEqual(row["audited_games"], "3")
+        self.assertEqual(row["benson_games"], "2")
+        self.assertEqual(row["benson_stones"], "1")
+        self.assertEqual(float(row["mean_benson_stones"]), 0.5)
+
+    def test_old_schema_and_cache_are_backfilled_without_losing_eye_rows(self):
+        first = self.game("iteration-0001/a.sgf")
+        self.publish([first])
+        self.export()
+        path = self.store / "behavior.csv"
+        old_rows = rows(path)
+        with path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=behavior.EYE_FIELDS, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(old_rows)
+        cache_path = self.store / ".behavior-cache.json"
+        cache = json.loads(cache_path.read_text())
+        cache["version"] = 1
+        cache["analyzer"] = "old-analyzer"
+        cache.pop("binary_stamp", None)
+        for run in cache["runs"].values():
+            run.pop("signature", None)
+        cache_path.write_text(json.dumps(cache))
+        self.export()
+        row = rows(path)[0]
+        self.assertEqual(row["all_moves"], old_rows[0]["all_moves"])
+        self.assertEqual(row["benson_games"], "1")
+        self.assertEqual(row["mean_benson_stones"], "0")
 
     def test_native_audit_verifies_hash_before_first_cache_entry(self):
         first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")

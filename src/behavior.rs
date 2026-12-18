@@ -1,11 +1,12 @@
-//! Recorded-move behavioral proxies; no inference and no changes to search.
+//! Recorded behavioral diagnostics; no inference and no changes to search.
 //! Geometric small-eye fills include harmless plays, not just self-killing.
+//! Final Benson leftovers use only naturally completed games.
 
-use continugo_analysis::SmallEyeAnalysis;
+use continugo_analysis::{SmallEyeAnalysis, opposing_stones_in_vital_regions};
 use continugo_rules::{Board, Game, Play, sgf};
 use serde::Serialize;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
@@ -31,6 +32,8 @@ pub struct Behavior {
     pub all: Counts,
     pub losing: Counts,
     pub winning: Counts,
+    /// None for resignations/truncations: only naturally finished positions count.
+    pub final_benson_stones: Option<usize>,
 }
 
 fn property<'a>(properties: &'a [sgf::Property], name: &str) -> Result<Option<&'a str>, String> {
@@ -85,6 +88,7 @@ pub fn audit(text: &str) -> Result<Behavior, String> {
         all: Counts::default(),
         losing: Counts::default(),
         winning: Counts::default(),
+        final_benson_stones: None,
     };
     for (ply, (&play, properties)) in record.plays.iter().zip(&record.move_properties).enumerate() {
         let win = recorded_win(properties).map_err(|error| format!("move {}: {error}", ply + 1))?;
@@ -112,6 +116,9 @@ pub fn audit(text: &str) -> Result<Behavior, String> {
             }
         }
         game = next;
+    }
+    if game.is_finished() {
+        result.final_benson_stones = Some(opposing_stones_in_vital_regions(game.position()).len());
     }
     Ok(result)
 }
@@ -195,6 +202,36 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn final_benson_counts_only_uncertified_stones_in_opponent_vital_regions() {
+        // Real final positions cover living opponents in non-vital regions,
+        // singleton leftovers, and leftovers belonging to larger chains.
+        for (text, expected) in [
+            (include_str!("../tests/fixtures/benson/r15-game-1.sgf"), 0),
+            (include_str!("../tests/fixtures/benson/r15-game-66.sgf"), 3),
+            (include_str!("../tests/fixtures/benson/r15-game-68.sgf"), 4),
+            (include_str!("../tests/fixtures/benson/r15-game-70.sgf"), 1),
+        ] {
+            assert_eq!(audit(text).unwrap().final_benson_stones, Some(expected));
+        }
+        let mut record =
+            sgf::decode_record(include_str!("../tests/fixtures/benson/r15-game-70.sgf")).unwrap();
+        record.plays.pop();
+        record.move_properties.pop();
+        assert_eq!(
+            audit(&sgf::encode_record(&record).unwrap())
+                .unwrap()
+                .final_benson_stones,
+            None
+        );
+        assert_eq!(
+            audit("(;FF[9071]GM[9071]SZ[9];B[];W[])")
+                .unwrap()
+                .final_benson_stones,
+            Some(0)
+        );
     }
 
     #[test]

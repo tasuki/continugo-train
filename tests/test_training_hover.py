@@ -109,6 +109,28 @@ assert.ok(columns[1].sections[0].title.includes('partial audit'));
 """
         self.run_js(script)
 
+    def test_benson_chart_order_coverage_and_finished_game_denominator(self):
+        self.assertLess(self.page.index('id="eyes"'), self.page.index('id="benson"'))
+        self.assertLess(self.page.index('id="benson"'), self.page.index('id="draws"'))
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("hoverNumber", "iterationColumns", "renderIterations")
+        script += """
+const row={family:'cg15',run:'run-cg15',iteration:'15',global_iteration:'255',board_sizes:'13',coverage_complete:'1',audited_games:'104',expected_games:'104',recorded_games:'104',available_games:'104',benson_games:'104',benson_stones:'63',mean_benson_stones:String(63/104)};
+const section=iterationColumns([],[],[],[],[row])[0].sections.find(s=>s.title==='Opposing stones in Benson-alive');
+assert.equal(section.rows.find(r=>r[0]==='Naturally finished games')[1],'104');
+assert.equal(section.rows.find(r=>r[0]==='Total stones (Black + White)')[1],'63');
+assert.equal(section.rows.find(r=>r[0]==='Mean stones / finished game')[1],hoverNumber(63/104));
+const iterationRange=()=>({}),groupLines=()=>[],star='',frontierPoints=()=>[],timingSeries=()=>[];
+const number=x=>x==null||x===''?null:Number(x);
+const line=(name,data,extra={})=>({name,data,...extra});
+const cards=new Map(), rendered=new Map();
+const $=id=>{if(!cards.has(id))cards.set(id,{parentElement:{classList:{toggle(){}}}});return cards.get(id);};
+const iterationOptions=()=>({}),familyBoundaryGrid=()=>{},familyIterationAxis=x=>x,chart=(id,series)=>rendered.set(id,series);
+renderIterations([],[],[],[],[],[row,{...row,global_iteration:'256',coverage_complete:'0'},{...row,global_iteration:'257',benson_games:'0',mean_benson_stones:''}]);
+assert.deepEqual(rendered.get('benson')[0].data.map(d=>d[1]),[63/104,null,null]);
+"""
+        self.run_js(script)
+
     def test_metrics_combine_train_and_validation_at_one_saved_epoch(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("hoverNumber", "metricColumns")

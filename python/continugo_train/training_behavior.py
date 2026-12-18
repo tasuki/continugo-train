@@ -1,4 +1,4 @@
-"""Hash-verified recorded eye-fill/length diagnostics, cached once per generated SGF."""
+"""Hash-verified eye-fill, length and final Benson diagnostics, cached per SGF."""
 
 import argparse
 import csv
@@ -14,8 +14,8 @@ from pathlib import Path
 from . import plot_volume, training_data
 from .paths import ROOT
 
-VERSION = 1
-FIELDS = (
+VERSION = 2
+EYE_FIELDS = (
     *training_data.IDENTITY,
     "board_sizes",
     "expected_games",
@@ -36,7 +36,8 @@ FIELDS = (
     "mean_moves",
     "median_moves",
 )
-LEGACY_FIELDS = (*FIELDS, "analyzer_sha256", "selection_sha256")
+FIELDS = (*EYE_FIELDS, "benson_games", "benson_stones", "mean_benson_stones")
+LEGACY_FIELDS = (*EYE_FIELDS, "analyzer_sha256", "selection_sha256")
 
 
 def stamp(path):
@@ -61,6 +62,11 @@ def validate(result, record):
         raise ValueError("eye audit version/SGF identity mismatch")
     if result.get("board_size") != record["board_size"] or result.get("moves") != record["moves"]:
         raise ValueError("eye audit board/move count disagrees with loop state")
+    benson = result.get("final_benson_stones")
+    if "final_benson_stones" not in result or (
+        benson is not None and (type(benson) is not int or not 0 <= benson <= result["moves"])
+    ):
+        raise ValueError("invalid final Benson stone count")
     for group in ("all", "losing", "winning"):
         counts = result[group]
         if any(
@@ -163,6 +169,10 @@ def summarize(number, records, expected, completed, games, analyzer, available):
     lengths = [r["moves"] for r in results]
     row["mean_moves"] = statistics.mean(lengths) if lengths else ""
     row["median_moves"] = statistics.median(lengths) if lengths else ""
+    benson = [r["final_benson_stones"] for r in results if r["final_benson_stones"] is not None]
+    row["benson_games"] = len(benson)
+    row["benson_stones"] = sum(benson)
+    row["mean_benson_stones"] = statistics.mean(benson) if benson else ""
     return row
 
 
@@ -172,7 +182,12 @@ def retained_csv(store):
         return {}
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames not in (list(FIELDS), list(LEGACY_FIELDS), list(LEGACY_FIELDS[:-1])):
+        if reader.fieldnames not in (
+            list(FIELDS),
+            list(EYE_FIELDS),
+            list(LEGACY_FIELDS),
+            list(LEGACY_FIELDS[:-1]),
+        ):
             raise ValueError("unsupported behavior.csv schema")
         entries = {}
         for row in reader:
@@ -198,8 +213,9 @@ def export_store(store, *, extra=(), current=None, binary=None, workers=2):
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = store / ".behavior-cache.json"
         cache = json.loads(path.read_text()) if path.exists() else {}
-        if cache.get("version") != VERSION:
-            cache = {"version": VERSION, "games": {}, "runs": {}, "receipts": {}}
+        if cache.get("version") not in (1, VERSION):
+            cache = {"games": {}, "runs": {}, "receipts": {}}
+        cache["version"] = VERSION
         binary_stamp = stamp(binary)
         analyzer = (
             cache.get("analyzer") if cache.get("binary_stamp") == binary_stamp else digest(binary)
@@ -322,8 +338,9 @@ def export_store(store, *, extra=(), current=None, binary=None, workers=2):
             )
         # Audit identities belong in the private cache, not every public stats row.
         training_data.write_csv(
-            store / "behavior.csv", FIELDS,
-            [{field: row[field] for field in FIELDS} for row in rows],
+            store / "behavior.csv",
+            FIELDS,
+            [{field: row.get(field, "") for field in FIELDS} for row in rows],
         )
         training_data.atomic_text(path, json.dumps(cache) + "\n")
     return rows

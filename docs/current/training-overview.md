@@ -110,8 +110,8 @@ the exported deviation, not a confidence interval. The 9×9 random reference is
 100, shown as a champion star at d=0 (no training). There are no horizontal
 reference lines; no random-bot point is shown on 13×13 or 19×19.
 
-Iterations uses the same compact layout: full-width games, positions, eye fills,
-game lengths, timing, moves/s and outcomes panels with faint corner labels, aligned vertical gridlines
+Iterations uses the same compact layout: full-width games, positions,
+game lengths, timing, moves/s, eye fills, opposing stones in Benson-alive and outcomes panels with faint corner labels, aligned vertical gridlines
 and one shared lineage-iteration axis at the bottom. Timing bars stack minutes
 vertically at their numeric global iteration; missing rounds remain gaps rather
 than shifting bars out of alignment. Estimated/partial styling and tooltip details
@@ -127,7 +127,7 @@ the other heads, in-chart lower-left labels, one shared epoch axis and autoscale
 loss ranges. Missing saved epochs remain gaps. Hovering combines train and
 validation values for all five losses without rounding tiny losses to zero.
 
-## Recorded eye-filling and game-length diagnostics
+## Recorded eye-filling, game-length and final Benson diagnostics
 
 ```sh
 mise run behavior-data
@@ -158,7 +158,19 @@ not zero. Mean/median length uses individual audited games, including truncation
 not optimizer samples or averages of per-size medians. `board_sizes` identifies
 the actual recorded mix; compare like sizes, not apparent strength trends.
 
-Plots show the two stratified eye-fill rates and mean/median lengths. Only fully
+The final Benson diagnostic counts **uncertified stones whose centers lie in a
+surviving vital region of an opponent certified chain**, combining Black + White.
+Retained non-vital regions are excluded: they can contain whole living opponent
+chains. This is a conservative leftover-stone diagnostic, not a complete dead-stone
+solver. `benson_stones` is the summed count; `benson_games` counts naturally finished
+games, including games with zero leftovers. Resignations/truncations are excluded,
+not counted as zero. `mean_benson_stones` is their ratio (blank without finished
+games). The graph sits between Eye fills and Outcomes and shows mean stones per
+finished game; tooltips include the raw count and denominator. Version-1 caches
+and CSVs remain readable; available source games are re-audited with the new tool.
+
+Plots show the two stratified eye-fill rates, mean/median lengths and final Benson
+mean. Only fully
 covered batches are plotted. Partial results remain in the CSV and shared tooltip
 with explicit audited/expected/recorded game counts. The tooltip also includes
 all-move eye rates, passes, sizes and annotation coverage.
@@ -198,7 +210,7 @@ Each lineage gets:
 | `timing.csv` | One row per recorded iteration; stage seconds, measured/estimated and complete flags, generated games/moves, moves/s |
 | `draws.csv` | Fully recorded self-play batches; natural draws and truncations separately |
 | `window-frontiers.csv` | Only proven per-size oldest sources from the existing volume cache, including the target training iteration |
-| `behavior.csv` | Per-iteration eye-fill/pass counts and denominators, coverage, board sizes, mean/median game length, and selection/auditor hashes |
+| `behavior.csv` | Per-iteration eye-fill/pass counts and denominators, coverage, board sizes, mean/median game length, final Benson stone totals and finished-game mean |
 
 `volume.csv` and `networksNN.csv` remain the existing canonical summaries. Training
 CSVs use `family`, `iteration`, and `global_iteration`, with `run` retained as
