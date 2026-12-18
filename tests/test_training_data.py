@@ -101,7 +101,7 @@ class TrainingDataTests(unittest.TestCase):
             json.dumps(
                 {
                     "family": "cg2",
-                    "progress": {"data_positions": 1_000_123, "samples_seen": 9_000_000},
+                    "progress": {"data_positions": 1_000_123, "samples_seen": 9_000_000, "training_games": 12345},
                 }
             )
         )
@@ -113,6 +113,59 @@ class TrainingDataTests(unittest.TestCase):
         self.assertEqual(
             lineage["progress"], {"cg2-r0001": {"family": "cg2", "data_positions": 1_000_123}}
         )
+
+    def test_training_window_counts_actual_replay_train_split(self):
+        loop, state, _ = self.run_fixture()
+        iteration = state["iterations"][0]
+        iteration["replay"] = [
+            {"game_id": "a", "eligible_positions": 100},
+            {"game_id": "b", "eligible_positions": 200},
+            {"game_id": "c", "eligible_positions": 300},
+        ]
+        iteration["replay_splits"] = {"a": "train", "b": "validation", "c": "train"}
+        torch.save(state, loop / "loop.pt")
+        training_data.export_store(self.store)
+        rows = read_csv(self.store / "training-windows.csv")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["games"], rows[0]["positions"]), ("2", "400"))
+        metadata = self.store / "models/cg2/r0001/metadata.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text(json.dumps({
+            "family": "cg2", "progress": {"data_positions": 1000},
+            "source": {"run": loop.parent.name, "iteration": 1},
+        }))
+        self.assertEqual(training_data.rating_progress(self.store)["cg2-r0001"]["training_window_games"], 2)
+        # Unknown split evidence must not silently undercount the window.
+        del iteration["replay_splits"]["c"]
+        torch.save(state, loop / "replacement.pt")
+        (loop / "replacement.pt").replace(loop / "loop.pt")
+        training_data.export_store(self.store)
+        self.assertEqual(read_csv(self.store / "training-windows.csv"), [])
+
+    def test_generated_games_survive_dataset_reset_and_deduplicate_board_views(self):
+        # CSV order is not authoritative; global_iteration is. Count all generated
+        # games, not just eligible/train-split games retained in a checkpoint.
+        (self.store / "volume.csv").write_text(
+            "run,family,iteration,global_iteration,games,eligible_games\n"
+            "new,cg14,1,3,150,100\n"
+            "old,cg13,1,1,200,190\n"
+            "old,cg13,2,2,175,160\n"
+        )
+        for family, run, iteration, positions, retained in [
+            ("cg13", "old", 2, 2000, 300),
+            ("cg14", "new", 1, 3000, 50),
+        ]:
+            path = self.store / f"models/{family}/r{iteration:04d}/metadata.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({
+                "family": family,
+                "progress": {"data_positions": positions, "training_games": retained},
+                "source": {"run": run, "iteration": iteration},
+            }))
+        progress = training_data.rating_progress(self.store)
+        self.assertEqual(progress["cg13-r0002"]["generated_games"], 375)
+        self.assertEqual(progress["cg14-r0001"]["generated_games"], 525)
+        self.assertNotIn("training_games", progress["cg14-r0001"])
 
     def test_rating_progress_keeps_pruned_metadata_and_omits_unknown_counters(self):
         directory = self.store / "ratings"

@@ -25,6 +25,7 @@ button { cursor:pointer } #status { margin-left:auto; font-size:12px; max-width:
 .card .rating-board.label-top,.card .iteration-label.label-top,.card .metric-label.label-top { top:16px; bottom:auto }
 .card.family-axis .iteration-label.label-top,.card.family-axis .metric-label.label-top { top:40px }
 #ratings-panel,#iterations-panel,#metrics-panel { gap:8px } .rating-card,.iteration-card,.metric-card { position:relative; padding:8px 12px; border-radius:6px; box-shadow:none } .rating-board,.iteration-label,.metric-label { position:absolute; left:82px; bottom:22px; font-size:32px; font-weight:600; line-height:1; color:var(--text); opacity:0.22; pointer-events:none; user-select:none } .rating-last .rating-board,.iteration-last .iteration-label,.metric-last .metric-label { bottom:60px } .iteration-label,.metric-label { font-size:24px } .rating-card .chart { height:180px } .rating-last .chart { height:210px } .rating-size-9 .chart { height:300px } .rating-size-9.rating-last .chart { height:330px } .iteration-card .chart,.metric-card .chart { height:160px } .iteration-timing .chart,.metric-total .chart { height:220px } .iteration-last .chart,.metric-last .chart { height:190px } .iteration-timing.iteration-last .chart { height:250px }
+.card.training-games-card .chart-caption { top:16px; bottom:auto }
 .card .chart-caption { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; width:max-content; max-width:calc(100% - 112px); opacity:1; z-index:4 } .chart-label-title { opacity:0.22 } .chart-caption .legend-item { color:var(--muted); font-size:12px; font-weight:400; line-height:1.4 }
 table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums } th,td { text-align:left; padding:10px; border-bottom:1px solid var(--line) } th { color:var(--muted); font-weight:normal }
 .scroll { overflow:auto } .downloads { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; margin-top:16px }
@@ -226,7 +227,9 @@ function ratingColumns(tables,catalog,selected,family) {
     for(const {r,x} of records){
       if(x==null)continue;
       if(!columns.has(x))columns.set(x,{x,names:new Set(),subtitle:`d · ${hoverNumber(x)} generated positions`,sections:[]});
-      const column=columns.get(x);column.names.add(r.network==='random'?'Random · 0 training games':r.network);
+      const column=columns.get(x),progress=catalog.lineages.find(l=>l.id===(selected||r.lineage))?.progress?.[r.network];
+      if(!column.names.has(r.network)&&progress?.generated_games!=null)column.sections.push({title:r.network,rows:[['Cumulative generated self-play games',hoverNumber(progress.generated_games)],['Training-window games',hoverNumber(progress.training_window_games)]]});
+      column.names.add(r.network==='random'?'Random · 0 training games':r.network);
       column.sections.push({title:`${Number(size)}×${Number(size)} · ${r.network}${!selected&&r.lineage?' · '+r.lineage:''}`,rows:[
         ['Rating ± deviation',`${hoverNumber(r.rating)} ± ${hoverNumber(r.deviation)}`],['Rated games',hoverNumber(r.games)],
         ['Wins / losses / draws',`${hoverNumber(r.wins)} / ${hoverNumber(r.losses)} / ${hoverNumber(r.draws)}`],['Truncated',hoverNumber(r.truncated)]
@@ -660,6 +663,35 @@ function renderRatings(size,ratings,catalog,current,families,maximum,last,minimu
   const yRange=family?fittedRange(vertical):{min:[13,19].includes(Number(size))?1600:0};
   chart(dom.id,ratingSeries,{grid:{left:58,right:18,top:6,bottom:last?46:8},xAxis:{type:'value',name:last?'d · Cumulative generated positions':'',nameLocation:'middle',nameGap:28,min:minimum,max:maximum,minInterval:1,axisLabel:{show:last,formatter:v=>fmt(v),hideOverlap:true},axisTick:{show:last},axisLine:{show:last}},yAxis:{type:'value',...yRange,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}},tooltip:{trigger:'item',renderMode:'richText',formatter:p=>p.value[2]}});
 }
+function renderRatingGames(tables,catalog,current,families,range) {
+  const card=element('section',null,$('ratings-panel'));card.className='card wide rating-card rating-last training-games-card';
+  const dom=element('div',null,card);dom.id='rating-games';dom.className='chart';
+  element('span','Cumulative training games',card).className='rating-board iteration-label';
+  const groups=selected?families.map((name,i)=>({name,color:palette[i%palette.length],lineage:current})):catalog.lineages.map((l,i)=>({name:l.id,color:palette[i%palette.length],lineage:l}));
+  const series=[];
+  const checkpoints=new Map();
+  for(const [,rows] of tables)for(const r of ratingRows(rows,catalog,selected,family))checkpoints.set(`${selected||r.lineage}:${r.network}`,r);
+  for(const {name,color,lineage:l} of groups){
+    const data=[...checkpoints.values()]
+      .filter(r=>selected?(l.progress?.[r.network]?.family||net(r.network)?.[1])===name:r.lineage===l.id)
+      .filter(r=>l.progress?.[r.network]?.data_positions!=null&&l.progress[r.network].generated_games!=null)
+      .map(r=>[l.progress[r.network].data_positions,l.progress[r.network].generated_games,`${r.network} · ${fmt(l.progress[r.network].generated_games)} cumulative self-play games`])
+      .sort((a,b)=>a[0]-b[0]||natural(a[2],b[2]));
+    if(data.length)series.push(line(name,data,{showSymbol:true,itemStyle:{color},lineStyle:{color,width:2}}));
+  }
+  const window=[];
+  for(const l of selected?[current]:catalog.lineages){
+    const points=[...checkpoints.values()]
+      .filter(r=>selected||r.lineage===l.id)
+      .filter(r=>l.progress?.[r.network]?.data_positions!=null)
+      .map(r=>[l.progress[r.network].data_positions,l.progress[r.network].training_window_games??null,`${r.network} · ${fmt(l.progress[r.network].training_window_games)} training-window games`])
+      .sort((a,b)=>a[0]-b[0]||natural(a[2],b[2]));
+    if(window.length&&points.length)window.push([points[0][0],null,'']);
+    window.push(...points);
+  }
+  if(window.some(p=>p[1]!=null))series.push(line('Training window',window,{showSymbol:true,itemStyle:{color:'#a2b1c6'},lineStyle:{color:'#a2b1c6',width:2,type:'solid'}}));
+  chart(dom.id,series,{grid:{left:58,right:18,top:6,bottom:46},xAxis:{type:'value',name:'d · Cumulative generated positions',nameLocation:'middle',nameGap:28,min:range.min,max:range.max,minInterval:1,axisLabel:{formatter:v=>fmt(v),hideOverlap:true}},yAxis:{type:'value',min:0,minInterval:1,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}},tooltip:{trigger:'item',renderMode:'richText',formatter:p=>p.value[2]}});
+}
 function renderChampions(catalog,tables) {
   $('champions-head').replaceChildren();$('champions').replaceChildren();
   const head=element('tr',null,$('champions-head'));
@@ -922,7 +954,8 @@ async function render() {
       if(!selected)renderChampions(catalog,tables);
       const visible=family?tables.filter(([,rows])=>ratingRows(rows,catalog,selected,family).some(r=>current?.progress?.[r.network]?.data_positions!=null)):tables;
       const range=ratingRange(visible,catalog,selected,family);
-      for(const [index,[size,rows]] of visible.entries())renderRatings(size,rows,catalog,current,families,range.max,index===visible.length-1,range.min);
+      for(const [size,rows] of visible)renderRatings(size,rows,catalog,current,families,range.max,false,range.min);
+      if(visible.length)renderRatingGames(visible,catalog,current,families,range);
       if(!visible.length){const card=element('section',family?'No rated checkpoints for this family.':'No rating summaries yet.',$('ratings-panel'));card.className='card wide rating-card';}
     }
     if(selected&&tab==='iterations')renderIterations(v,t,d,frontiers,families,b);

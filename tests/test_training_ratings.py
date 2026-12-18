@@ -306,16 +306,16 @@ assert.ok(captions.every(c=>c.children.length===1)); // Empty selections cannot 
     def test_ratings_share_one_axis_label_and_compact_board_labels(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions(
-            "ratingRows", "ratingMaximum", "fittedRange", "ratingRange", "renderRatings"
+            "ratingRows", "ratingMaximum", "fittedRange", "ratingRange", "renderRatings", "renderRatingGames"
         )
         script += """
 const net=name=>/^(.*)-r(\\d+)$/.exec(name),natural=(a,b)=>a.localeCompare(b),fmt=v=>String(v);
 const palette=['red','blue'],star='star';
 let selected='A',family='';
 const progress={
- 'cg1-r0001':{family:'cg1',data_positions:1200000},
- 'cg1-r0002':{family:'cg1',data_positions:2600000},
- 'cg2-r0001':{family:'cg2',data_positions:4100000}
+ 'cg1-r0001':{family:'cg1',data_positions:1200000,generated_games:1000,training_window_games:800},
+ 'cg1-r0002':{family:'cg1',data_positions:2600000,generated_games:2300,training_window_games:700},
+ 'cg2-r0001':{family:'cg2',data_positions:4100000,generated_games:3600}
 };
 const current={id:'A',history:['cg1-r0001'],progress},catalog={lineages:[current]};
 const rows=Object.keys(progress).map(network=>({lineage:'A',network,rating:500,deviation:20,games:10}));
@@ -349,6 +349,20 @@ assert.ok(!parent.children[0].className.includes('rating-last'));
 assert.ok(parent.children[2].className.includes('rating-last'));
 assert.ok(captures.every(c=>c.series.some(s=>s.legendName==='Champion'&&s.type==='scatter')));
 assert.ok(captures.every(c=>c.series.some(s=>s.legendName==='Rating deviation'&&s.type==='custom')));
+renderRatingGames(tables,catalog,current,['cg1','cg2'],{min:0,max:4500000});
+const games=captures.pop();
+assert.equal(games.id,'rating-games');
+assert.equal(games.options.xAxis.max,4500000);
+assert.equal(games.options.xAxis.min,0);
+assert.equal(games.series.length,3);
+assert.deepEqual(games.series[0].data.map(p=>p.slice(0,2)),[[1200000,1000],[2600000,2300]]);
+assert.deepEqual(games.series.map(s=>s.name),['cg1','cg2','Training window']);
+assert.deepEqual(games.series[2].data.map(p=>p.slice(0,2)),[[1200000,800],[2600000,700],[4100000,null]]);
+assert.equal(games.series[2].showSymbol,true);
+assert.equal(games.series[2].lineStyle.type,'solid');
+assert.equal(games.series[2].lineStyle.color,'#a2b1c6');
+assert.equal(games.options.grid.top,6);
+assert.ok(parent.children.at(-1).className.includes('training-games-card'));
 family='cg1';
 const range=ratingRange(tables,catalog,'A',family);
 assert.ok(range.min>0 && range.min<1200000);

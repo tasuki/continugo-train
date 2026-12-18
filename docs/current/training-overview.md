@@ -94,6 +94,21 @@ sums of `volume.csv`, game counts, optimizer samples or iteration numbers. Unkno
 legacy counters are omitted explicitly. Portable saved-model metadata and the
 pruned-model catalog supply these counters without opening checkpoints or runs.
 
+Below the board ratings, a cumulative training-games panel shares the same d
+axis and synchronized hover, with one series per family (or lineage globally),
+not per board size. Its totals sum completed self-play `volume.csv` game counts
+in `global_iteration` order and join checkpoints by source run/iteration. They
+include validation and truncated games, exclude seed/imported data, and do not
+reset when the replay window or checkpoint training split shrinks. The metadata
+`training_games` field is a dataset-size counter and is not used for this chart.
+Unknown generation totals are omitted rather than replaced with dataset sizes.
+A single solid neutral-colour line, continuous across families, shows the exact
+number of games in each checkpoint's training replay window (validation excluded),
+exported to `training-windows.csv`
+from the iteration's frozen replay and split assignments. Unknown split evidence
+is omitted, not estimated. Both counts appear in the shared hover. The panel's
+label and legend overlay its top edge without increasing the chart height.
+
 The global rating overview shows only champion-history checkpoints, colouring
 each lineage separately. Lineage views show all rated checkpoints, with each cg
 family in its own stable colour, including its champion stars and error bars.

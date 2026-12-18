@@ -12,7 +12,7 @@ from . import plot_metrics, plot_timing, plot_volume
 from .paths import ROOT, plot_directory
 from .timing import journal as timing_journal
 
-VERSION = 2
+VERSION = 3
 IDENTITY = ("family", "iteration", "global_iteration", "run")
 METRICS = (*IDENTITY, "epoch", "global_epoch", "phase", *(name for name, _ in plot_metrics.METRICS))
 TIMING = (
@@ -25,6 +25,8 @@ TIMING = (
     "moves_per_second",
 )
 DRAWS = (*IDENTITY, "games", "draws", "truncated")
+WINDOWS = (*IDENTITY, "games", "positions")
+TABLES = (("metrics", METRICS), ("timing", TIMING), ("draws", DRAWS), ("training-windows", WINDOWS))
 FRONTIERS = (
     "board_size",
     "global_iteration",
@@ -99,7 +101,7 @@ def signature(directory, store):
 
 
 def summarize(directory, family, state):
-    losses, draws = [], []
+    losses, draws, windows = [], [], []
     campaign = directory.parent if directory.name == "loop" else directory
     try:
         jobs = plot_metrics.collect_jobs(campaign)
@@ -114,6 +116,16 @@ def summarize(directory, family, state):
                 losses.append({"iteration": number, "epoch": epoch, "phase": phase, **values})
     iterations = {item["number"]: item for item in state["iterations"]}
     for number, item in iterations.items():
+        replay, splits = item.get("replay"), item.get("replay_splits", {})
+        if item.get("completed") and replay is not None and all(
+            splits.get(g["game_id"]) in {"train", "validation"} for g in replay
+        ):
+            training = [g for g in replay if splits[g["game_id"]] == "train"]
+            windows.append({
+                "iteration": number,
+                "games": len(training),
+                "positions": sum(g["eligible_positions"] for g in training),
+            })
         games = item.get("games") or []
         if games and all(g is not None for g in games):
             draws.append(
@@ -159,6 +171,7 @@ def summarize(directory, family, state):
         "metrics": losses,
         "timing": times,
         "draws": draws,
+        "training-windows": windows,
         "last_completed": max(
             (n for n, item in iterations.items() if item.get("completed")), default=0
         ),
@@ -168,7 +181,7 @@ def summarize(directory, family, state):
 def csv_history(store, runs):
     """Tracked CSVs remain usable on checkouts without gitignored runs/caches."""
     by_run = {}
-    for table, fields in (("metrics", METRICS), ("timing", TIMING), ("draws", DRAWS)):
+    for table, fields in TABLES:
         path = store / f"{table}.csv"
         if not path.exists():
             continue
@@ -185,6 +198,7 @@ def csv_history(store, runs):
                         "metrics": [],
                         "timing": [],
                         "draws": [],
+                        "training-windows": [],
                         "last_completed": 0,
                     },
                 )
@@ -195,6 +209,7 @@ def csv_history(store, runs):
                     "complete",
                     "games",
                     "moves",
+                    "positions",
                     "draws",
                     "truncated",
                 }
@@ -268,7 +283,7 @@ def export_store(store, *, extra=(), current=None):
             # but don't mark it current against evidence we haven't read yet.
             stable = stamp if signature(directory, store) == stamp else None
             entries[key] = {**summary, "signature": stable}
-        tables = {"metrics": [], "timing": [], "draws": []}
+        tables = {name: [] for name, _ in TABLES}
         # Reuse canonical volume numbering, including earlier archived runs
         # that have no training-export cache yet.
         volume_offsets = {}
@@ -298,7 +313,7 @@ def export_store(store, *, extra=(), current=None):
                 starts[number] = local_epoch_offset
                 local_epoch_offset += epochs
             for table, rows in tables.items():
-                for row in entry[table]:
+                for row in entry.get(table, []):
                     record = {**identity, "global_iteration": run_offset + row["iteration"], **row}
                     if table == "metrics":
                         record["global_epoch"] = (
@@ -307,7 +322,7 @@ def export_store(store, *, extra=(), current=None):
                     rows.append(record)
             offset = max(offset, run_offset + entry["last_completed"])
             epoch_offset += local_epoch_offset
-        for name, fields in (("metrics", METRICS), ("timing", TIMING), ("draws", DRAWS)):
+        for name, fields in TABLES:
             write_csv(store / f"{name}.csv", fields, tables[name])
         export_frontiers(store)
         atomic_text(cache_path, json.dumps({"version": VERSION, "runs": entries}) + "\n")
@@ -398,9 +413,41 @@ def refresh(root=ROOT):
     refresh_behavior(root)
 
 
+def cumulative_generated_games(store):
+    """Count completed self-play generation, never replay membership or split IDs."""
+    path = Path(store) / "volume.csv"
+    if not path.exists():
+        return {}
+    with path.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows or not {"run", "iteration", "global_iteration", "games"}.issubset(rows[0]):
+        return {}
+    total, counts, seen = 0, {}, set()
+    for row in sorted(rows, key=lambda row: int(row["global_iteration"])):
+        key = (row["run"], int(row["iteration"]))
+        if key in seen:
+            raise ValueError(f"duplicate self-play volume iteration: {key}")
+        seen.add(key)
+        games = int(row["games"])
+        if games < 0:
+            raise ValueError(f"invalid generated-game count: {key}")
+        total += games
+        counts[key] = total
+    return counts
+
+
 def rating_progress(store):
-    """Use the same checkpoint d counters as the PNGs, not sums of volume rows."""
+    """Checkpoint d counters plus lineage-wide generated games from volume history."""
     store = Path(store)
+    generated = cumulative_generated_games(store)
+    windows_path = store / "training-windows.csv"
+    windows = {}
+    if windows_path.exists():
+        with windows_path.open(newline="") as stream:
+            windows = {
+                (row["run"], int(row["iteration"])): int(row["games"])
+                for row in csv.DictReader(stream)
+            }
     archived = store / "ratings/pruned-models.json"
     sources = (
         {source["id"]: source for source in json.loads(archived.read_text()).values()}
@@ -420,6 +467,13 @@ def rating_progress(store):
             "family": source.get("family", name.rsplit("-r", 1)[0]),
             "data_positions": positions,
         }
+        origin = source.get("source", {})
+        games = generated.get((origin.get("run"), origin.get("iteration")))
+        if games is not None:
+            result[name]["generated_games"] = games
+        window = windows.get((origin.get("run"), origin.get("iteration")))
+        if window is not None:
+            result[name]["training_window_games"] = window
     return result
 
 
