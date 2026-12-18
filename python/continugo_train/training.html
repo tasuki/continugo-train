@@ -51,30 +51,30 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .games-track { position:relative; flex:1; width:12px; min-height:80px; background:#fff; border:1px solid #888; border-radius:3px; overflow:hidden }
 .games-black { position:absolute; bottom:0; left:0; width:100%; height:var(--black-share,50%); background:#171717 }
 .games-track.unknown { opacity:.25 }
-@media(max-width:750px) {
+@media(orientation:portrait) {
   .games-position { flex-direction:column; gap:8px }
   .games-gauges { flex-direction:column; width:100%; max-width:700px; gap:8px }
   .games-gauge { position:relative; flex:none; min-width:0; width:100%; gap:0 }
-  .games-gauge > span { display:none }
   .games-gauge output { position:absolute; z-index:1; top:50%; left:8px; transform:translateY(-50%); color:var(--estimate-color,#fff); font-size:0; line-height:20px; pointer-events:none }
   .games-gauge output::after { content:attr(data-leading); font-size:12px }
   .games-gauge.white-leading output { left:auto; right:8px }
   .games-track { flex:none; width:100%; height:26px; min-height:0 }
   .games-black { width:var(--black-share,50%); height:100% }
 }
-.games-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px }
-.games-controls input { flex:1; min-width:80px } .games-move { font-variant-numeric:tabular-nums }
-@media(max-width:750px) {
-  .games-controls { display:grid; grid-template-columns:auto minmax(0,1fr) auto }
+.games-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; width:100% }
+.games-controls button[data-step] { width:44px; flex:none; padding:0 }
+.games-controls input { flex:1; min-width:80px } .games-move { width:11ch; flex:none; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+@media(orientation:portrait) {
+  .games-controls { display:grid; grid-template-columns:44px minmax(0,1fr) 44px }
   .games-controls button[data-step="-1"] { grid-area:1 / 1 }
   .games-controls input { grid-area:1 / 2; width:100%; min-width:0 }
   .games-controls button[data-step="1"] { grid-area:1 / 3 }
   .games-copy { grid-area:2 / 1 / 3 / 3; justify-self:start }
-  .games-move { grid-area:2 / 3; justify-self:end; white-space:nowrap }
+  .games-move { grid-area:2 / 3; justify-self:end; width:auto }
   .games-copy-status { grid-area:3 / 1 / 4 / -1 }
   .games-copy-status:empty { display:none }
 }
-@media(max-width:750px) { #games-panel { grid-template-columns:1fr } .games-list { max-height:220px } }
+@media(orientation:portrait) { #games-panel { grid-template-columns:1fr } .games-list { max-height:220px } }
 @media(orientation:landscape) {
   body:has(#games-panel.viewing-game:not([hidden])) > header,
   body:has(#games-panel.viewing-game:not([hidden])) main > .controls,
@@ -82,18 +82,20 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
   body:has(#games-panel.viewing-game:not([hidden])) main { padding:8px }
   #games-panel { grid-template-columns:300px minmax(0,1fr); gap:12px }
   .games-list { max-height:calc(100dvh - 16px) }
-  .games-position { flex-direction:row; gap:8px; max-width:none }
-  .games-board { flex:none; width:min(calc(100% - 124px),calc(100dvh - 100px)); max-width:none }
-  .games-gauges { flex-direction:row; width:auto; gap:8px }
-  .games-gauge { flex:none; width:54px; gap:5px }
-  .games-gauge > span { display:inline }
-  .games-gauge output { position:static; transform:none; color:inherit; font-size:12px; line-height:normal }
-  .games-gauge output::after { content:none }
-  .games-track { flex:1; width:12px; height:auto; min-height:80px }
-  .games-black { width:100%; height:var(--black-share,50%) }
-  .games-controls { display:flex; margin-top:8px }
+  .games-position { gap:16px; max-width:none }
+  .games-board { flex:none; width:min(calc(100% - 220px),calc(100dvh - 60px)); max-width:none }
+  .games-gauges { gap:0 }
+  .games-gauge { flex:none; width:44px }
+  .games-controls { flex:none; flex-direction:column; flex-wrap:nowrap; width:100px; min-height:0; margin-top:0 }
+  .games-controls input { writing-mode:vertical-lr; direction:ltr; width:24px; height:0; min-width:0; min-height:40px; margin:0 }
+  .games-move { width:100%; text-align:center }
+  .games-copy { flex:none; white-space:nowrap }
+  .games-copy-status { font-size:12px; text-align:center }
+  .games-copy-status:empty { display:none }
 }
 @media(max-width:850px) { .grid { grid-template-columns:1fr } header,main { padding:20px } .chart { height:320px } #status { margin-left:0 } }
+@media(orientation:portrait) { header { padding:15px max(12px,calc((100vw - 1500px)/4)) } main { padding:12px } }
+@media(orientation:portrait) and (max-width:850px) { header,main { padding:10px } }
 </style>
 </head>
 <body>
