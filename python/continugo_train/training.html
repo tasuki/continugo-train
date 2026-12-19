@@ -1134,6 +1134,7 @@ window.addEventListener('resize',()=>{hideHover();charts.forEach(c=>{c.resize();
 window.addEventListener('scroll',()=>hideHover(),{passive:true});
 window.addEventListener('keydown',event=>{
   if(event.key==='Escape')hideHover();
+  if(event.defaultPrevented)return;
   if(tab==='games'&&gamesBrowser?.viewer&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.target.matches('input,textarea,select,button')&&!event.target.isContentEditable&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){
     event.preventDefault();gamesBrowser.move(gamesBrowser.ply+(event.key==='ArrowLeft'?-1:1));
   }

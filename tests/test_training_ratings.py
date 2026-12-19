@@ -33,6 +33,36 @@ class TrainingPageTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_replay_arrow_keys_move_once(self):
+        replay = (
+            Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js"
+        ).read_text()
+        panel_handler = replay.split("panel.addEventListener('keydown',", 1)[1].split("\n    });", 1)[0]
+        window_handler = self.page.split("window.addEventListener('keydown',", 1)[1].split("\n});", 1)[0]
+        self.run_js("import assert from 'node:assert/strict';\n" + """
+const tab='games';
+const gamesBrowser={viewer:{},ply:5,move(ply){this.ply=ply;}};
+const panelHandler=(function(){return """ + panel_handler + """};}).call(gamesBrowser);
+const windowHandler=""" + window_handler + """};
+function key(key, target='board'){
+  return {key,defaultPrevented:false,
+    target:{matches(){return target==='input';}},
+    preventDefault(){this.defaultPrevented=true;}};
+}
+for(const [arrow,delta] of [['ArrowRight',1],['ArrowLeft',-1]]){
+  gamesBrowser.ply=5;
+  const event=key(arrow);
+  panelHandler(event);windowHandler(event);
+  assert.equal(gamesBrowser.ply,5+delta,'focused replay moves once');
+  gamesBrowser.ply=5;
+  windowHandler(key(arrow));
+  assert.equal(gamesBrowser.ply,5+delta,'page shortcut still works');
+  const inputEvent=key(arrow,'input');
+  panelHandler(inputEvent);windowHandler(inputEvent);
+  assert.equal(gamesBrowser.ply,5+delta,'inputs keep native navigation');
+}
+""")
+
     def test_game_deep_links(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0]
