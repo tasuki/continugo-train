@@ -184,6 +184,90 @@ assert.equal(nodes.find(n=>n.tag==='a').target,'_blank');
 """
         self.run_js(script)
 
+    def test_matchup_games_loaded_on_demand(self):
+        script = "import assert from 'node:assert/strict';\nasync "
+        script += self.functions("matchupGames")
+        script += """
+const selected='A';let calls=0;
+async function fetch(url){
+ calls++;const query=new URL(url,'http://localhost').searchParams;
+ assert.equal(query.get('network'),'a');assert.equal(query.get('opponent'),'b');
+ assert.equal(query.get('games'),'1');assert.equal(query.get('size'),'15');
+ return {ok:true,json:async()=>({boards:[{size:15,names:['b','a'],games:{'0:1':[{name:'game'}]}}]})};
+}
+const data={size:15,names:['random','a','b'],games:{},game_counts:{'1:2':1}};
+assert.equal(calls,0);
+assert.deepEqual(await matchupGames(data,1,2),[{name:'game'}]);
+assert.deepEqual(await matchupGames(data,2,1),[{name:'game'}]);
+assert.equal(calls,1);
+"""
+        self.run_js(script)
+
+    def test_rating_selection_url(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("ratingSelection", "saveRatingSelection").split("\nasync function renderNetworkOpponents", 1)[0]
+        script += "\nfunction setURL(){" + self.page.split("function setURL(){", 1)[1].split("\nasync function render", 1)[0]
+        script += """
+let location=new URL('http://localhost/training?lineage=A&family=cg1');
+const history={replaceState(_a,_b,url){location=new URL(url,location);}};
+let selected='A',family='cg1',tab='ratings';
+const selection={networks:[{network:'cg1-r0002',lineage:'A'}],opponent:'random',board:'15'};
+saveRatingSelection(selection);
+assert.equal(location.searchParams.get('network'),'cg1-r0002');
+assert.equal(location.searchParams.get('opponent'),'random');
+setURL(); // Automatic refresh keeps selection.
+let restored=ratingSelection();
+assert.deepEqual(restored.networks,selection.networks);
+assert.equal(restored.opponent,'random');assert.equal(restored.board,'15');
+assert.deepEqual(ratingSelection(new URL(location.href)),restored); // Reload/deep link.
+saveRatingSelection({...selection,opponent:'',board:''});
+assert.equal(location.searchParams.has('opponent'),false);
+saveRatingSelection(selection);family='cg2';setURL();
+assert.equal(ratingSelection(),null); // A different family clears it.
+saveRatingSelection(selection);saveRatingSelection(null);
+assert.equal(ratingSelection(),null);
+"""
+        self.run_js(self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0] + "\n" + script)
+
+    def test_network_opponent_table(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("ratingSelection", "saveRatingSelection").split("\nasync function renderNetworkOpponents", 1)[0]
+        script += self.functions("championMatchup", "championWinColor", "renderNetworkOpponentTable")
+        script += """
+const nodes=[];
+function element(tag,textContent,parent){
+ const node={tag,textContent,style:{},children:[],append(...items){this.children.push(...items);},
+ replaceChildren(){this.children=[];},setAttribute(){},focus(){},scrollIntoView(){}};
+ nodes.push(node);if(parent)parent.append(node);return node;
+}
+function link(text,href,parent){const node=element('a',text,parent);node.href=href;return node;}
+const panel=element('section');
+renderNetworkOpponentTable({size:9,names:['a','b','random'],
+ wins:[['','3','0'],['1','',''],['0','','']],games:{
+ '0:1':[{name:'game',sgf:'A/game.sgf',nn:null,path:'artifacts/A/game.sgf'}],
+ '0:2':[{name:'draw',sgf:'draw.sgf',path:'draw.sgf'}]
+}},'a',panel);
+assert.deepEqual(nodes.filter(n=>n.tag==='th').map(n=>n.textContent),['Opponent','Win rate']);
+assert.ok(nodes.some(n=>n.textContent==='75.0% (3 wins / 1 losses)'));
+assert.ok(nodes.some(n=>n.tag==='td'&&n.style.background===championWinColor(0.75).background));
+assert.ok(nodes.some(n=>n.textContent==='— (0 wins / 0 losses)'));
+assert.equal(nodes.some(n=>n.tag==='button'),false);
+const rate=nodes.find(n=>n.tag==='td'&&n.textContent.startsWith('75.0%'));
+assert.equal(rate.tabIndex,0);
+rate.onclick();
+assert.equal(nodes.find(n=>n.tag==='a').href,'/artifacts/A/game.sgf');
+assert.ok(nodes.some(n=>n.textContent==='a vs b'));
+let prevented=false;
+rate.onkeydown({key:'Enter',preventDefault(){prevented=true;}});
+assert.ok(prevented);
+const before=nodes.length;
+renderNetworkOpponentTable({size:15,names:['a','b'],wins:[['','1'],['0','']],
+ games:{'0:1':[{name:'restored-game',sgf:'restored.sgf',path:'restored.sgf'}]}},
+ 'a',panel,{opponent:'b',board:'15'},true);
+assert.ok(nodes.slice(before).some(n=>n.tag==='a'&&n.href==='/artifacts/restored.sgf'));
+"""
+        self.run_js(script)
+
     def test_policy_value_filtering(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("policyValueModels")

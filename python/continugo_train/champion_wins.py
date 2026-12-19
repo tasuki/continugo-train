@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from functools import lru_cache
 
 from .rated_paths import game_paths
 from .rating_store import GAME_NAME
@@ -49,11 +50,18 @@ def root_result(path):
     return result
 
 
-def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage=""):
-    """Board-specific counts: champions by default, all rated nets for one family."""
+@lru_cache(maxsize=32768)
+def _dashboard_properties(path, mtime_ns, ctime_ns, size):
+    """Reuse parsed headers, but never trust a changed or replaced SGF."""
+    return root_properties(path)
+
+
+def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", network="",
+                   opponent="", include_games=True):
+    """Counts for champions, one family, or a network against all its opponents."""
     from urllib.parse import quote
 
-    root = Path(artifacts_root)
+    root = Path(artifacts_root).resolve()
     stores = sorted(path.parent for path in root.glob("*/champions.json"))
     names = ["random"]
     for store in stores:
@@ -62,16 +70,18 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage=""):
     if len(set(names)) != len(names):
         raise ValueError("ambiguous champion names across lineages")
     known = set(names)
-    if family:
+    if family or network:
         names = ["random"]
         if lineage:
             stores = [store for store in stores if store.name == lineage]
     def included(name):
+        if network:
+            return True
         if family:
             return name == "random" or bool(re.fullmatch(re.escape(family) + r"-r\d+", name))
         return name in known
 
-    boards = {size: {"played": set(), "wins": {}, "games": {}} for size in sizes}
+    boards = {size: {"played": set(), "wins": {}, "games": {}, "counts": {}} for size in sizes}
     for store in [*stores, root]:
         for path in game_paths(store):
             match = GAME_NAME.fullmatch(path.name)
@@ -80,28 +90,40 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage=""):
             black, white = match["black"], match["white"]
             if not included(black) or not included(white) or black == white:
                 continue
-            if family:
+            if network and network not in (black, white):
+                continue
+            if opponent and opponent not in (black, white):
+                continue
+            if family or network:
                 known.update((black, white))
-            properties = root_properties(path)
+            stamp = path.stat()
+            properties = _dashboard_properties(path, stamp.st_mtime_ns,
+                                               stamp.st_ctime_ns, stamp.st_size)
             size = int(properties.get("SZ", [9])[0])
             if size not in boards:
-                continue
+                if not network:
+                    continue
+                boards[size] = {"played": set(), "wins": {}, "games": {}, "counts": {}}
             board = boards[size]
             board["played"].update(((black, white), (white, black)))
             result = properties.get("RE", [None])[0]
             if result and result.startswith(("B+", "W+")):
                 pair = (black, white) if result.startswith("B+") else (white, black)
                 board["wins"][pair] = board["wins"].get(pair, 0) + 1
+            pair = tuple(sorted((black, white)))
+            board["counts"][pair] = board["counts"].get(pair, 0) + 1
+            if not include_games:
+                continue
             report = path.with_suffix(".nn.html")
-            board["games"].setdefault(tuple(sorted((black, white))), []).append({
+            board["games"].setdefault(pair, []).append({
                 "name": path.name, "path": path.relative_to(root.parent).as_posix(),
                 "sgf": quote(path.relative_to(root).as_posix(), safe="/"),
                 "nn": quote(report.relative_to(root).as_posix(), safe="/")
                 if report.is_file() and not report.is_symlink() else None,
             })
-    if family:
+    if family or network:
         names += sorted((name for name in known if name != "random" and included(name)),
-                        key=lambda name: int(name.rsplit("-r", 1)[1]))
+                        key=lambda name: re.sub(r"-r(\d+)$", lambda m: f"-r{int(m[1]):012d}", name))
     result = []
     for size, board in boards.items():
         active = {name for pair in board["played"] for name in pair}
@@ -112,10 +134,12 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage=""):
             "wins": [[str(board["wins"].get((a, b), 0))
                       if (a, b) in board["played"] else "" for b in players]
                      for a in players],
+            "game_counts": {f"{min(indices[a], indices[b])}:{max(indices[a], indices[b])}": count
+                            for (a, b), count in board["counts"].items()},
             "games": {f"{min(indices[a], indices[b])}:{max(indices[a], indices[b])}": games
-                      for (a, b), games in board["games"].items()},
+                      for (a, b), games in board["games"].items()} if include_games else {},
         })
-    return {"boards": result}
+    return {"boards": result, "network": network}
 
 
 def update(artifacts_root):

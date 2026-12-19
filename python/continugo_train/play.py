@@ -46,7 +46,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def respond(self, value, status=200):
-        body = json.dumps(value).encode()
+        body = json.dumps(value, separators=(",", ":")).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -85,6 +85,10 @@ class Handler(SimpleHTTPRequestHandler):
                 Path(self.directory) / "artifacts",
                 family=query.get("family", [""])[0],
                 lineage=query.get("lineage", [""])[0],
+                network=query.get("network", [""])[0],
+                opponent=query.get("opponent", [""])[0],
+                include_games=query.get("games", [""])[0] == "1",
+                sizes=(int(query["size"][0]),) if query.get("size", [""])[0].isdigit() else (9, 13, 19),
             ))
         elif route == "/api/empty-board":
             path = Path(self.directory) / "artifacts/empty-board/data.json"
@@ -151,10 +155,6 @@ def main(argv=None):
     parser.add_argument("--simulations", type=int, default=EvaluationConfig.gate_simulations)
     parser.add_argument("--port", type=int, default=9072)
     args = parser.parse_args(argv)
-    from .training_data import refresh
-
-    print("Refreshing training CSVs…", flush=True)
-    refresh(ROOT)
     with ExitStack() as stack:
         worker = frontend = None
         if args.model:

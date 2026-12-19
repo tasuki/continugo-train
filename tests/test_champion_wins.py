@@ -115,6 +115,28 @@ class ChampionWinsTests(unittest.TestCase):
             self.assertEqual(board["names"], ["random", "cg1-r0001", "cg1-r0002"])
             self.assertEqual(board["wins"][1][2], "1")
             self.assertEqual(len(board["games"]), 2)
+            summary = dashboard_data(root, family="cg1", lineage="A", include_games=False)
+            self.assertEqual(summary["boards"][1]["games"], {})
+            self.assertEqual(sum(summary["boards"][1]["game_counts"].values()), 2)
+            detail = dashboard_data(root, network="cg1-r0002", opponent="random", lineage="A")
+            self.assertEqual(detail["boards"][1]["names"], ["random", "cg1-r0002"])
+            self.assertEqual(sum(len(g) for g in detail["boards"][1]["games"].values()), 1)
+            # A selected network includes non-champions and other-family opponents.
+            (root / "A/sgfs/13/day/cg1-r0002-vs-cg10-r0001-seed2.sgf").write_text(
+                "(;SZ[13]RE[0];B[])"
+            )
+            board = dashboard_data(root, network="cg1-r0002", lineage="A")["boards"][1]
+            self.assertEqual(board["names"], ["random", "cg1-r0001", "cg1-r0002", "cg10-r0001"])
+            self.assertEqual(len(board["games"]), 3)
+            self.assertEqual(board["wins"][2], ["1", "0", "", "0"])
+            (root / "A/sgfs/13/day/cg1-r0002-vs-random-seed3.sgf").write_text(
+                "(;SZ[15]RE[B+1];B[])"
+            )
+            data = dashboard_data(root, network="cg1-r0002", lineage="A")
+            self.assertEqual(data["network"], "cg1-r0002")
+            board = next(b for b in data["boards"] if b["size"] == 15)
+            self.assertEqual(board["names"], ["random", "cg1-r0002"])
+            self.assertEqual(board["wins"][1][0], "1")
 
     def test_invalid_result_does_not_replace_csv(self):
         with tempfile.TemporaryDirectory() as temporary:
