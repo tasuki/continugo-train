@@ -1,0 +1,14 @@
+{
+  "family": "cg14",
+  "round": 35,
+  "network_name": "cg14-b8c64-s8192000-d2543141",
+  "progress": {
+    "training_games": 8758,
+    "samples_seen": 8192000,
+    "data_positions": 2543141
+  },
+  "source": {
+    "run": "20261207-074439-cg14",
+    "iteration": 35
+  }
+}
