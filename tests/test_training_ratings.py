@@ -74,7 +74,7 @@ let location=new URL('http://localhost/training?lineage=20261122&family=cg15&tab
 const history={replaceState(_a,_b,url){location=new URL(url,location);}};
 setURL();assert.equal(location.searchParams.get('game'),'17');
 const browser=Object.create(TrainingGames.prototype);
-browser.panel={querySelector(){return {};}};browser.controls={};browser.message={};
+browser.panel={classList:{remove(){}},querySelector(){return {};}};browser.controls={};browser.message={};
 browser.showList=async()=>{};
 browser.selectGame=async index=>{browser.game=`${browser.iteration}/${index}`;};
 await browser.refresh(selected,family);
