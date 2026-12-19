@@ -49,6 +49,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .games-total-group { display:grid; grid-template-columns:minmax(3ch,max-content) auto; column-gap:1ch; justify-self:end; white-space:nowrap }
 .games-total { text-align:right }
 .games-list .games-row { display:grid; grid-template-columns:auto 3ch minmax(3ch,1fr) auto auto; gap:5px; font-variant-numeric:tabular-nums }
+.matchup-player-black { color:#000; font-weight:600; text-shadow:0 0 6px #fff,0 0 8px #ccc }
+.matchup-player-white { color:#fff }
 .games-number,.games-count,.games-result { text-align:right }
 .games-result { display:grid; grid-template-columns:2ch 3ch; column-gap:1ch; margin-left:3ch; justify-self:end; text-align:left }
 .games-margin { text-align:right }
@@ -760,6 +762,18 @@ async function matchupGames(data,r,c) {
   const a=board?.names.indexOf(data.names[r]),b=board?.names.indexOf(data.names[c]);
   return data.games[key]=a>=0&&b>=0?(board.games[`${Math.min(a,b)}:${Math.max(a,b)}`]||[]):[];
 }
+function matchupGameLink(game,item) {
+  const a=link('', '/artifacts/'+game.sgf,item);
+  a.target='_blank';a.rel='noopener';a.className='matchup-game-link';
+  if(game.black&&game.white){
+    element('span',game.black,a).className='matchup-player-black';
+    a.append(' vs ');
+    element('span',game.white,a).className='matchup-player-white';
+    a.append(' '+(game.result||'unfinished'));
+    a.setAttribute('aria-label',`${game.black} (Black) vs ${game.white} (White) ${game.result||'unfinished'}`);
+  }else a.textContent=game.name;
+  return a;
+}
 function renderNetworkOpponentTable(data,network,panel,selection=null,restore=false) {
   const r=data.names.indexOf(network);
   if(r<0)return;
@@ -791,7 +805,7 @@ function renderNetworkOpponentTable(data,network,panel,selection=null,restore=fa
       for(const game of records){
         const item=element('li',null,list);
         const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
-        gameLink(game.sgf,game.name);item.append(' · ');
+        matchupGameLink(game,item);item.append(' · ');
         if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
         element('code',game.path,item).className='game-path';
       }
@@ -907,7 +921,7 @@ function renderChampionWinTable(data,catalog,panel) {
           for(const game of records){
             const item=element('li',null,list);
             const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
-            gameLink(game.sgf,game.name);item.append(' · ');
+            matchupGameLink(game,item);item.append(' · ');
             if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
             element('code',game.path,item).className='game-path';
           }

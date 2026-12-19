@@ -149,7 +149,7 @@ assert.deepEqual(names('A','cg1'),['random','cg1-r0001']);
     def test_native_champion_wins_game_links(self):
         script = "import assert from 'node:assert/strict';\n"
         script += r"const net = name => /^(.*)-r(\d+)$/.exec(name);" + "\n"
-        script += self.functions("championWinIndices", "championMatchup", "championWinColor", "renderChampionWinTable")
+        script += self.functions("championWinIndices", "championMatchup", "championWinColor", "matchupGameLink", "renderChampionWinTable")
         script += """
 const nodes=[];
 function element(tag,text,parent){
@@ -163,7 +163,7 @@ function link(text,href,parent){const node=element('a',text,parent);node.href=hr
 const panel=element('section'),$=()=>panel,tab='ratings',selected='A',family='cg1';
 const catalog={lineages:[{id:'A',history:['cg1-r0001']}]};
 const data={size:13,names:['random','cg1-r0001'],wins:[['','1'],['2','']],
- games:{'0:1':[{sgf:'A/sgfs/game.sgf',nn:'A/sgfs/game.nn.html',name:'game.sgf',path:'artifacts/A/sgfs/game.sgf'}]}
+ games:{'0:1':[{sgf:'A/sgfs/game.sgf',nn:'A/sgfs/game.nn.html',name:'game.sgf',black:'cg12-r0060',white:'cg14-r0035',result:'W+3',path:'artifacts/A/sgfs/game.sgf'}]}
 };
 renderChampionWinTable(data,catalog,panel);
 assert.ok(nodes.some(n=>n.textContent==='13×13 · Network head-to-head wins'));
@@ -181,6 +181,9 @@ assert.ok(cell.classList.contains('chosen'));
 assert.deepEqual(nodes.filter(n=>n.tag==='a').map(n=>n.href),['/artifacts/A/sgfs/game.sgf','/artifacts/A/sgfs/game.nn.html']);
 assert.ok(nodes.some(n=>n.textContent==='random vs cg1-r0001'));
 assert.equal(nodes.find(n=>n.tag==='a').target,'_blank');
+assert.ok(nodes.some(n=>n.textContent==='cg12-r0060'&&n.className==='matchup-player-black'));
+assert.ok(nodes.some(n=>n.textContent==='cg14-r0035'&&n.className==='matchup-player-white'));
+assert.ok(nodes.find(n=>n.tag==='a').children.includes(' W+3'));
 """
         self.run_js(script)
 
@@ -232,7 +235,7 @@ assert.equal(ratingSelection(),null);
     def test_network_opponent_table(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("ratingSelection", "saveRatingSelection").split("\nasync function renderNetworkOpponents", 1)[0]
-        script += self.functions("championMatchup", "championWinColor", "renderNetworkOpponentTable")
+        script += self.functions("championMatchup", "championWinColor", "matchupGameLink", "renderNetworkOpponentTable")
         script += """
 const nodes=[];
 function element(tag,textContent,parent){

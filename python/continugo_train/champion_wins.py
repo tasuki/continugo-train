@@ -117,6 +117,7 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", 
             report = path.with_suffix(".nn.html")
             board["games"].setdefault(pair, []).append({
                 "name": path.name, "path": path.relative_to(root.parent).as_posix(),
+                "black": black, "white": white, "result": result,
                 "sgf": quote(path.relative_to(root).as_posix(), safe="/"),
                 "nn": quote(report.relative_to(root).as_posix(), safe="/")
                 if report.is_file() and not report.is_symlink() else None,
