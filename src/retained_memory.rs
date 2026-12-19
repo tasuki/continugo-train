@@ -8,7 +8,7 @@ use std::sync::{
 static USED: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) const DEFAULT_BUDGET: usize = 10 * 1024 * 1024 * 1024;
+pub(crate) const DEFAULT_BUDGET: usize = 5 * 1024 * 1024 * 1024;
 
 pub(crate) fn limit() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();

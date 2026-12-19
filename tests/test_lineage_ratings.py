@@ -327,7 +327,7 @@ class LineageRatingsTests(unittest.TestCase):
             self.assertEqual(state["rating_protocol"]["board_mix"], {"9": 1})
             self.assertEqual(state["config"]["sizes"], (9,))
             self.assertNotIn("legacy_cache_positions", state)
-            self.assertEqual(state["config"]["cache_bytes"], 10 * 1024**3)
+            self.assertEqual(state["config"]["cache_bytes"], 5 * 1024**3)
             runner = ComparisonRunner(self.root, state, 0, state_path)
             runner.verify_runtime()
             for name in state["models"]:

@@ -47,7 +47,7 @@ class SelfplayConfig:
     inference_batch_wait_ms: int = 2
     inference_threads: int = 1
     feature_threads: int = 6
-    cache_bytes: int = 10 * 1024**3
+    cache_bytes: int = 5 * 1024**3
 
     def search(self):
         return {name: getattr(self, name) for name in (

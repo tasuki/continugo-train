@@ -17,7 +17,7 @@ class SelfplayConfigTests(unittest.TestCase):
     def test_default_cache_budget_is_twenty_gib(self):
         for config in (SelfplayConfig(), LoopConfig(), EvaluationConfig()):
             with self.subTest(config=type(config).__name__):
-                self.assertEqual(config.cache_bytes, 10 * 1024**3)
+                self.assertEqual(config.cache_bytes, 5 * 1024**3)
 
     def test_launchers_use_workflow_settings(self):
         for command, config, settings in (
