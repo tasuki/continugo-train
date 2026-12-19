@@ -140,6 +140,22 @@ def evaluations(sgf):
     return rows
 
 
+def rated_game(root, source):
+    """Replay a recorded mutual game, without running inference."""
+    root = Path(root).resolve()
+    path = (root / source).resolve()
+    if not path.is_relative_to(root / "artifacts") or path.suffix.lower() != ".sgf":
+        raise ValueError("Invalid game path")
+    from .rated_sgf import match_info, properties
+
+    sgf = path.read_text()
+    info = match_info(path)
+    komi = properties(path).get("KM", [None])[0]
+    return {"sgf": sgf, "moves": info["moves"], "board_size": info["board_size"],
+            "komi": float(komi) if komi is not None else None,
+            "evaluations": evaluations(sgf)}
+
+
 def browse(root, lineage, family, iteration=None, game=None):
     runs = list(family_runs(root, lineage, family))
     if iteration is None:

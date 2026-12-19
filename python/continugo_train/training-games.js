@@ -8,6 +8,15 @@ class TrainingGames {
     this.board=panel.querySelector('.games-board');this.controls=panel.querySelector('.games-controls');
     this.slider=this.controls.querySelector('input');
     this.slider.oninput=()=>this.move(Number(this.slider.value));
+    panel.tabIndex=0;
+    panel.addEventListener('keydown',event=>{
+      if(!this.viewer||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      if(event.target.matches('input,textarea,select')||event.target.isContentEditable)return;
+      if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+        event.preventDefault();
+        this.move(this.ply+(event.key==='ArrowRight'?1:-1));
+      }
+    });
     this.copyButton=this.controls.querySelector('.games-copy');
     this.copyStatus=this.controls.querySelector('.games-copy-status');
     this.copyButton.onclick=()=>this.copySGF();
@@ -107,11 +116,16 @@ class TrainingGames {
       }
     } catch(error){if(serial===this.serial)this.message.textContent=error.message;}
   }
-  async selectGame(index) {
+  async selectGame(index,artifact=null) {
     const iteration=this.iteration,serial=++this.serial;
-    this.message.textContent=`Loading r${iteration}, game ${index}…`;
+    this.message.textContent=artifact?'Loading game…':`Loading r${iteration}, game ${index}…`;
     try {
-      const result=await this.request({iteration,game:index});
+      let result;
+      if(artifact){
+        const response=await fetch('/api/rated-game?'+new URLSearchParams({path:artifact.path}),{cache:'no-store'});
+        result=await response.json();
+        if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+      }else result=await this.request({iteration,game:index});
       if(!window.ContinugoViewer){
         TrainingGames.bundle??=new Promise((resolve,reject)=>{
           const script=document.createElement('script');script.src='/training-viewer.js';
@@ -128,8 +142,10 @@ class TrainingGames {
       this.panel.querySelector('.games-info').hidden=false;
       this.panel.querySelector('.games-komi').textContent=`komi ${result.komi??'—'}`;
       this.moves=result.moves;this.ply=0;this.slider.max=this.moves;this.controls.hidden=false;
-      this.game=`${iteration}/${index}`;this.updateURL();this.message.textContent=`r${iteration}g${index} · ${result.board_size}×${result.board_size}`;
+      if(!artifact){this.game=`${iteration}/${index}`;this.updateURL();}
+      this.message.textContent=(artifact?`${artifact.black} vs ${artifact.white} · ${artifact.result||'unfinished'}`:`r${iteration}g${index}`)+` · ${result.board_size}×${result.board_size}`;
       this.move(0);
+      if(artifact)this.panel.focus({preventScroll:true});
       for(const button of this.list.querySelectorAll('button'))button.removeAttribute('aria-current');
       this.list.querySelector(`[data-game="${index}"]`)?.setAttribute('aria-current','true');
     } catch(error){if(serial===this.serial)this.message.textContent=error.message;}

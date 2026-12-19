@@ -149,14 +149,14 @@ assert.deepEqual(names('A','cg1'),['random','cg1-r0001']);
     def test_native_champion_wins_game_links(self):
         script = "import assert from 'node:assert/strict';\n"
         script += r"const net = name => /^(.*)-r(\d+)$/.exec(name);" + "\n"
-        script += self.functions("championWinIndices", "championMatchup", "championWinColor", "matchupGameLink", "renderChampionWinTable")
+        script += self.functions("championWinIndices", "championMatchup", "championWinColor", "matchupGameList", "matchupGameLink", "renderChampionWinTable")
         script += """
 const nodes=[];
 function element(tag,text,parent){
  const classes=new Set();
  const node={tag,textContent:text,children:[],style:{},classList:{add(...items){items.forEach(x=>classes.add(x));},remove(...items){items.forEach(x=>classes.delete(x));},contains(x){return classes.has(x);}},
   append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
-  setAttribute(){},focus(){},scrollIntoView(){}};
+  setAttribute(){},querySelectorAll(){return [];},focus(){},scrollIntoView(){}};
  nodes.push(node);if(parent)parent.append(node);return node;
 }
 function link(text,href,parent){const node=element('a',text,parent);node.href=href;return node;}
@@ -178,12 +178,20 @@ assert.ok(reverse.classList.contains('selected'));
 assert.ok(cell.classList.contains('mirror'));
 cell.onclick();
 assert.ok(cell.classList.contains('chosen'));
-assert.deepEqual(nodes.filter(n=>n.tag==='a').map(n=>n.href),['/artifacts/A/sgfs/game.sgf','/artifacts/A/sgfs/game.nn.html']);
+assert.deepEqual(nodes.filter(n=>n.tag==='a').map(n=>n.href),['/?sgf=%2Fartifacts%2FA%2Fsgfs%2Fgame.sgf','/artifacts/A/sgfs/game.nn.html']);
 assert.ok(nodes.some(n=>n.textContent==='random vs cg1-r0001'));
 assert.equal(nodes.find(n=>n.tag==='a').target,'_blank');
 assert.ok(nodes.some(n=>n.textContent==='cg12-r0060'&&n.className==='matchup-player-black'));
 assert.ok(nodes.some(n=>n.textContent==='cg14-r0035'&&n.className==='matchup-player-white'));
-assert.ok(nodes.find(n=>n.tag==='a').children.includes(' W+3'));
+assert.ok(nodes.some(n=>n.className==='matchup-result'&&n.textContent==='W+3'));
+let opened=null;
+class TrainingGames {
+ constructor(panel){this.list={};assert.equal(panel.className,'mutual-games-replay');}
+ selectGame(index,game){opened=game;}
+}
+let prevented=false;
+nodes.find(n=>n.tag==='a').onclick({preventDefault(){prevented=true;}});
+assert.ok(prevented);assert.equal(opened.result,'W+3');
 """
         self.run_js(script)
 
@@ -235,7 +243,7 @@ assert.equal(ratingSelection(),null);
     def test_network_opponent_table(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("ratingSelection", "saveRatingSelection").split("\nasync function renderNetworkOpponents", 1)[0]
-        script += self.functions("championMatchup", "championWinColor", "matchupGameLink", "renderNetworkOpponentTable")
+        script += self.functions("championMatchup", "championWinColor", "matchupGameList", "matchupGameLink", "renderNetworkOpponentTable")
         script += """
 const nodes=[];
 function element(tag,textContent,parent){
@@ -258,7 +266,7 @@ assert.equal(nodes.some(n=>n.tag==='button'),false);
 const rate=nodes.find(n=>n.tag==='td'&&n.textContent.startsWith('75.0%'));
 assert.equal(rate.tabIndex,0);
 rate.onclick();
-assert.equal(nodes.find(n=>n.tag==='a').href,'/artifacts/A/game.sgf');
+assert.equal(nodes.find(n=>n.tag==='a').href,'/?sgf=%2Fartifacts%2FA%2Fgame.sgf');
 assert.ok(nodes.some(n=>n.textContent==='a vs b'));
 let prevented=false;
 rate.onkeydown({key:'Enter',preventDefault(){prevented=true;}});
@@ -267,7 +275,7 @@ const before=nodes.length;
 renderNetworkOpponentTable({size:15,names:['a','b'],wins:[['','1'],['0','']],
  games:{'0:1':[{name:'restored-game',sgf:'restored.sgf',path:'restored.sgf'}]}},
  'a',panel,{opponent:'b',board:'15'},true);
-assert.ok(nodes.slice(before).some(n=>n.tag==='a'&&n.href==='/artifacts/restored.sgf'));
+assert.ok(nodes.slice(before).some(n=>n.tag==='a'&&n.href==='/?sgf=%2Fartifacts%2Frestored.sgf'));
 """
         self.run_js(script)
 

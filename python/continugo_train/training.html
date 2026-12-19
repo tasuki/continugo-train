@@ -111,6 +111,19 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 @media(max-width:850px) { .grid { grid-template-columns:1fr } header,main { padding:20px } .chart { height:320px } #status { margin-left:0 } }
 @media(orientation:portrait) { header { padding:15px max(12px,calc((100vw - 1500px)/4)) } main { padding:12px } }
 @media(orientation:portrait) and (max-width:850px) { header,main { padding:10px } }
+.mutual-games-split { display:grid; grid-template-columns:minmax(240px,1fr) minmax(0,1.4fr); gap:24px; align-items:start }
+.mutual-games-split > ol { margin:0; padding:0; list-style:none; max-height:80vh; overflow:auto }
+.mutual-games-split > ol > li { white-space:nowrap; font-size:12px; margin:5px 0; padding:9px 10px; background:var(--card); border:1px solid var(--line); border-radius:7px; font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace }
+.mutual-games-split > ol > li:has([aria-current]) { border-color:var(--accent) }
+.matchup-game-link { display:block; color:var(--text); text-decoration:none; min-height:22px; line-height:22px }
+.matchup-game-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+.matchup-result { float:right; margin-left:1ch; font-variant-numeric:tabular-nums }
+.matchup-game-link + a,.matchup-game-link + span { display:block; margin-top:3px; font-size:11px; color:var(--muted) }
+.mutual-games-replay { position:sticky; top:12px; min-width:0 }
+@media(orientation:landscape) {
+  .mutual-games-split { grid-template-columns:clamp(240px,28vw,340px) minmax(0,1fr); gap:16px }
+}
+@media(orientation:portrait) { .mutual-games-split { grid-template-columns:1fr } .mutual-games-replay { position:static } .mutual-games-split > ol { max-height:280px } }
 </style>
 </head>
 <body>
@@ -762,16 +775,33 @@ async function matchupGames(data,r,c) {
   const a=board?.names.indexOf(data.names[r]),b=board?.names.indexOf(data.names[c]);
   return data.games[key]=a>=0&&b>=0?(board.games[`${Math.min(a,b)}:${Math.max(a,b)}`]||[]):[];
 }
-function matchupGameLink(game,item) {
-  const a=link('', '/artifacts/'+game.sgf,item);
+function matchupGameList(parent) {
+  const split=element('div',null,parent);split.className='mutual-games-split';
+  const list=element('ol',null,split);
+  list.replayPanel=element('div',null,split);list.replayPanel.className='mutual-games-replay';
+  return list;
+}
+function matchupGameLink(game,item,list) {
+  const a=link('', '/?sgf='+encodeURIComponent('/artifacts/'+decodeURIComponent(game.sgf)),item);
   a.target='_blank';a.rel='noopener';a.className='matchup-game-link';
   if(game.black&&game.white){
     element('span',game.black,a).className='matchup-player-black';
     a.append(' vs ');
     element('span',game.white,a).className='matchup-player-white';
-    a.append(' '+(game.result||'unfinished'));
+    element('span',game.result||'unfinished',a).className='matchup-result';
     a.setAttribute('aria-label',`${game.black} (Black) vs ${game.white} (White) ${game.result||'unfinished'}`);
   }else a.textContent=game.name;
+  a.onclick=event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    for(const node of list.querySelectorAll('.matchup-game-link'))node.removeAttribute('aria-current');
+    a.setAttribute('aria-current','true');
+    if(!list.replay){
+      list.replay=new TrainingGames(list.replayPanel);
+      list.replay.list.hidden=true;
+    }
+    list.replay.selectGame(null,game);
+  };
   return a;
 }
 function renderNetworkOpponentTable(data,network,panel,selection=null,restore=false) {
@@ -801,13 +831,12 @@ function renderNetworkOpponentTable(data,network,panel,selection=null,restore=fa
       games.replaceChildren();
       const heading=element('h2',`${network} vs ${opponent}`,games);heading.tabIndex=-1;
       element('p',`${records.length} recorded games (both colours, including draws and unfinished games).`,games);
-      const list=element('ol',null,games);
+      const list=matchupGameList(games);
       for(const game of records){
         const item=element('li',null,list);
         const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
-        matchupGameLink(game,item);item.append(' · ');
+        matchupGameLink(game,item,list);
         if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
-        element('code',game.path,item).className='game-path';
       }
       if(!restoring){heading.focus({preventScroll:true});games.scrollIntoView({behavior:'smooth',block:'start'});}
     };
@@ -876,7 +905,7 @@ function renderChampionWinTable(data,catalog,panel) {
     for(const {name,i} of visible){const th=element('th',shortName(name),header);th.scope='col';th.title=name;columnHeaders.set(i,th);if(boundaries.has(i))th.className='lineage-column';}
     const body=element('tbody',null,table),games=element('section',null,panel);
     const heading=element('h2','Click a matchup to list its games',games);heading.tabIndex=-1;
-    const count=element('p',null,games),list=element('ol',null,games);
+    const count=element('p',null,games),list=matchupGameList(games);
     const cells=new Map(),focusHighlights=new Map(),hint=detail.textContent;
     let gameRequest=0;
     const clearHighlight=()=>{
@@ -921,9 +950,8 @@ function renderChampionWinTable(data,catalog,panel) {
           for(const game of records){
             const item=element('li',null,list);
             const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
-            matchupGameLink(game,item);item.append(' · ');
+            matchupGameLink(game,item,list);
             if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
-            element('code',game.path,item).className='game-path';
           }
           heading.focus({preventScroll:true});games.scrollIntoView({behavior:'smooth',block:'start'});
         };

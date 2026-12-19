@@ -31,6 +31,19 @@ class TrainingGamesTests(unittest.TestCase):
     def save(self):
         torch.save(self.state, self.loop / 'loop.pt')
 
+    def test_mutual_game_replay(self):
+        path = self.root / 'artifacts/lineage/mutual.sgf'
+        path.write_text('(;FF[9071]GM[9071]SZ[9]KM[7.5]RE[W+3];B[])')
+        result = training_games.rated_game(self.root, 'artifacts/lineage/mutual.sgf')
+        self.assertEqual(result['moves'], 1)
+        self.assertEqual(result['board_size'], 9)
+        self.assertEqual(result['komi'], 7.5)
+        self.assertEqual(result['sgf'], path.read_text())
+        with self.assertRaises(ValueError):
+            training_games.rated_game(self.root, '../outside.sgf')
+        with self.assertRaises(ValueError):
+            training_games.rated_game(self.root, 'runs/run1/loop/iteration-0001/game.sgf')
+
     def test_iterations_games_and_replay(self):
         def browse(**kw):
             return training_games.browse(self.root, 'lineage', 'cg1', **kw)

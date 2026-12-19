@@ -9,7 +9,7 @@ import threading
 from contextlib import ExitStack
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from .evaluation import EvaluationConfig
 from .runtime import inference_environment
@@ -59,6 +59,31 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/training")
             self.end_headers()
+        elif route == "/" and "sgf" in parse_qs(urlsplit(self.path).query):
+            source = parse_qs(urlsplit(self.path).query)["sgf"][0]
+            root = (Path(self.directory) / "artifacts").resolve()
+            path = (Path(self.directory) / source.lstrip("/")).resolve()
+            if not path.is_relative_to(root) or path.suffix.lower() != ".sgf":
+                self.send_error(400, "Invalid game path")
+                return
+            try:
+                sgf = path.read_text()
+            except OSError:
+                self.send_error(404, "Game not found")
+                return
+            self.send_response(302)
+            self.send_header("Location", "/?record=" + quote(sgf, safe="") + "#move=0")
+            self.end_headers()
+        elif route == "/api/rated-game":
+            from .training_games import rated_game
+
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                self.respond(rated_game(Path(self.directory), query.get("path", [""])[0]))
+            except OSError:
+                self.respond({"error": "Game not found"}, 404)
+            except (ValueError, KeyError, IndexError):
+                self.respond({"error": "Invalid game"}, 400)
         elif route == "/api/training":
             from .training_data import manifest
 
