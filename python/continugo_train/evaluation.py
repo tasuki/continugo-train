@@ -9,8 +9,6 @@ from .selfplay import SelfplayConfig
 
 @dataclass(frozen=True)
 class EvaluationConfig(LoopConfig):
-    # Evaluation retains its own noise-free search profile.
-    independent_exploration: float = 0.5
     arena_binary: str = str(ROOT / "target/release/arena")
     rating_binary: str = str(ROOT / "target/release/rating")
     reference_games: int = 10

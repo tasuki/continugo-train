@@ -96,7 +96,7 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 | Independent placement exploration fraction, cheap / expensive self-play | 0.10 / 0.25 |
 | Cheap self-play, rated and all other play top / exploratory coarse cells | 32 / 0 |
 | Self-play top / exploratory coarse cells, expensive | 32 / 16 |
-| Evaluation independent placement exploration fraction | 0.5 |
+| Evaluation, human play and diagnostic independent placement exploration fraction | 0.10 |
 | Expensive self-play root Dirichlet total concentration | 11; per finite coarse cell `alpha = total / K` |
 | Root Dirichlet mixing weight | 0.25 |
 | Outcome utility factor `win_loss_utility_factor` | 1.0 |
@@ -122,8 +122,8 @@ These are choices, with the following formulas and constraints:
   between 0 and 1; at most one placement child is added per simulation.
 - Neural PUCT selection: `Q + cpuct * sqrt(N) * prior / (1 + child_visits)`.
   Placement proposals use `q = epsilon*uniform + (1-epsilon)*policy`, with
-  `epsilon=0.10` for cheap self-play, `0.25` for expensive self-play, and `0.5`
-  for evaluation, with importance weights `policy/q`. Their stratum retains the
+  `epsilon=0.10` for cheap self-play, evaluation, human play and diagnostics, and
+  `0.25` for expensive self-play, with importance weights `policy/q`. Their stratum retains the
   full placement probability; pass retains its own mass. `epsilon` must be in `(0,1]`.
 - Coarse root noise applies only to expensive, policy-training neural self-play
   moves while randomized policy-search budgets are enabled. Cheap moves,

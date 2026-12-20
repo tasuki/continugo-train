@@ -5,7 +5,7 @@ from unittest.mock import patch
 from continugo_train import runtime
 from continugo_train.evaluation import EvaluationConfig
 from continugo_train.loop import LoopConfig
-from continugo_train.selfplay import SelfplayConfig
+from continugo_train.selfplay import SelfplayConfig, diagnostic_settings
 
 
 class SelfplayConfigTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class SelfplayConfigTests(unittest.TestCase):
                 for name, value in settings.items():
                     self.assertEqual(argv[argv.index("--" + name.replace("_", "-")) + 1], str(value))
                 self.assertEqual(config.widening, SelfplayConfig.widening)
-                self.assertEqual(config.independent_exploration, 0.1 if command == "selfplay" else 0.5)
+                self.assertEqual(config.independent_exploration, 0.1)
 
     def test_search_tiers_and_evaluation_are_separate(self):
         config = SelfplayConfig()
@@ -45,7 +45,8 @@ class SelfplayConfigTests(unittest.TestCase):
                           policy["chosen_move_temperature"]), (0.25, 0.75, 0.15))
         self.assertEqual(policy["chosen_move_temperature_halflife"], 19.0)
         evaluation = EvaluationConfig().arena_settings()
-        self.assertEqual(evaluation["independent_exploration"], 0.5)
+        self.assertEqual(evaluation["independent_exploration"], 0.1)
+        self.assertEqual(diagnostic_settings()["independent_exploration"], 0.1)
         self.assertNotIn("top_cells", evaluation)
         self.assertNotIn("exploration_cells", evaluation)
         self.assertFalse(any(k.startswith("policy_") for k in evaluation))

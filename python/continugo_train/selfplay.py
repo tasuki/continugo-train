@@ -95,7 +95,7 @@ class SelfplayConfig:
 
 
 def diagnostic_settings():
-    config = SelfplayConfig(independent_exploration=0.5)
+    config = SelfplayConfig()
     return {k: v for k, v in config.evaluation_search().items() if k != "simulations"} | {
         "threads": config.inference_threads,
         "feature_threads": config.feature_threads,

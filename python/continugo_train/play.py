@@ -201,7 +201,7 @@ def main(argv=None):
                 "--ort-library",
                 str(library),
             ]
-            config = SelfplayConfig(simulations=args.simulations, independent_exploration=0.5)
+            config = SelfplayConfig(simulations=args.simulations)
             command += arguments(
                 config.evaluation_search()
                 | {
