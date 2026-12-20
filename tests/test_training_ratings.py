@@ -225,6 +225,46 @@ assert.ok(prevented);assert.equal(opened.result,'W+3');
 """
         self.run_js(script)
 
+    def test_rated_replay_survives_panel_rebuild_and_row_clicks(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("matchupGameList", "matchupGameLink")
+        script += """
+function element(tag,textContent,parent){
+ const node={tag,textContent,children:[],hidden:false,
+  append(child){child.remove();this.children.push(child);child.parent=this;},
+  remove(){if(this.parent)this.parent.children=this.parent.children.filter(c=>c!==this);this.parent=null;},
+  replaceChildren(...children){for(const c of [...this.children])c.remove();for(const c of children)this.append(c);},
+  setAttribute(){},removeAttribute(){},querySelectorAll(){return [];},scrollIntoView(){}};
+ if(parent)parent.append(node);return node;
+}
+function link(text,href,parent){return element('a',text,parent);}
+const host=element('section'),$=id=>{assert.equal(id,'rated-replay-panel');return host;};
+let loads=0,destroyed=0;
+class TrainingGames {
+ constructor(){this.list={};this.serial=0;this.ply=0;this.viewer={destroy(){destroyed++;}};}
+ selectGame(){loads++;this.ply=0;}
+}
+const panel=element('section'),list=matchupGameList(panel);
+const item=element('li',null,list),game={sgf:'game.sgf',path:'game.sgf',name:'game'};
+const anchor=matchupGameLink(game,item,list);
+const rowEvent={target:{closest(){return null;}},preventDefault(){}};
+item.onclick(rowEvent);
+assert.equal(loads,1);assert.equal(host.hidden,false);assert.equal(host.children[0],list.split);
+const replay=list.replay;replay.ply=37;
+// The periodic render rebuilds the source panel, not the promoted replay.
+panel.replaceChildren();matchupGameList(panel);
+assert.equal(host.activeList.replay,replay);assert.equal(replay.ply,37);assert.equal(loads,1);
+// Report text and the already-handled SGF anchor must not trigger a row load.
+item.onclick({target:{closest(){return {};}}});
+item.onclick({target:{closest(){return anchor;}}});
+assert.equal(loads,1);
+// Closing hides both list and viewer, cancels pending loads and destroys the viewer.
+list.children[0].children[0].onclick();
+assert.equal(host.hidden,true);assert.equal(host.children.length,0);
+assert.equal(destroyed,1);assert.equal(replay.serial,1);
+"""
+        self.run_js(script)
+
     def test_matchup_games_loaded_on_demand(self):
         script = "import assert from 'node:assert/strict';\nasync "
         script += self.functions("matchupGames")

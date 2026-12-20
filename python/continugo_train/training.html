@@ -118,7 +118,23 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .matchup-game-link { display:block; color:var(--text); text-decoration:none; min-height:22px; line-height:22px }
 .matchup-game-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
 .matchup-result { float:right; margin-left:1ch; font-variant-numeric:tabular-nums }
-.matchup-game-link + a,.matchup-game-link + span { display:block; margin-top:3px; font-size:11px; color:var(--muted) }
+.matchup-game-link + a,.matchup-game-link + span { display:inline-block; margin-top:3px; font-size:11px; color:var(--muted) }
+.mutual-games-split > ol > li { cursor:pointer }
+.mutual-games-back { width:100%; justify-content:flex-start; border:0; background:none; padding:0; height:auto }
+#rated-replay-panel { background:var(--bg) }
+#rated-replay-panel .mutual-games-replay { top:0 }
+@media(orientation:landscape) {
+  body:has(#rated-replay-panel:not([hidden])) { overflow:hidden }
+  #rated-replay-panel { position:fixed; inset:0; z-index:90; padding:8px; overflow:auto }
+  #rated-replay-panel .mutual-games-split { grid-template-columns:clamp(280px,28vw,380px) minmax(0,1fr); gap:12px }
+  #rated-replay-panel .mutual-games-split > ol { max-height:calc(100dvh - 16px) }
+  #rated-replay-panel .games-replay { display:grid; grid-template-columns:minmax(0,1fr) 100px; gap:8px }
+  #rated-replay-panel .games-replay > p { grid-column:1 / -1 }
+  #rated-replay-panel .games-position { min-width:0; gap:8px }
+  #rated-replay-panel .games-board { width:min(calc(100% - 96px),calc(100dvh - 60px)) }
+  #rated-replay-panel .games-controls { grid-column:2; grid-row:2 }
+}
+@media(orientation:portrait) { #rated-replay-panel { margin-top:16px } }
 .mutual-games-replay { position:sticky; top:12px; min-width:0 }
 @media(orientation:landscape) {
   .mutual-games-split { grid-template-columns:clamp(240px,28vw,340px) minmax(0,1fr); gap:16px }
@@ -159,6 +175,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 <div id="policy-value-panel" hidden></div>
 <div id="games-panel" hidden></div>
 <div class="downloads" id="downloads"></div>
+<!-- Kept outside refreshable matchup panels so the viewer and move survive refresh. -->
+<section id="rated-replay-panel" hidden aria-label="Rated game replay"></section>
 </main>
 <div id="hover-tooltip" class="hover-tooltip" role="tooltip" hidden></div>
 <script>
@@ -779,6 +797,15 @@ function matchupGameList(parent) {
   const split=element('div',null,parent);split.className='mutual-games-split';
   const list=element('ol',null,split);
   list.replayPanel=element('div',null,split);list.replayPanel.className='mutual-games-replay';
+  const back=element('button','..',element('li',null,list));back.className='mutual-games-back';
+  back.setAttribute('aria-label','Close rated games');
+  back.onclick=()=>{
+    if(list.replay){list.replay.serial++;list.replay.viewer?.destroy();}
+    split.remove();
+    const host=$('rated-replay-panel');
+    if(host.activeList===list){host.activeList=null;host.hidden=true;}
+  };
+  list.split=split;
   return list;
 }
 function matchupGameLink(game,item,list) {
@@ -800,7 +827,21 @@ function matchupGameLink(game,item,list) {
       list.replay=new TrainingGames(list.replayPanel);
       list.replay.list.hidden=true;
     }
+    // Move the existing list/viewer, never reconstruct it during dashboard refresh.
+    const host=$('rated-replay-panel');
+    if(host.activeList!==list){
+      const previous=host.activeList?.replay;
+      if(previous){previous.serial++;previous.viewer?.destroy();}
+      host.replaceChildren(list.split);host.activeList=list;
+    }
+    host.hidden=false;
     list.replay.selectGame(null,game);
+    host.scrollIntoView({block:'start'});
+  };
+  item.onclick=event=>{
+    // Only the report text itself navigates away; row padding loads inline.
+    if(event.target.closest('a'))return;
+    a.onclick(event);
   };
   return a;
 }
