@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from continugo_train import play
 from continugo_train.play import Handler
@@ -38,6 +39,49 @@ class PlayTests(unittest.TestCase):
             inference.assert_not_called()
             self.assertTrue(server.dashboard_only)
             self.assertIsNone(server.worker)
+
+    def test_training_game_viewer_redirect(self):
+        handler = Handler.__new__(Handler)
+        handler.directory = "/tmp"
+        handler.path = "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&viewer=1"
+        with (
+            patch("continugo_train.training_games.browse", return_value={"sgf": "(;SZ[9];B[])"}) as browse,
+            patch.object(handler, "send_response") as status,
+            patch.object(handler, "send_header") as header,
+            patch.object(handler, "end_headers"),
+        ):
+            handler.do_GET()
+            status.assert_called_once_with(302)
+            location = header.call_args.args[1]
+            source = parse_qs(urlsplit(location).query)["sgf"][0]
+            self.assertEqual(source, "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&format=sgf")
+            self.assertNotIn("record=", location)
+            browse.assert_called_once_with(Path("/tmp"), "lineage", "cg1", "2", "3")
+
+    def test_dashboard_serves_viewer_for_sgf_urls(self):
+        handler = Handler.__new__(Handler)
+        handler.path = "/?sgf=%2Fartifacts%2Fgame.sgf"
+        handler.server = SimpleNamespace(dashboard_only=True)
+        with patch("http.server.SimpleHTTPRequestHandler.do_GET") as serve:
+            handler.do_GET()
+            serve.assert_called_once_with()
+
+    def test_training_game_sgf_response(self):
+        handler = Handler.__new__(Handler)
+        handler.directory = "/tmp"
+        handler.path = "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&format=sgf"
+        handler.wfile = io.BytesIO()
+        sgf = "(;SZ[9]C[" + "x" * 100000 + "])"
+        with (
+            patch("continugo_train.training_games.browse", return_value={"sgf": sgf}),
+            patch.object(handler, "send_response") as status,
+            patch.object(handler, "send_header") as header,
+            patch.object(handler, "end_headers"),
+        ):
+            handler.do_GET()
+            status.assert_called_once_with(200)
+            self.assertEqual(handler.wfile.getvalue(), sgf.encode())
+            self.assertFalse(any(call.args[0] == "Location" for call in header.call_args_list))
 
     def test_training_routes_without_worker(self):
         with tempfile.TemporaryDirectory() as directory:

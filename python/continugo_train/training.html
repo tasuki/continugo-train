@@ -38,8 +38,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 @media(max-width:750px) { .policy-sheet { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 #games-panel { display:grid; grid-template-columns:280px minmax(0,1fr); gap:24px }
 .games-list { display:flex; flex-direction:column; gap:5px; max-height:calc(100dvh - 110px); overflow:auto }
-.games-list button { height:auto; min-height:40px; flex-shrink:0; justify-content:flex-start; text-align:left; font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace }
-.games-list button[aria-current] { border-color:var(--accent); color:var(--accent) }
+.games-list button,.games-list a { height:auto; min-height:40px; flex-shrink:0; justify-content:flex-start; text-align:left; font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace }
+.games-list button[aria-current],.games-list a[aria-current] { border-color:var(--accent); color:var(--accent) }
 .games-list button:disabled { opacity:.4; cursor:default }
 .games-replay { min-width:0 }
 .games-list .games-iteration-row { display:grid; grid-template-columns:5ch 5ch auto; justify-content:space-between; gap:1ch; font-variant-numeric:tabular-nums }

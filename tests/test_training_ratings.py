@@ -63,6 +63,36 @@ for(const [arrow,delta] of [['ArrowRight',1],['ArrowLeft',-1]]){
 }
 """)
 
+    def test_training_game_rows_are_viewer_links(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += (Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js").read_text()
+        script += """
+const document={createElement(tag){return {tag,children:[],dataset:{},style:{setProperty(){}},
+ classList:{add(){}},setAttribute(){},append(...nodes){this.children.push(...nodes);}};}};
+const browser=Object.create(TrainingGames.prototype);
+browser.panel={classList:{remove(){}}};browser.message={};browser.serial=0;
+browser.list={children:[],replaceChildren(){this.children=[];},append(node){this.children.push(node);}};
+browser.lineage='A';browser.family='cg1';browser.iteration=2;
+browser.request=async()=>({games:[{game:3,available:true,moves:5},{game:4,available:false,moves:8}]});
+let selected=null;browser.selectGame=index=>{selected=index;};
+await browser.showList();
+const link=browser.list.children[1];assert.equal(link.tag,'a');assert.equal(link.target,'_blank');
+const viewerUrl=new URL(link.href,'http://localhost');
+assert.equal(viewerUrl.pathname,'/');assert.equal(viewerUrl.hash,'#move=0');
+const url=new URL(viewerUrl.searchParams.get('sgf'),'http://localhost');
+assert.equal(url.searchParams.get('format'),'sgf');assert.equal(url.searchParams.get('game'),'3');
+assert.equal(url.searchParams.get('iteration'),'2');assert.equal(url.searchParams.get('lineage'),'A');
+assert.equal(url.searchParams.get('family'),'cg1');
+for(const key of ['ctrlKey','metaKey','shiftKey','altKey']){
+ link.onclick({[key]:true,preventDefault(){assert.fail('native link navigation must work');}});
+ assert.equal(selected,null);
+}
+let prevented=false;link.onclick({preventDefault(){prevented=true;}});
+assert.equal(prevented,true);assert.equal(selected,3);
+assert.equal(browser.list.children[2].tag,'button');assert.equal(browser.list.children[2].disabled,true);
+"""
+        self.run_js(script)
+
     def test_game_deep_links(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0]

@@ -9,7 +9,7 @@ import threading
 from contextlib import ExitStack
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from .evaluation import EvaluationConfig
 from .runtime import inference_environment
@@ -55,24 +55,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         route = urlsplit(self.path).path
-        if route == "/" and getattr(self.server, "dashboard_only", False):
+        query = parse_qs(urlsplit(self.path).query)
+        if route == "/" and getattr(self.server, "dashboard_only", False) and not ({"sgf", "record"} & query.keys()):
             self.send_response(302)
             self.send_header("Location", "/training")
-            self.end_headers()
-        elif route == "/" and "sgf" in parse_qs(urlsplit(self.path).query):
-            source = parse_qs(urlsplit(self.path).query)["sgf"][0]
-            root = (Path(self.directory) / "artifacts").resolve()
-            path = (Path(self.directory) / source.lstrip("/")).resolve()
-            if not path.is_relative_to(root) or path.suffix.lower() != ".sgf":
-                self.send_error(400, "Invalid game path")
-                return
-            try:
-                sgf = path.read_text()
-            except OSError:
-                self.send_error(404, "Game not found")
-                return
-            self.send_response(302)
-            self.send_header("Location", "/?record=" + quote(sgf, safe="") + "#move=0")
             self.end_headers()
         elif route == "/api/rated-game":
             from .training_games import rated_game
@@ -93,11 +79,27 @@ class Handler(SimpleHTTPRequestHandler):
 
             query = parse_qs(urlsplit(self.path).query)
             try:
-                self.respond(browse(
+                result = browse(
                     Path(self.directory), query.get("lineage", [""])[0],
                     query.get("family", [""])[0], query.get("iteration", [None])[0],
                     query.get("game", [None])[0],
-                ))
+                )
+                if query.get("viewer") == ["1"]:
+                    self.send_response(302)
+                    source = "/api/training-games?" + urlencode({
+                        key: values[0] for key, values in query.items() if key != "viewer"
+                    } | {"format": "sgf"})
+                    self.send_header("Location", "/?sgf=" + quote(source, safe="") + "#move=0")
+                    self.end_headers()
+                elif query.get("format") == ["sgf"]:
+                    body = result["sgf"].encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-go-sgf; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.respond(result)
             except FileNotFoundError as error:
                 self.respond({"error": str(error)}, 404)
             except (ValueError, KeyError) as error:
@@ -181,7 +183,8 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=9072)
     args = parser.parse_args(argv)
     with ExitStack() as stack:
-        worker = frontend = None
+        worker = None
+        frontend = ROOT.parent / "continugo/frontend/public"
         if args.model:
             library, environment = inference_environment(args.device)
             subprocess.run(

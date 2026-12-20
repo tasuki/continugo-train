@@ -3,7 +3,7 @@
 class TrainingGames {
   constructor(panel) {
     this.panel=panel;this.iteration=null;this.game=null;this.viewer=null;this.serial=0;
-    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><output>—</output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div><div class="games-controls" hidden><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><span class="games-move"></span><button class="games-copy">Copy SGF</button><span class="games-copy-status" role="status"></span></div></div></section>';
+    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><output>—</output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div><div class="games-controls" hidden><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><span class="games-move"></span><button class="games-copy" aria-label="Copy SGF">SGF</button><span class="games-copy-status" role="status"></span></div></div></section>';
     this.list=panel.querySelector('.games-list');this.message=panel.querySelector('.games-message');
     this.board=panel.querySelector('.games-board');this.controls=panel.querySelector('.games-controls');
     this.slider=this.controls.querySelector('input');
@@ -89,7 +89,19 @@ class TrainingGames {
           return match?Number(match[1]):0;
         }));
         for(const row of result.games){
-          const button=this.button('',()=>this.selectGame(row.game),!row.available,this.game===`${this.iteration}/${row.game}`);
+          let button;
+          if(row.available){
+            button=document.createElement('a');button.className='choice';
+            const source='/api/training-games?'+new URLSearchParams({lineage:this.lineage,family:this.family,iteration:this.iteration,game:row.game,format:'sgf'});
+            button.href='/?sgf='+encodeURIComponent(source)+'#move=0';
+            button.target='_blank';button.rel='noopener';
+            button.onclick=event=>{
+              if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+              event.preventDefault();this.selectGame(row.game);
+            };
+            if(this.game===`${this.iteration}/${row.game}`)button.setAttribute('aria-current','true');
+            this.list.append(button);
+          }else button=this.button('',()=>{},true);
           button.classList.add('games-row');button.dataset.game=row.game;
           if(Number.isFinite(row.moves)){
             const contrast=maxMoves===minMoves?1:(row.moves-minMoves)/(maxMoves-minMoves);
@@ -146,7 +158,7 @@ class TrainingGames {
       this.message.textContent=(artifact?`${artifact.black} vs ${artifact.white} · ${artifact.result||'unfinished'}`:`r${iteration}g${index}`)+` · ${result.board_size}×${result.board_size}`;
       this.move(0);
       if(artifact)this.panel.focus({preventScroll:true});
-      for(const button of this.list.querySelectorAll('button'))button.removeAttribute('aria-current');
+      for(const button of this.list.querySelectorAll('button,a'))button.removeAttribute('aria-current');
       this.list.querySelector(`[data-game="${index}"]`)?.setAttribute('aria-current','true');
     } catch(error){if(serial===this.serial)this.message.textContent=error.message;}
   }
