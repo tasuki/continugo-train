@@ -155,7 +155,7 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 <nav id="tabs" class="tabs choices" aria-label="Training data"></nav>
 <section id="lineage-prompt" class="card" hidden><h2>Choose a lineage</h2><p id="lineage-prompt-text"></p></section>
 <div id="ratings-panel" class="grid">
-<section class="card wide" id="champions-card"><h2>Lineage champions</h2><p class="note">Current champions across independent board-specific fits. ± is the reported rating deviation, not a confidence interval; — means not rated.</p><div class="scroll"><table><thead id="champions-head"></thead><tbody id="champions"></tbody></table></div></section>
+<section class="card wide" id="champions-card"><h2>Lineage champions</h2><p class="note">Current champions across independent board-specific fits. All rating ± values show two standard deviations (±2σ), not calibrated confidence intervals; — means not rated.</p><div class="scroll"><table><thead id="champions-head"></thead><tbody id="champions"></tbody></table></div></section>
 </div>
 <section id="network-opponents-panel" class="card" hidden></section>
 <section id="champion-wins-panel" class="card" style="margin-top:20px" hidden></section>
@@ -266,7 +266,7 @@ function ratingColumns(tables,catalog,selected,family) {
       column.names.add(r.network==='random'?'Random · 0 training games':r.network);
       if(!column.networks.some(n=>n.network===r.network&&n.lineage===r.lineage))column.networks.push({network:r.network,lineage:r.lineage});
       column.sections.push({title:`${Number(size)}×${Number(size)} · ${r.network}${!selected&&r.lineage?' · '+r.lineage:''}`,rows:[
-        ['Rating ± deviation',`${hoverNumber(r.rating)} ± ${hoverNumber(r.deviation)}`],['Rated games',hoverNumber(r.games)],
+        ['Rating ±2σ',`${hoverNumber(r.rating)} ± ${hoverNumber(2*Number(r.deviation))}`],['Rated games',hoverNumber(r.games)],
         ['Wins / losses / draws',`${hoverNumber(r.wins)} / ${hoverNumber(r.losses)} / ${hoverNumber(r.draws)}`],['Truncated',hoverNumber(r.truncated)]
       ]});
     }
@@ -738,7 +738,7 @@ function renderChampions(catalog,tables) {
     const row=element('tr',null,$('champions'));
     link(l.id,trainingURL(l.id,'','ratings'),element('td',null,row));element('td',l.champion||'—',row);
     for(const [size,ratings] of tables){
-      const r=ratings.find(r=>r.network===l.champion&&r.lineage===l.id),cell=element('td',r?`${r.rating} ± ${r.deviation}`:'—',row);
+      const r=ratings.find(r=>r.network===l.champion&&r.lineage===l.id),cell=element('td',r?`${r.rating} ± ${2*Number(r.deviation)} (2σ)`:'—',row);
       if(r)cell.title=`${fmt(r.games)} rated games on ${Number(size)} × ${Number(size)}`;
     }
   }

@@ -342,8 +342,8 @@ lineage** axis and the same rating scale (random=100). It reads stored progress,
 never substitutes game counts or `s`, and omits networks with unknown `d`.
 Existing counters are historical baselines; no ancestral reconstruction is required. All evaluated rounds are connected in order; champion
 lineage checkpoints are solid circles in their campaign colour and non-champions are same-sized, grayer dots at 40% opacity. Error bars show **±2 rating standard deviations (±2σ)**, approximately 95.45%
-under a normal approximation, not a calibrated confidence interval. Stored deviations
-and table values remain one standard deviation. Validation and truncated games count
+under a normal approximation, not a calibrated confidence interval. All rating ± displays (graphs, tables, hover details and text summaries) use ±2σ.
+Stored numeric `deviation` fields remain one standard deviation. Validation and truncated games count
 on the x-axis; repeated training-window selection/epochs do not increment `d`. Only models with actual evidence are plotted; skipped rounds do not receive invented
 ratings or dots. Existing results remain plotted, including completed games from
 an abandoned partial batch, with uncertainty reflecting their actual evidence.

@@ -3,10 +3,12 @@ import importlib.util
 import io
 import json
 import shutil
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import test_acceptance as arena_helpers
@@ -23,6 +25,29 @@ def read_csv(path):
 
 
 class NetworkOrderTests(unittest.TestCase):
+    def test_summary_displays_two_sigma_but_keeps_raw_deviation(self):
+        network = "a" * 64
+        tables = ratings.Tables()
+        tables.networks[network] = {**dict.fromkeys(ratings.META, ""), "network_id": network}
+        tables.states[network] = {**dict.fromkeys(ratings.COUNTS, 0), "anchored": True,
+                                  "games": 10, "rating": 500.0, "deviation": 30.0}
+        row = next(r for r in tables.network_rows() if r["network_id"] == network)
+        self.assertEqual(row["rating ±2σ"], "500.0 ± 60.0")
+        self.assertEqual(row["deviation"], 30.0)
+
+    def test_old_display_column_is_still_readable(self):
+        tables = ratings.Tables()
+        rows = list(tables.network_rows())
+        old_columns = [c.replace("rating ±2σ", "rating ± RD") for c in ratings.NETWORK_COLUMNS]
+        old_rows = [{k.replace("rating ±2σ", "rating ± RD"): v for k, v in row.items()}
+                    for row in rows]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            ratings._atomic_csv(path / "networks.csv", old_columns, old_rows)
+            ratings._atomic_csv(path / "matches.csv", ratings.MATCH_COLUMNS, [])
+            loaded = ratings._load(path)
+            self.assertEqual(list(loaded.network_rows())[0]["rating ±2σ"], "100.0 ± 0.0")
+
     def test_evidence_names_are_bounded_safe_and_use_full_sgf_hash(self):
         network = "a" * 64
         tables = ratings.Tables(

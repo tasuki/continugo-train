@@ -51,8 +51,8 @@ assert.ok(columns[0].sections[0].title.startsWith('9×9'));
 assert.ok(columns[0].title.includes('0 training games'));
 assert.deepEqual(columns[1].sections.map(s=>s.title.split(' · ')[0]),['9×9','13×13','19×19']);
 assert.equal(columns[2].sections.length,1); // No fabricated 13/19 rating at d=200.
-assert.equal(columns[1].sections[0].rows[0][1],`${hoverNumber(1000)} ± ${hoverNumber(30)}`);
-assert.deepEqual(columns[1].sections[0].rows.map(r=>r[0]),['Rating ± deviation','Rated games','Wins / losses / draws','Truncated']);
+assert.equal(columns[1].sections[0].rows[0][1],`${hoverNumber(1000)} ± ${hoverNumber(60)}`);
+assert.deepEqual(columns[1].sections[0].rows.map(r=>r[0]),['Rating ±2σ','Rated games','Wins / losses / draws','Truncated']);
 assert.deepEqual(ratingColumns(local,catalog,'A','cg1').map(c=>c.x),[100,200]);
 const global=local.map(([size,rows])=>[size,[...rows,row('cg2-r0001',2000,'B')]]);
 columns=ratingColumns(global,catalog,'','');

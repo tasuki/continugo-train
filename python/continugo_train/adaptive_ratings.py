@@ -169,7 +169,7 @@ def refresh(runner):
     for target, item in state["progress"].items():
         runner.log(
             f"PROGRESS {state['models'][target]['network_name']}: "
-            f"{item['rating']:.1f} +/- {item['deviation']:.1f}; "
+            f"{item['rating']:.1f} +/- {2 * item['deviation']:.1f} (2σ); "
             f"{item['paired_seeds']} color pairs; {item['opponents']} covered opponents; "
             f"{'target met' if item['done'] else 'more evidence needed'}"
         )

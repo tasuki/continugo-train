@@ -48,9 +48,9 @@ META = [
     "bundle",
 ]
 COUNTS = ["games", "wins", "draws", "losses", "truncated"]
-NETWORK_COLUMNS = META + ["status", "rating", "deviation", "rating ± RD"] + COUNTS
+NETWORK_COLUMNS = META + ["status", "rating", "deviation", "rating ±2σ"] + COUNTS
 LEGACY_NETWORK_COLUMNS = [column for column in NETWORK_COLUMNS if column != "registered_at"]
-POOLED_NETWORK_COLUMNS = META + ["pool", "status", "rating", "deviation", "rating ± RD"] + COUNTS
+POOLED_NETWORK_COLUMNS = META + ["pool", "status", "rating", "deviation", "rating ±2σ"] + COUNTS
 UTILITY_FIELDS = (
     "win_loss_utility_factor", "static_score_utility_factor", "dynamic_score_utility_factor",
     "dynamic_score_center_zero_weight", "dynamic_score_center_scale",
@@ -286,7 +286,7 @@ class Tables:
                 "status": "fixed" if fixed else "rated" if rated else "unrated",
                 "rating": rating,
                 "deviation": deviation,
-                "rating ± RD": f"{rating:.1f} ± {deviation:.1f}" if rated else "unrated",
+                "rating ±2σ": f"{rating:.1f} ± {2 * deviation:.1f}" if rated else "unrated",
                 **{k: state[k] if state else 0 for k in COUNTS},
             }
 
@@ -427,6 +427,10 @@ def _load(directory):
             LEGACY_NETWORK_COLUMNS,
             POOLED_NETWORK_COLUMNS,
             [c for c in POOLED_NETWORK_COLUMNS if c != "registered_at"],
+            *[[c.replace("rating ±2σ", "rating ± RD") for c in columns] for columns in (
+                NETWORK_COLUMNS, LEGACY_NETWORK_COLUMNS, POOLED_NETWORK_COLUMNS,
+                [c for c in POOLED_NETWORK_COLUMNS if c != "registered_at"],
+            )],
         ],
     )
     for row in rows:
