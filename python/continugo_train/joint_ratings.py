@@ -19,6 +19,14 @@ RATING_TOLERANCE = 1.0
 
 
 def fit(records):
+    return fit_with_covariance(records)[0]
+
+
+def fit_with_covariance(records):
+    """Return states, player order and joint covariance in rating-point units.
+
+    The fixed random reference is omitted from the covariance matrix.
+    """
     names = sorted({record[color] for record in records for color in ("black", "white")})
     players = [name for name in names if name != REFERENCE_ID]
     index = {name: i for i, name in enumerate(players)}
@@ -60,7 +68,7 @@ def fit(records):
         neighbors[black].add(white)
         neighbors[white].add(black)
     if not players:
-        return states
+        return states, players, np.zeros((0, 0))
     design = np.zeros((len(pairs), len(players)))
     totals, scores = [], []
     for row, ((black, white), count) in enumerate(sorted(pairs.items())):
@@ -129,7 +137,8 @@ def fit(records):
     else:
         raise RuntimeError("joint ratings did not converge")
     _, hessian = derivatives(x)
-    deviations = np.sqrt(np.diag(np.linalg.inv(hessian))) / scale
+    inverse = np.linalg.inv(hessian)
+    deviations = np.sqrt(np.diag(inverse)) / scale
     for name, i in index.items():
         states[name].update(rating=100 + float(x[i]) / scale, deviation=float(deviations[i]))
-    return states
+    return states, players, inverse / scale**2

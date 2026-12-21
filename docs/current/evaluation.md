@@ -250,6 +250,34 @@ komi-specific strengths or colour effects. Colour-swapped pairs balance playing
 colour; they do not eliminate possible komi-dependent model strength. No promotion
 or champion history is changed by these games or by the joint fit.
 
+## Adaptive champion precision
+
+`champion_calibration` improves the absolute 9×9 ratings of a lineage's promoted
+neural champions without making promotion decisions:
+
+```sh
+.venv/bin/python -m continugo_train.champion_calibration \
+  --model-store artifacts/20261122 --games 4000 --batch-games 40
+```
+
+The restart checkpoint is `ratings/champion-precision09-4000.pt`, with a matching
+`.log`. The target champions, evaluator settings/runtime and entire fresh paired-seed
+budget are frozen at initialization. Repeating the command resumes missing games;
+a completed schedule is a no-op. `--prepare-only` validates models and reserves the
+budget without playing. The evaluator lock prevents concurrent lineage evaluations.
+
+Each batch chooses among target champions and direct random to maximize expected
+reduction in the sum of champions' marginal rating variances, using the full joint
+covariance and a local Fisher-information forecast. This accounts for shared
+calibration uncertainty along the ladder. Forecast reductions are not guarantees.
+The fit and plots refresh after each batch; historical evidence and champion
+history remain unchanged. The requested budget is exact (including truncations),
+not an early-stop precision target. The usual pooled-runtime/komi caveat still applies.
+
+For the running 4,000-game campaign, the Python implementation is also snapshotted
+under `ratings/calibration-runtime/`; use that directory's `run.py` to resume the
+same implementation after working-tree changes.
+
 ## Board-specific ratings and tournaments
 
 `networks09.csv` is the 9×9 joint fit at the shared root and in each lineage.
