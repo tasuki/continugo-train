@@ -681,18 +681,18 @@ function renderRatings(size,ratings,catalog,current,families,maximum,last,minimu
       const x=l.progress?.[r.network]?.data_positions;
       // d includes inherited/bootstrap positions; never substitute volume sums.
       if(x==null){missingPositions++;continue;}
-      points.push({r,x});vertical.push(Number(r.rating)-Number(r.deviation),Number(r.rating)+Number(r.deviation));
+      points.push({r,x});vertical.push(Number(r.rating)-2*Number(r.deviation),Number(r.rating)+2*Number(r.deviation));
     }
     points.sort((a,b)=>a.x-b.x||natural(a.r.network,b.r.network));
     if(!points.length)continue;
-    const label=({r,x})=>`${r.network} · ${r.rating} ± ${r.deviation} · ${r.games} games\nd · ${fmt(x)} generated positions`;
+    const label=({r,x})=>`${r.network} · ${r.rating} ± ${2*Number(r.deviation)} (2σ) · ${r.games} games\nd · ${fmt(x)} generated positions`;
     const data=points.map(p=>[p.x,Number(p.r.rating),label(p)]);
     ratingSeries.push(line(name,data,{showSymbol:true,itemStyle:{color},lineStyle:{color,width:2}}));
     // The single page legend describes these symbols without interactive toggles.
     ratingSeries.push({name,type:'scatter',legendName:'Champion',legendColor:'#e5edf8',symbol:star,symbolSize:16,itemStyle:{color,borderColor:'#e5edf8',borderWidth:1},
       data:points.filter(p=>l.history.includes(p.r.network)).map(p=>[p.x,Number(p.r.rating),label(p)])});
-    ratingSeries.push(line(name,points.map(p=>[p.x,Number(p.r.rating),p.r.network]),{type:'custom',legendName:'Rating deviation',legendColor:'#a2b1c6',silent:true,itemStyle:{color},tooltip:{show:false},renderItem:(params,api)=>{
-      const p=points[params.dataIndex],x=api.coord([p.x,Number(p.r.rating)]),lo=api.coord([p.x,Number(p.r.rating)-Number(p.r.deviation)]),hi=api.coord([p.x,Number(p.r.rating)+Number(p.r.deviation)]);
+    ratingSeries.push(line(name,points.map(p=>[p.x,Number(p.r.rating),p.r.network]),{type:'custom',legendName:'Rating ±2σ',legendColor:'#a2b1c6',silent:true,itemStyle:{color},tooltip:{show:false},renderItem:(params,api)=>{
+      const p=points[params.dataIndex],x=api.coord([p.x,Number(p.r.rating)]),lo=api.coord([p.x,Number(p.r.rating)-2*Number(p.r.deviation)]),hi=api.coord([p.x,Number(p.r.rating)+2*Number(p.r.deviation)]);
       return {type:'line',shape:{x1:x[0],x2:x[0],y1:lo[1],y2:hi[1]},style:{stroke:color,opacity:.4}};
     }}));
   }

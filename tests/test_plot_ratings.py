@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import torch
 
@@ -19,6 +19,18 @@ class PlotRatingsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+
+    def test_error_bars_show_two_sigma_without_changing_deviation(self):
+        point = plot_ratings.Point("cg1-r0001", 100, 500, 30, False)
+        axis = Mock()
+        plt = Mock()
+        plt.get_cmap.return_value.return_value = (0.2, 0.4, 0.6, 1.0)
+        plot_ratings.draw_panel(plt, axis, [point])
+        intervals = [call.kwargs["yerr"] for call in axis.errorbar.call_args_list
+                     if "yerr" in call.kwargs]
+        self.assertEqual(intervals, [[60]])
+        self.assertEqual(point.deviation, 30)
+        axis.set_ylabel.assert_called_once_with("Rating (±2σ)")
 
     def table(self, **overrides):
         path = self.root / "ratings" / "networks.csv"

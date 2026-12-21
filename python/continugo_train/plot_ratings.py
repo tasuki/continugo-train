@@ -297,7 +297,7 @@ def draw_panel(plt, axis, points, labels=False, *, champions_only=False):
                 axis.errorbar(
                     [p.positions for p in group],
                     [p.rating for p in group],
-                    yerr=[p.deviation for p in group],
+                    yerr=[2 * p.deviation for p in group],
                     fmt="none",
                     capsize=3,
                     color=color,
@@ -334,7 +334,7 @@ def draw_panel(plt, axis, points, labels=False, *, champions_only=False):
         if point.reference and point.network != "random":
             axis.annotate(point.network, (point.positions, point.rating),
                           xytext=(8, 6), textcoords="offset points", fontsize=9)
-    axis.set_ylabel("Rating")
+    axis.set_ylabel("Rating (±2σ)")
     # Leave room around zero so the random-reference star remains fully visible.
     maximum = max(1, max((p.positions for p in networks), default=1))
     axis.set_xlim(-0.03 * maximum, 1.1 * maximum)
