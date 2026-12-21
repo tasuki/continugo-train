@@ -445,8 +445,104 @@
       "total_wins": 6,
       "complete": true,
       "recorded_at": "2026-12-12T13:11:24.378268+00:00"
+    },
+    "cg15-r0005": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 2,
+      "total_wins": 2,
+      "complete": true,
+      "recorded_at": "2026-12-17T04:37:35.483546+00:00"
+    },
+    "cg15-r0010": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 4,
+      "total_wins": 4,
+      "complete": true,
+      "recorded_at": "2026-12-17T12:56:28.597198+00:00"
+    },
+    "cg15-r0015": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-17T22:02:00.676684+00:00"
+    },
+    "cg15-r0020": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 5,
+      "total_wins": 5,
+      "complete": true,
+      "recorded_at": "2026-12-18T07:35:30.280635+00:00"
+    },
+    "cg15-r0025": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 8,
+      "total_wins": 24,
+      "complete": true,
+      "recorded_at": "2026-12-18T19:36:23.578225+00:00"
+    },
+    "cg15-r0030": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-19T06:39:10.065213+00:00"
+    },
+    "cg15-r0035": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-19T14:10:07.523118+00:00"
+    },
+    "cg15-r0040": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-20T01:47:10.919134+00:00"
+    },
+    "cg15-r0045": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 6,
+      "total_wins": 6,
+      "complete": true,
+      "recorded_at": "2026-12-20T10:34:21.291277+00:00"
+    },
+    "cg15-r0050": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 3,
+      "total_wins": 3,
+      "complete": true,
+      "recorded_at": "2026-12-20T19:57:32.261535+00:00"
+    },
+    "cg15-r0055": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 5,
+      "total_wins": 5,
+      "complete": true,
+      "recorded_at": "2026-12-21T06:07:28.398526+00:00"
+    },
+    "cg15-r0060": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 3,
+      "total_wins": 3,
+      "complete": true,
+      "recorded_at": "2026-12-21T16:06:30.262430+00:00"
     }
   },
   "pending": null,
-  "next_seed": 97004590
+  "next_seed": 97004905
 }

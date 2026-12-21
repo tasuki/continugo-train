@@ -38,6 +38,10 @@ EYE_FIELDS = (
 )
 FIELDS = (*EYE_FIELDS, "benson_games", "benson_stones", "mean_benson_stones")
 LEGACY_FIELDS = (*EYE_FIELDS, "analyzer_sha256", "selection_sha256")
+DECIMAL_FIELDS = (
+    "all_eye_rate", "losing_eye_rate", "winning_eye_rate",
+    "mean_moves", "median_moves", "mean_benson_stones",
+)
 
 
 def stamp(path):
@@ -174,6 +178,15 @@ def summarize(number, records, expected, completed, games, analyzer, available):
     row["benson_stones"] = sum(benson)
     row["mean_benson_stones"] = statistics.mean(benson) if benson else ""
     return row
+
+
+def csv_row(row):
+    """Format public decimal statistics; retain full precision in the audit cache."""
+    result = {field: row.get(field, "") for field in FIELDS}
+    for field in DECIMAL_FIELDS:
+        if result[field] != "":
+            result[field] = f"{float(result[field]):.3f}"
+    return result
 
 
 def retained_csv(store):
@@ -340,7 +353,7 @@ def export_store(store, *, extra=(), current=None, binary=None, workers=2):
         training_data.write_csv(
             store / "behavior.csv",
             FIELDS,
-            [{field: row.get(field, "") for field in FIELDS} for row in rows],
+            [csv_row(row) for row in rows],
         )
         training_data.atomic_text(path, json.dumps(cache) + "\n")
     return rows

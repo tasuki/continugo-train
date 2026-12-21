@@ -20,6 +20,28 @@ def rows(path):
         return list(csv.DictReader(stream))
 
 
+class BehaviorCsvFormattingTests(unittest.TestCase):
+    def test_decimal_statistics_have_three_decimal_places_only_in_export(self):
+        source = {"all_eye_rate": 1 / 3, "losing_eye_rate": "0.00049",
+                  "winning_eye_rate": 1, "mean_moves": 123.456789, "all_moves": 123,
+                  "median_moves": 123.5, "mean_benson_stones": "45.123456"}
+        result = behavior.csv_row(source)
+        self.assertEqual(result["all_eye_rate"], "0.333")
+        self.assertEqual(result["losing_eye_rate"], "0.000")
+        self.assertEqual(result["winning_eye_rate"], "1.000")
+        self.assertEqual(result["mean_moves"], "123.457")
+        self.assertEqual(result["median_moves"], "123.500")
+        self.assertEqual(result["mean_benson_stones"], "45.123")
+        self.assertEqual(source["mean_moves"], 123.456789)
+        self.assertEqual(result["all_moves"], 123)
+        self.assertEqual(source["all_eye_rate"], 1 / 3)
+
+    def test_missing_rates_remain_blank(self):
+        result = behavior.csv_row({"all_eye_rate": ""})
+        for field in behavior.DECIMAL_FIELDS:
+            self.assertEqual(result[field], "")
+
+
 @unittest.skipUnless(BINARY.is_file(), "build behavior-audit first")
 class TrainingBehaviorTests(unittest.TestCase):
     def setUp(self):
@@ -183,7 +205,7 @@ class TrainingBehaviorTests(unittest.TestCase):
         row = rows(path)[0]
         self.assertEqual(row["all_moves"], old_rows[0]["all_moves"])
         self.assertEqual(row["benson_games"], "1")
-        self.assertEqual(row["mean_benson_stones"], "0")
+        self.assertEqual(row["mean_benson_stones"], "0.000")
 
     def test_native_audit_verifies_hash_before_first_cache_entry(self):
         first = self.game("iteration-0001/selfplay/attempt-0002/a.sgf")
