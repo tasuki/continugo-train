@@ -182,6 +182,9 @@ def main(argv=None):
     parser.add_argument("--simulations", type=int, default=EvaluationConfig.gate_simulations)
     parser.add_argument("--port", type=int, default=9072)
     args = parser.parse_args(argv)
+    from .training_data import refresh
+
+    refresh(ROOT)
     with ExitStack() as stack:
         worker = None
         frontend = ROOT.parent / "continugo/frontend/public"

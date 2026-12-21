@@ -120,10 +120,10 @@ class PlayTests(unittest.TestCase):
                         ("/training/", 200, b"ContinuGo"),
                         ("/continugo_train/example.py", 200, b"exposed package file"),
                         ("/artifacts/lineage/metrics.csv", 200, b"cg1,2"),
-                        ("/api/training", 200, b'"id": "lineage"'),
-                        ("/api/champion-wins", 200, b'"wins": [["", "0"], ["1", ""]]'),
-                        ("/api/empty-board", 200, b'"shared_src": "data:image/png;base64,test"'),
-                        ("/api/bot", 200, b'"available": false'),
+                        ("/api/training", 200, b'"id":"lineage"'),
+                        ("/api/champion-wins", 200, b'"wins":[["","0"],["1",""]]'),
+                        ("/api/empty-board", 200, b'"shared_src":"data:image/png;base64,test"'),
+                        ("/api/bot", 200, b'"available":false'),
                     ]:
                         client.request("GET", route)
                         response = client.getresponse()

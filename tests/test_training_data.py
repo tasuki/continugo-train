@@ -114,6 +114,21 @@ class TrainingDataTests(unittest.TestCase):
             lineage["progress"], {"cg2-r0001": {"family": "cg2", "data_positions": 1_000_123}}
         )
 
+    def test_runtime_hook_publishes_training_windows_after_each_round(self):
+        loop, state, _ = self.run_fixture()
+        iteration = state["iterations"][0]
+        iteration["replay"] = [{"game_id": "a", "eligible_positions": 100}]
+        iteration["replay_splits"] = {"a": "train"}
+        torch.save(state, loop / "loop.pt")
+        training_data.update(loop, state=state)
+        self.assertEqual(len(read_csv(self.store / "training-windows.csv")), 1)
+        state["iterations"].append({**iteration, "number": 2})
+        torch.save(state, loop / "replacement.pt")
+        (loop / "replacement.pt").replace(loop / "loop.pt")
+        training_data.update(loop, state=state)
+        rows = read_csv(self.store / "training-windows.csv")
+        self.assertEqual([row["iteration"] for row in rows], ["1", "2"])
+
     def test_training_window_counts_actual_replay_train_split(self):
         loop, state, _ = self.run_fixture()
         iteration = state["iterations"][0]
