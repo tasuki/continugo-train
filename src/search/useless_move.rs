@@ -132,6 +132,10 @@ impl UselessMovePenalty {
             .collect();
     }
 
+    pub fn points_at(&self, action: crate::action::Action) -> f64 {
+        f64::from(self.points[crate::cells::cell(action.index(), self.resolution)])
+    }
+
     pub fn utility(&self, action: crate::action::Action) -> f64 {
         if action == crate::action::Action::PASS {
             return 0.0;

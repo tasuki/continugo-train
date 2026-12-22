@@ -2,6 +2,7 @@ use crate::{
     action::{Action, Proposals},
     inference::{Evaluation, Evaluator, LeafEstimate},
 };
+use continugo_analysis::SmallEyeAnalysis;
 use continugo_rules::{Color, Game, PreparedGame, territory};
 use rand::Rng;
 use serde::Serialize;
@@ -11,6 +12,23 @@ pub mod rollout;
 mod useless_move;
 use crate::score_utility::{UtilityConfig, UtilityContext};
 use rollout::{RolloutConfig, RolloutStats};
+
+pub(crate) const SMALL_EYE_PENALTY_POINTS: f64 = 0.5;
+
+struct RootEyes<'a> {
+    analysis: SmallEyeAnalysis<'a>,
+    estimate: LeafEstimate,
+}
+
+impl<'a> RootEyes<'a> {
+    fn new(game: &'a Game, estimate: LeafEstimate, utility: UtilityConfig) -> Option<Self> {
+        (utility.static_score_utility_factor > 0.0 || utility.dynamic_score_utility_factor > 0.0)
+            .then(|| Self {
+                analysis: SmallEyeAnalysis::new(game.position()),
+                estimate,
+            })
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SearchConfig {
@@ -338,7 +356,7 @@ impl Node {
         evaluator: &mut dyn Evaluator,
         config: &SearchConfig,
         rng: &mut impl Rng,
-    ) -> Result<f64, String> {
+    ) -> Result<(f64, LeafEstimate), String> {
         let seed = rng.random();
         let evaluation = evaluator.evaluate_search(
             &self.game,
@@ -378,7 +396,7 @@ impl Node {
             self.useless_move_penalty = Some(penalty);
         }
         self.neural = Some(SampledPolicy::new(evaluation, config, rng)?);
-        Ok(value)
+        Ok((value, estimate))
     }
 
     fn simulate_neural(
@@ -387,7 +405,9 @@ impl Node {
         config: &SearchConfig,
         rng: &mut impl Rng,
         stats: &mut RolloutStats,
+        eyes: Option<&mut RootEyes<'_>>,
     ) -> Result<Option<SearchValue>, String> {
+        debug_assert!(eyes.is_none() || self.is_root);
         if self.game.is_finished() {
             return Ok(self.update_estimate(Some(terminal_search_value(
                 &self.game,
@@ -433,12 +453,24 @@ impl Node {
                 .prepared
                 .get_or_init(|| self.game.prepare())
                 .play(action.spot().unwrap())?;
+            let ownership = self.useless_move_penalty.as_ref();
+            let mover = self.game.on_move();
+            let cost = if let Some(eyes) = eyes
+                && game.position().stones().len() == self.game.position().stones().len() + 1
+                && eyes.analysis.fills_small_eye(mover, action.spot().unwrap())
+            {
+                self.utility_context(config).point_cost(
+                    eyes.estimate.score,
+                    eyes.estimate.score_stdev,
+                    ownership.map_or(0.0, |p| p.points_at(action)) + SMALL_EYE_PENALTY_POINTS,
+                    color_sign(mover),
+                )
+            } else {
+                ownership.map_or(0.0, |p| p.utility(action))
+            };
             let mut child = self.child(game, rng);
             child.importance = importance;
-            child.useless_move_cost = self
-                .useless_move_penalty
-                .as_ref()
-                .map_or(0.0, |p| p.utility(action));
+            child.useless_move_cost = cost;
             self.children.push(Edge { action, child });
             // A newly proposed action always gets a real evaluation, even if the
             // network undervalues it. This preserves independent exploration.
@@ -447,7 +479,7 @@ impl Node {
                 .last_mut()
                 .unwrap()
                 .child
-                .simulate_neural(evaluator, config, rng, stats)?
+                .simulate_neural(evaluator, config, rng, stats, None)?
                 .map(SearchValue::flipped);
             return Ok(self.backup_children(value));
         }
@@ -481,7 +513,7 @@ impl Node {
             .0;
         let value = self.children[best]
             .child
-            .simulate_neural(evaluator, config, rng, stats)?
+            .simulate_neural(evaluator, config, rng, stats, None)?
             .map(SearchValue::flipped);
         Ok(self.backup_children(value))
     }
@@ -801,13 +833,15 @@ pub(crate) fn search_neural_selfplay(
     let mut root = Node::new(game.clone(), rng);
     root.is_root = true;
     root.root_noise = root_noise;
-    let value = root.evaluate_neural(evaluator, config, rng)?;
+    let (value, estimate) = root.evaluate_neural(evaluator, config, rng)?;
+    // The immutable input lets us share one pocket cache across root expansions.
+    let mut eyes = RootEyes::new(game, estimate, config.utility);
     // In rollout mode the root critic sets the common score reference, but
     // supplies no return evidence; subsequent values come only from playouts.
     root.update_estimate(config.rollout.is_none().then_some(value.into()));
     let mut rollout_stats = RolloutStats::default();
     for _ in 0..config.simulations {
-        root.simulate_neural(evaluator, config, rng, &mut rollout_stats)?;
+        root.simulate_neural(evaluator, config, rng, &mut rollout_stats, eyes.as_mut())?;
     }
     Ok(SearchResult {
         rollout_stats,
@@ -1241,19 +1275,20 @@ mod tests {
         }
     }
 
+    struct Owned(FixedEvaluator);
+    impl Evaluator for Owned {
+        fn evaluate(&mut self, game: &Game) -> Result<Evaluation, String> {
+            let mut e = self.0.evaluate(game)?;
+            e.ownership = Some(std::sync::Arc::new(vec![-1.0; 54 * 54]));
+            Ok(e)
+        }
+        fn model_id(&self) -> &str {
+            "owned-test"
+        }
+    }
+
     #[test]
     fn useless_move_cost_is_root_only_cached_and_never_backed_up() {
-        struct Owned(FixedEvaluator);
-        impl Evaluator for Owned {
-            fn evaluate(&mut self, game: &Game) -> Result<Evaluation, String> {
-                let mut e = self.0.evaluate(game)?;
-                e.ownership = Some(std::sync::Arc::new(vec![-1.0; 54 * 54]));
-                Ok(e)
-            }
-            fn model_id(&self) -> &str {
-                "owned-test"
-            }
-        }
         let mut rng = StdRng::seed_from_u64(41);
         let config = SearchConfig {
             useless_move_penalty_points: 0.5,
@@ -1262,7 +1297,7 @@ mod tests {
         let mut evaluator = Owned(FixedEvaluator { calls: 0 });
         let mut root = Node::new(Game::default(), &mut rng);
         root.is_root = true;
-        let initial = root
+        let (initial, _) = root
             .evaluate_neural(&mut evaluator, &config, &mut rng)
             .unwrap();
         root.update_estimate(Some(initial.into()));
@@ -1271,6 +1306,7 @@ mod tests {
             &config,
             &mut rng,
             &mut RolloutStats::default(),
+            None,
         )
         .unwrap();
         assert_eq!(root.children.len(), 2);
@@ -1290,12 +1326,83 @@ mod tests {
         // Old bundles retain their policy/value and do not require re-export.
         let mut missing = Node::new(Game::default(), &mut rng);
         missing.is_root = true;
-        let value = missing
+        let (value, _) = missing
             .evaluate_neural(&mut FixedEvaluator { calls: 0 }, &config, &mut rng)
             .unwrap();
         assert_eq!(value, initial);
         assert!(missing.useless_move_penalty.is_none());
         assert!(missing.neural.is_some());
+    }
+
+    #[test]
+    fn small_eye_surcharge_stacks_in_points_at_neural_root_only() {
+        use continugo_rules::{Board, Spot};
+        let mut game = Game::new(Board::new(19).unwrap());
+        for (i, (x, y)) in [(534, 543), (481, 549), (446, 500), (481, 451), (534, 457)]
+            .into_iter()
+            .enumerate()
+        {
+            game = game.play(Spot { x, y }).unwrap();
+            game = if i == 0 {
+                game.play(Spot { x: 566, y: 500 }).unwrap()
+            } else {
+                game.pass().unwrap()
+            };
+        }
+        let eye = Action::from_index(500_500).unwrap();
+        let ordinary = Action::from_index(700_700).unwrap();
+        assert!(continugo_analysis::fills_small_eye(
+            game.position(),
+            Color::Black,
+            eye.spot().unwrap()
+        ));
+        let config = SearchConfig {
+            useless_move_penalty_points: 5.0,
+            ..SearchConfig::default()
+        };
+        let mut rng = StdRng::seed_from_u64(41);
+        for (is_root, owned, eye_points, ordinary_points) in [
+            (true, true, 5.5, 5.0),
+            (true, false, 0.5, 0.0),
+            (false, true, 0.0, 0.0),
+        ] {
+            let mut plain = FixedEvaluator { calls: 0 };
+            let mut with_ownership = Owned(FixedEvaluator { calls: 0 });
+            let evaluator: &mut dyn Evaluator = if owned {
+                &mut with_ownership
+            } else {
+                &mut plain
+            };
+            let mut node = Node::new(game.clone(), &mut rng);
+            node.is_root = is_root;
+            let (value, estimate) = node.evaluate_neural(evaluator, &config, &mut rng).unwrap();
+            node.neural.as_mut().unwrap().candidates = vec![(ordinary, 1.0), (eye, 1.0)];
+            node.update_estimate(Some(value.into()));
+            let mut eyes = is_root.then(|| RootEyes::new(&game, estimate, config.utility).unwrap());
+            for _ in 0..2 {
+                node.simulate_neural(
+                    evaluator,
+                    &config,
+                    &mut rng,
+                    &mut RolloutStats::default(),
+                    eyes.as_mut(),
+                )
+                .unwrap();
+            }
+            let context = node.utility_context(&config);
+            assert_eq!(node.children.len(), 3);
+            for (edge, (action, points)) in node.children.iter().zip([
+                (Action::PASS, 0.0),
+                (eye, eye_points),
+                (ordinary, ordinary_points),
+            ]) {
+                assert_eq!(edge.action, action);
+                assert_eq!(
+                    edge.child.useless_move_cost,
+                    context.point_cost(0.0, 0.0, points, 1.0)
+                );
+            }
+        }
     }
 
     #[test]
@@ -1334,6 +1441,7 @@ mod tests {
                 &config,
                 &mut rng,
                 &mut RolloutStats::default(),
+                None,
             )
             .unwrap();
             assert_eq!(root.children[0].child.visits, if penalized { 2 } else { 1 });
@@ -1485,7 +1593,7 @@ mod tests {
         let mut evaluator = FixedEvaluator { calls: 0 };
         let mut rng = StdRng::seed_from_u64(7);
         let mut root = Node::new(Game::default(), &mut rng);
-        let value = root
+        let (value, _) = root
             .evaluate_neural(&mut evaluator, &config, &mut rng)
             .unwrap();
         root.update_estimate(Some(value.into()));
@@ -1495,6 +1603,7 @@ mod tests {
                 &config,
                 &mut rng,
                 &mut RolloutStats::default(),
+                None,
             )
             .unwrap();
         }
@@ -1531,7 +1640,8 @@ mod tests {
                     &mut evaluator,
                     &config,
                     &mut rng,
-                    &mut RolloutStats::default()
+                    &mut RolloutStats::default(),
+                    None,
                 )
                 .unwrap()
                 .map(|v| v.value),
@@ -1754,6 +1864,7 @@ mod tests {
                     &config,
                     &mut rng,
                     &mut stats,
+                    None,
                 )
                 .unwrap();
             } else {
@@ -1868,7 +1979,7 @@ mod tests {
                 let mut stats = RolloutStats::default();
                 for _ in 0..2 {
                     let backed = if neural {
-                        root.simulate_neural(&mut evaluator, &config, &mut rng, &mut stats)
+                        root.simulate_neural(&mut evaluator, &config, &mut rng, &mut stats, None)
                             .unwrap()
                     } else {
                         root.simulate(&config, &mut rng, &mut stats)
@@ -2133,6 +2244,7 @@ mod tests {
                     &config,
                     &mut rng,
                     &mut RolloutStats::default(),
+                    None,
                 )
                 .unwrap();
             } else {

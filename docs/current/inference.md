@@ -155,7 +155,8 @@ backup signs, terminal scoring, and visit-count move sampling. Terminal outcomes
 override estimates. Default nonterminal leaves use neural values or neutral
 unguided values. Selective policies are deferred until node expansion; their dense
 vectors are discarded after candidate sampling. Neither search applies the direct
-random reference's eye filter by default.
+random reference's hard eye filter by default. Neural search has a soft root-only
+small-eye surcharge.
 
 ### Value-weighted backups
 
@@ -211,12 +212,22 @@ maximum cost, including zero for disabled comparisons.
 New exports add a small ownership head to the existing encoder execution (also
 on leaf contexts); no extra trunk pass or inference request is made. Ownership
 rasters share the bounded context cache. Old bundles without ownership output
-keep their original search behavior: the preference is automatically skipped,
-even with a nonzero configured maximum. No existing bundle needs changing.
+skip the ownership-based preference even with a nonzero configured maximum.
+No existing bundle needs changing.
 New exports apply it by default; `--useless-move-penalty-points 0` disables it there too.
 Optionally re-exporting old weights enables it without retraining or a feature-schema
 change. The recorded maximum is a configured setting; effective application also
 depends on whether each model bundle exports ownership.
+
+Neural search adds a fixed **0.5 board-point small-eye surcharge** to the
+ownership cost of a legal noncapturing placement that fills an own small eye.
+It converts the combined point cost to utility at once. The surcharge does not
+require an ownership output and still applies when the ownership penalty is disabled.
+One lazy `SmallEyeAnalysis` is shared per root; placements are checked at expansion
+and the cost is cached on the edge. Pass and captures get no eye surcharge.
+Deeper nodes, priors, legality, and backed-up values are unchanged. Outcome-only
+search skips eye analysis entirely. Neural SGFs record the fixed amount as
+`small_eye_penalty_points` in the root comment.
 
 For fresh bootstrap data only, `--engine mcts --bootstrap-avoid-eyes` rejects
 noncapturing own-small-eye fills from placement proposals throughout the tree,

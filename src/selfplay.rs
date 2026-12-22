@@ -145,6 +145,8 @@ struct GameComment<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     search: Option<SearchComment<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    small_eye_penalty_points: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     policy_search: Option<&'a PolicySearchConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     root_noise: Option<RootNoiseComment>,
@@ -211,6 +213,8 @@ impl GameMetadata {
                 config: &self.config.search,
                 evaluation: self.opponent.is_some(),
             }),
+            small_eye_penalty_points: matches!(self.config.engine, Engine::Neural)
+                .then_some(crate::search::SMALL_EYE_PENALTY_POINTS),
             policy_search: self.config.policy_search.as_ref(),
             root_noise: noisy_roots.then_some(RootNoiseComment {
                 domain: "coarse-placement-cells-expensive-only-v1",
