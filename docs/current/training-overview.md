@@ -115,15 +115,17 @@ family in its own stable colour, including its champion stars and error bars.
 Compact ratings panels put a large, faint board-size label in the lower-left
 corner instead of a title, share aligned cumulative-position axes, and label d
 once below the final panel. The 9×9 panel is taller. In all-families views, 13×13
-and 19×19 rating axes start at 1600. Selecting a cg fits the x range to its recorded
-positions and fits each board's y range to its ratings and deviations; random is
+and 19×19 rating axes fit the visible ratings and deviations, as does 9×9.
+Selecting a cg also fits the x range to its recorded positions; random is
 omitted and boards without that family's data are hidden. They are current fits,
 not historical snapshots. Champion stars come from
 each lineage's promotion history.
-Board-specific fits are independent; never combine rating scales. Error bars show
-the exported deviation, not a confidence interval. The 9×9 random reference is
-100, shown as a champion star at d=0 (no training). There are no horizontal
-reference lines; no random-bot point is shown on 13×13 or 19×19.
+Board-specific fits are independent; never combine rating scales. Each board pins
+`cg12-r0060` to **1600**, with zero deviation. Other deviations are computed relative
+to that fixed network, including random's nonzero uncertainty on 9×9. Error bars
+show ±2 exported deviations, not a confidence interval. Random is shown at d=0
+(no training) on 9×9 only; it is no longer the fixed reference. There are no
+horizontal reference lines.
 
 Iterations uses the same compact layout: full-width games, positions,
 game lengths, timing, moves/s, eye fills, opposing stones in Benson-alive and outcomes panels with faint corner labels, aligned vertical gridlines

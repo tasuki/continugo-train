@@ -39,6 +39,7 @@ class TournamentRatingsTests(unittest.TestCase):
             self.assertEqual(registry["next_seed"], 1525)
             save.assert_called_once_with(store, registry)
             self.assertEqual(state["config"]["sizes"], (19,))
+            self.assertEqual(state["anchor_rating"], 1600)
 
     def test_board_fit_is_independent_and_anchor_is_exact(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -62,10 +63,10 @@ class TournamentRatingsTests(unittest.TestCase):
             with (store / "networks13.csv").open() as stream:
                 rows = {r["network"]: r for r in csv.DictReader(stream)}
             self.assertEqual(set(rows), {ANCHOR, "cg13-r0005"})
-            self.assertEqual(rows[ANCHOR]["rating"], "1824")
+            self.assertEqual(rows[ANCHOR]["rating"], "1600")
             self.assertEqual(state["anchor_rating"], 1824.3)
             self.assertEqual(float(rows[ANCHOR]["deviation"]), 0)
-            self.assertEqual(rows["cg13-r0005"]["rating"], "1824")
+            self.assertEqual(rows["cg13-r0005"]["rating"], "1600")
             for row in rows.values():
                 for key in ("rating", "deviation"):
                     self.assertEqual(row[key], str(int(row[key])))

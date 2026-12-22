@@ -56,6 +56,13 @@ def _dashboard_properties(path, mtime_ns, ctime_ns, size):
     return root_properties(path)
 
 
+@lru_cache(maxsize=32768)
+def _dashboard_moves(path, mtime_ns, ctime_ns, size):
+    from .rated_sgf import TOKENS
+
+    return sum(token[1] is not None for token in TOKENS.finditer(path.read_text()))
+
+
 def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", network="",
                    opponent="", include_games=True):
     """Counts for champions, one family, or a network against all its opponents."""
@@ -118,6 +125,9 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", 
             board["games"].setdefault(pair, []).append({
                 "name": path.name, "path": path.relative_to(root.parent).as_posix(),
                 "black": black, "white": white, "result": result,
+                "moves": _dashboard_moves(path, stamp.st_mtime_ns,
+                                          stamp.st_ctime_ns, stamp.st_size),
+                "date": path.parent.name,
                 "sgf": quote(path.relative_to(root).as_posix(), safe="/"),
                 "nn": quote(report.relative_to(root).as_posix(), safe="/")
                 if report.is_file() and not report.is_symlink() else None,

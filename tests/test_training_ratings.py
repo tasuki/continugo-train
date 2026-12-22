@@ -223,7 +223,7 @@ function link(text,href,parent){const node=element('a',text,parent);node.href=hr
 const panel=element('section'),$=()=>panel,tab='ratings',selected='A',family='cg1';
 const catalog={lineages:[{id:'A',history:['cg1-r0001']}]};
 const data={size:13,names:['random','cg1-r0001'],wins:[['','1'],['2','']],
- games:{'0:1':[{sgf:'A/sgfs/game.sgf',nn:'A/sgfs/game.nn.html',name:'game.sgf',black:'cg12-r0060',white:'cg14-r0035',result:'W+3',path:'artifacts/A/sgfs/game.sgf'}]}
+ games:{'0:1':[{sgf:'A/sgfs/game.sgf',nn:'A/sgfs/game.nn.html',name:'game.sgf',black:'cg12-r0060',white:'cg14-r0035',result:'W+3',moves:123,date:'2026-11-22',path:'artifacts/A/sgfs/game.sgf'}]}
 };
 renderChampionWinTable(data,catalog,panel);
 assert.ok(nodes.some(n=>n.textContent==='13×13 · Network head-to-head wins'));
@@ -244,6 +244,11 @@ assert.equal(nodes.find(n=>n.tag==='a').target,'_blank');
 assert.ok(nodes.some(n=>n.textContent==='cg12-r0060'&&n.className==='matchup-player-black'));
 assert.ok(nodes.some(n=>n.textContent==='cg14-r0035'&&n.className==='matchup-player-white'));
 assert.ok(nodes.some(n=>n.className==='matchup-result'&&n.textContent==='W+3'));
+const metadata=nodes.find(n=>n.className==='matchup-game-meta');
+assert.equal(metadata.textContent,'123 moves · 2026-11-22');
+const gameRow=nodes.find(n=>n.tag==='li'&&n.children.includes(metadata));
+assert.ok(gameRow.children.includes(nodes.find(n=>n.className==='matchup-game-link')));
+assert.ok(gameRow.children.some(n=>n.textContent==='nn.html'));
 let opened=null;
 class TrainingGames {
  constructor(panel){this.list={};assert.equal(panel.className,'mutual-games-replay');}
@@ -531,14 +536,15 @@ assert.deepEqual(captures.map(c=>c.options.xAxis.name),['','','d · Cumulative g
 assert.deepEqual(captures.map(c=>c.options.xAxis.axisLabel.show),[false,false,true]);
 assert.ok(captures.every(c=>c.options.xAxis.max===4500000));
 assert.deepEqual(captures.map(c=>c.options.grid.bottom),[8,8,46]);
-assert.deepEqual(captures.map(c=>c.options.yAxis.min),[0,1600,1600]);
+assert.ok(captures[0].options.yAxis.min<100);
+assert.ok(captures.slice(1).every(c=>c.options.yAxis.min<460));
 assert.ok(captures.every(c=>c.series.every(s=>!s.markLine)));
-const randomChampion=captures[0].series.find(s=>s.name==='Champion');
+const randomChampion=captures[0].series.find(s=>s.name==='Random');
 assert.deepEqual(randomChampion.data[0].slice(0,2),[0,100]);
 assert.ok(randomChampion.data[0][2].includes('Random'));
 assert.ok(randomChampion.data[0][2].includes('0 training games'));
 assert.equal(randomChampion.clip,false);
-assert.ok(captures.slice(1).every(c=>!c.series.some(s=>s.name==='Champion')));
+assert.ok(captures.slice(1).every(c=>!c.series.some(s=>s.name==='Random')));
 assert.ok(parent.children[0].className.includes('rating-size-9'));
 assert.ok(!parent.children[0].className.includes('rating-last'));
 assert.ok(parent.children[2].className.includes('rating-last'));
@@ -574,7 +580,7 @@ assert.equal(focused.options.xAxis.min,range.min);
 assert.equal(focused.options.xAxis.max,range.max);
 assert.ok(focused.options.yAxis.min>0 && focused.options.yAxis.min<=480);
 assert.ok(focused.options.yAxis.max>=520 && focused.options.yAxis.max<600);
-assert.ok(!focused.series.some(s=>s.name==='Champion'));
+assert.ok(!focused.series.some(s=>s.name==='Random'));
 assert.ok(focused.series.every(s=>s.name==='cg1'));
 assert.ok(fittedRange([1200000],true).min<1200000);
 assert.ok(fittedRange([1200000],true).max>1200000);

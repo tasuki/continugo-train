@@ -92,6 +92,31 @@ class ChampionWinsTests(unittest.TestCase):
                 self.assertNotIn("rejected", board["names"])
                 self.assertNotIn("unused", board["names"])
 
+    def test_dashboard_game_moves_and_dates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = root / "lineage"
+            (store / "sgfs/09/2026-11-22").mkdir(parents=True)
+            (store / "champions.json").write_text(json.dumps({
+                "history": [{"model": "a"}, {"model": "b"}],
+            }))
+            path = store / "sgfs/09/2026-11-22/a-vs-b-seed1.sgf"
+            path.write_text('(;SZ[9]RE[B+R]DT[2026-11-22]C[fake ;B[aa\\]];B[aa];W[])')
+            game = dashboard_data(root)["boards"][0]["games"]["0:1"][0]
+            self.assertEqual(game["moves"], 2)
+            self.assertEqual(game["date"], "2026-11-22")
+            # Changed records invalidate cached counts; passes count as moves.
+            path.write_text('(;SZ[9]RE[B+R];B[])')
+            game = dashboard_data(root)["boards"][0]["games"]["0:1"][0]
+            self.assertEqual(game["moves"], 1)
+            self.assertEqual(game["date"], "2026-11-22")
+            # Legacy paths omit the board-size directory.
+            legacy = store / "sgfs/2026-11-21/a-vs-b-seed1.sgf"
+            legacy.parent.mkdir()
+            path.rename(legacy)
+            game = dashboard_data(root)["boards"][0]["games"]["0:1"][0]
+            self.assertEqual(game["date"], "2026-11-21")
+
     def test_family_dashboard_includes_non_champions_only_in_selected_family(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -1,8 +1,11 @@
-"""Order-independent Bradley–Terry fit, anchored at random=100.
+"""Order-independent Bradley–Terry fit with a configurable fixed reference.
+
+The default computational reference is random=100; published summaries use
+cg12-r0060=1600, independently on each board.
 
 Each observed opponent pair gets half a win and half a loss of smoothing,
 keeping unbeaten records finite without pulling individuals toward random.
-Only disconnected components get a N(100, 350²) prior on their mean rating;
+Only disconnected components get a N(reference rating, 350²) prior on their mean rating;
 this sets their otherwise unidentified origin, not their relative strengths.
 Deviations use the inverse joint Hessian, including opponent uncertainty.
 """
@@ -16,29 +19,31 @@ from .ratings import COUNTS, REFERENCE_ID
 
 # Negligible beside match uncertainty; do not chase floating-point precision.
 RATING_TOLERANCE = 1.0
+DISPLAY_ANCHOR = "cg12-r0060"
+DISPLAY_RATING = 1600.0
 
 
-def fit(records):
-    return fit_with_covariance(records)[0]
+def fit(records, *, reference=REFERENCE_ID, rating=100.0):
+    return fit_with_covariance(records, reference=reference, rating=rating)[0]
 
 
-def fit_with_covariance(records):
+def fit_with_covariance(records, *, reference=REFERENCE_ID, rating=100.0):
     """Return states, player order and joint covariance in rating-point units.
 
-    The fixed random reference is omitted from the covariance matrix.
+    The fixed reference is omitted from the covariance matrix.
     """
     names = sorted({record[color] for record in records for color in ("black", "white")})
-    players = [name for name in names if name != REFERENCE_ID]
+    players = [name for name in names if name != reference]
     index = {name: i for i, name in enumerate(players)}
     states = {
         name: {
-            "rating": 100.0,
-            "deviation": 0.0 if name == REFERENCE_ID else 350.0,
+            "rating": float(rating),
+            "deviation": 0.0 if name == reference else 350.0,
             **dict.fromkeys(COUNTS, 0),
         }
         for name in names
     }
-    states.setdefault(REFERENCE_ID, {"rating": 100.0, "deviation": 0.0, **dict.fromkeys(COUNTS, 0)})
+    states.setdefault(reference, {"rating": float(rating), "deviation": 0.0, **dict.fromkeys(COUNTS, 0)})
     pairs = Counter()
     wins = Counter()
     neighbors = {name: set() for name in names}
@@ -80,7 +85,7 @@ def fit_with_covariance(records):
         scores.append((wins[black, white] + 0.5) / (count + 1))
     totals, scores = np.array(totals), np.array(scores)
     scale = math.log(10) / 400
-    # The random-connected component needs no origin prior at all. For other
+    # The reference-connected component needs no origin prior at all. For other
     # components, constrain only their mean; never shrink rating differences.
     prior = np.zeros((len(players), len(players)))
     unseen = set(names)
@@ -94,7 +99,7 @@ def fit_with_covariance(records):
             component.add(name)
             pending.extend(neighbors[name] - component)
         unseen -= component
-        if REFERENCE_ID not in component:
+        if reference not in component:
             mean = np.zeros(len(players))
             for name in sorted(component):
                 mean[index[name]] = 1 / len(component)
@@ -140,5 +145,5 @@ def fit_with_covariance(records):
     inverse = np.linalg.inv(hessian)
     deviations = np.sqrt(np.diag(inverse)) / scale
     for name, i in index.items():
-        states[name].update(rating=100 + float(x[i]) / scale, deviation=float(deviations[i]))
+        states[name].update(rating=rating + float(x[i]) / scale, deviation=float(deviations[i]))
     return states, players, inverse / scale**2

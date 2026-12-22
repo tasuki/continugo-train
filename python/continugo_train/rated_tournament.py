@@ -15,7 +15,7 @@ from .rate_saved import ArtifactRunner, champion_lock, load_champions, save_cham
 from .train import atomic_checkpoint
 
 VERSION = "board-rated-tournament-v1"
-ANCHOR = "cg12-r0060"
+ANCHOR = joint_ratings.DISPLAY_ANCHOR
 
 
 def refresh(runner):
@@ -43,7 +43,7 @@ def refresh(runner):
         if key not in estimates:
             continue  # Do not invent ratings for unplayed networks.
         values = dict(estimates[key])
-        values["rating"] += state["anchor_rating"] - 100
+        values["rating"] += joint_ratings.DISPLAY_RATING - 100
         # Round only the exported view, not the fitted estimates or anchor.
         for key in ("rating", "deviation"):
             values[key] = round(values[key])
@@ -85,7 +85,7 @@ def initialize(store, size, games, path, participants=None):
     for name in participants:
         if name not in source["models"] or name not in source["checkpoints"]:
             raise ValueError(f"Unknown evaluator participant: {name}")
-    anchor_rating = next(float(row["rating"]) for row in rows if row["network"] == ANCHOR)
+    anchor_rating = joint_ratings.DISPLAY_RATING
     config = replace(EvaluationConfig.from_config(source["config"]), sizes=(size,),
                      size_weights=f"{size}:1", gate_games=games)
     config.validate()

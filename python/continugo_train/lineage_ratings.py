@@ -89,7 +89,10 @@ def _refresh(root):
         for color in ("black", "white"):
             if record[color] == "random":
                 record[color] = ratings.REFERENCE_ID
-    states = joint_ratings.fit(records)
+    names = {record[color] for record in records for color in ("black", "white")}
+    pin = ({"reference": joint_ratings.DISPLAY_ANCHOR, "rating": joint_ratings.DISPLAY_RATING}
+           if joint_ratings.DISPLAY_ANCHOR in names else {})
+    states = joint_ratings.fit(records, **pin)
     order = network_order(catalog)
     # Shared-root participants normally exist in a lineage catalog. Keep results
     # readable even if their model artifacts and registry have since been removed.

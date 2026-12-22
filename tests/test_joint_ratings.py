@@ -14,6 +14,27 @@ def match(black, white, wins, losses):
 
 
 class JointRatingsTests(unittest.TestCase):
+    def test_changing_pin_preserves_gaps_and_recomputes_uncertainty(self):
+        records = match("anchor", REFERENCE_ID, 30, 10) + match("b", "anchor", 6, 4)
+        original = fit(records)
+        pinned = fit(records, reference="anchor", rating=1600)
+        self.assertEqual(pinned["anchor"]["rating"], 1600)
+        self.assertEqual(pinned["anchor"]["deviation"], 0)
+        self.assertGreater(pinned[REFERENCE_ID]["deviation"], 0)
+        self.assertLess(pinned["b"]["deviation"], original["b"]["deviation"])
+        for name in original:
+            self.assertAlmostEqual(
+                pinned[name]["rating"] - 1600,
+                original[name]["rating"] - original["anchor"]["rating"], delta=0.01,
+            )
+            self.assertEqual(pinned[name]["games"], original[name]["games"])
+        # Covariance transform from the old reference agrees with a direct refit.
+        from continugo_train.joint_ratings import fit_with_covariance
+        _, players, covariance = fit_with_covariance(records)
+        a, b = players.index("anchor"), players.index("b")
+        variance = covariance[a, a] + covariance[b, b] - 2 * covariance[a, b]
+        self.assertAlmostEqual(pinned["b"]["deviation"], math.sqrt(variance), delta=0.01)
+
     def test_equal_records_against_same_opponent_have_equal_ratings(self):
         records = match("champion", REFERENCE_ID, 30, 10)
         records += match("r15", "champion", 5, 5)

@@ -169,6 +169,18 @@ class LineageRatingsTests(unittest.TestCase):
         reversed_fit = joint_ratings.fit(list(reversed(records)))
         self.assertEqual(states, reversed_fit)
 
+    def test_published_fit_pins_cg12_and_gives_random_uncertainty(self):
+        anchor = joint_ratings.DISPLAY_ANCHOR
+        self.catalog[anchor] = {"id": anchor, "lineage": "22"}
+        self.game(self.shared / f"{anchor}-vs-a-seed101.sgf", anchor, "a", 101, "B+1")
+        states, _ = self.refresh()
+        self.assertEqual(states[anchor]["rating"], 1600)
+        self.assertEqual(states[anchor]["deviation"], 0)
+        self.assertGreater(states[ratings.REFERENCE_ID]["deviation"], 0)
+        rows = lineage_ratings.overlay(self.root)
+        self.assertEqual(rows["22", anchor]["rating"], "1600")
+        self.assertEqual(rows["22", anchor]["deviation"], "0")
+
     def test_lineage_games_are_fitted_without_any_shared_games(self):
         states, calls = self.refresh()
         self.assertEqual(calls, 0)

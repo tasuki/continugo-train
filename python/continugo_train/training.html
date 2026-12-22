@@ -118,7 +118,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .matchup-game-link { display:block; color:var(--text); text-decoration:none; min-height:22px; line-height:22px }
 .matchup-game-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
 .matchup-result { float:right; margin-left:1ch; font-variant-numeric:tabular-nums }
-.matchup-game-link + a,.matchup-game-link + span { display:inline-block; margin-top:3px; font-size:11px; color:var(--muted) }
+.matchup-game-meta { float:right; margin-top:3px; margin-left:1ch; text-align:right; font-size:11px; line-height:18px; color:var(--muted); font-variant-numeric:tabular-nums }
+.matchup-game-link ~ a,.matchup-game-link ~ span:not(.matchup-game-meta) { display:inline-block; margin-top:3px; font-size:11px; line-height:18px; color:var(--muted) }
 .mutual-games-split > ol > li { cursor:pointer }
 .mutual-games-back { width:100%; justify-content:flex-start; border:0; background:none; padding:0; height:auto }
 #rated-replay-panel { background:var(--bg) }
@@ -280,36 +281,9 @@ function iterationColumns(volume,timing,draws,frontiers,behavior=[]) {
     if(!columns.has(x))columns.set(x,{x,identity:row,sections:[]});
     columns.get(x)[key]=row;
   }
-  const phases={selfplay:'Self-play + caches',window:'Window preparation',training:'Training',arena:'Arena',reporting:'Evaluation/reporting',export:'Export',saving:'Model saving',other:'Other overhead'};
   for(const c of columns.values()){
     const r=c.identity;c.title=`${r.family} r${r.iteration}`;c.subtitle=`Lineage iteration ${n(c.x)} · ${r.run}`;
     if(c.volume){const v=c.volume;c.sections.push({title:'Self-play volume',rows:[['Games',`${n(v.games)} · eligible ${n(v.eligible_games)}`],['Positions',`${n(v.positions)} · eligible ${n(v.eligible_positions)}`]]});}
-    if(c.timing){
-      const t=c.timing,total=Object.keys(phases).reduce((sum,key)=>sum+Number(t[key]),0);
-      c.sections.push({title:`Timing · ${t.estimated==='1'?'estimated':'measured'}${t.complete==='1'?'':' · partial'}`,rows:[
-        ['Total recorded',`${n(total/60)} min`],...Object.entries(phases).map(([key,label])=>[label,`${n(Number(t[key])/60)} min`]),
-        ['Moves / second',n(t.moves_per_second)],['Recorded moves / games',`${n(t.moves)} / ${n(t.games)}`]
-      ]});
-    }
-    if(c.draws){const d=c.draws,percent=count=>Number(d.games)>0?`${n(count)} / ${n(d.games)} (${n(Number(count)/Number(d.games)*100)}%)`:'—';c.sections.push({title:'Outcomes',rows:[['Natural draws',percent(d.draws)],['Truncated / unknown',percent(d.truncated)],['Decisive games',percent(Number(d.games)-Number(d.draws)-Number(d.truncated))]]});}
-    if(c.behavior){
-      const b=c.behavior,fraction=(count,total)=>Number(total)>0?`${n(count)} / ${n(total)} (${n(Number(count)/Number(total)*100)}%)`:'— (no moves in this stratum)';
-      c.sections.push({title:`Small-eye fills · geometric proxy${b.coverage_complete==='1'?'':' · partial audit'}`,rows:[
-        ['Board sizes',b.board_sizes.split(',').filter(Boolean).map(s=>`${s}×${s}`).join(', ')||'—'],
-        ['Audit coverage',`${n(b.audited_games)} / ${n(b.expected_games)} games · ${n(b.recorded_games)} recorded`],
-        ['Available SGFs',n(b.available_games)],['Post-move estimate coverage',fraction(b.annotated_moves,b.all_moves)],
-        ['All eye fills',fraction(b.all_eye_fills,b.all_moves)],['≤5% recorded estimate',fraction(b.losing_eye_fills,b.losing_moves)],['≥95% recorded estimate',fraction(b.winning_eye_fills,b.winning_moves)],
-        ['Recorded passes',fraction(b.all_passes,b.all_moves)],['Mean / median moves',`${n(b.mean_moves)} / ${n(b.median_moves)}`]
-      ]});
-      c.sections.push({title:`Opposing stones in Benson-alive${b.coverage_complete==='1'?'':' · partial audit'}`,rows:[
-        ['Mean stones / finished game',n(b.mean_benson_stones)],
-        ['Total stones (Black + White)',n(b.benson_stones)],
-        ['Naturally finished games',n(b.benson_games)],
-        ['Definition','Uncertified stones inside opponent certified vital regions; unfinished games excluded']
-      ]});
-    }
-    const retained=frontiers.filter(f=>Number(f.global_iteration)===c.x);
-    if(retained.length)c.sections.push({title:'Oldest retained training source',rows:retained.map(f=>[`${f.board_size}×${f.board_size}`,`window ${f.target_family} r${f.target_iteration}`])});
   }
   return [...columns.values()].sort((a,b)=>a.x-b.x);
 }
@@ -696,9 +670,13 @@ function renderRatings(size,ratings,catalog,current,families,maximum,last,minimu
       return {type:'line',shape:{x1:x[0],x2:x[0],y1:lo[1],y2:hi[1]},style:{stroke:color,opacity:.4}};
     }}));
   }
-  if(!family&&Number(size)===9&&reference)ratingSeries.push({name:'Champion',type:'scatter',symbol:star,symbolSize:18,clip:false,itemStyle:{color:'#e5edf8'},data:[[0,Number(reference.rating),`Random · ${reference.rating} · 0 training games\nd · 0 generated positions`]]});
+  if(!family&&Number(size)===9&&reference){
+    const rating=Number(reference.rating),uncertainty=2*Number(reference.deviation);
+    vertical.push(rating-uncertainty,rating+uncertainty);
+    ratingSeries.push({name:'Random',type:'scatter',symbolSize:8,clip:false,itemStyle:{color:'#e5edf8'},data:[[0,rating,`Random · ${reference.rating} ± ${uncertainty} (2σ) · 0 training games\nd · 0 generated positions`]]});
+  }
   if(missingPositions)element('p',`${missingPositions} checkpoint(s) omitted: cumulative generated positions unknown.`,card).className='note';
-  const yRange=family?fittedRange(vertical):{min:[13,19].includes(Number(size))?1600:0};
+  const yRange=fittedRange(vertical);
   chart(dom.id,ratingSeries,{grid:{left:58,right:18,top:6,bottom:last?46:8},xAxis:{type:'value',name:last?'d · Cumulative generated positions':'',nameLocation:'middle',nameGap:28,min:minimum,max:maximum,minInterval:1,axisLabel:{show:last,formatter:v=>fmt(v),hideOverlap:true},axisTick:{show:last},axisLine:{show:last}},yAxis:{type:'value',...yRange,splitNumber:3,axisLabel:{formatter:v=>fmt(v)},splitLine:{lineStyle:{color:'#2c394d'}}},tooltip:{trigger:'item',renderMode:'richText',formatter:p=>p.value[2]}});
 }
 function renderRatingGames(tables,catalog,current,families,range) {
@@ -818,6 +796,10 @@ function matchupGameLink(game,item,list) {
     element('span',game.result||'unfinished',a).className='matchup-result';
     a.setAttribute('aria-label',`${game.black} (Black) vs ${game.white} (White) ${game.result||'unfinished'}`);
   }else a.textContent=game.name;
+  const metadata=[];
+  if(Number.isInteger(game.moves))metadata.push(`${game.moves} moves`);
+  if(game.date)metadata.push(game.date);
+  if(metadata.length)element('span',metadata.join(' · '),item).className='matchup-game-meta';
   a.onclick=event=>{
     if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     event.preventDefault();
@@ -877,7 +859,7 @@ function renderNetworkOpponentTable(data,network,panel,selection=null,restore=fa
         const item=element('li',null,list);
         const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
         matchupGameLink(game,item,list);
-        if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
+        if(game.nn)gameLink(game.nn,'nn.html');else element('span','no nn report',item);
       }
       if(!restoring){heading.focus({preventScroll:true});games.scrollIntoView({behavior:'smooth',block:'start'});}
     };
@@ -992,7 +974,7 @@ function renderChampionWinTable(data,catalog,panel) {
             const item=element('li',null,list);
             const gameLink=(path,text)=>{const a=link(text,'/artifacts/'+path,item);a.target='_blank';a.rel='noopener';};
             matchupGameLink(game,item,list);
-            if(game.nn)gameLink(game.nn,'nn.html');else element('span','NN report unavailable',item);
+            if(game.nn)gameLink(game.nn,'nn.html');else element('span','no nn report',item);
           }
           heading.focus({preventScroll:true});games.scrollIntoView({behavior:'smooth',block:'start'});
         };

@@ -64,7 +64,7 @@ assert.notEqual(hoverNumber(0.000000001),'0');
 """
         self.run_js(script)
 
-    def test_iteration_tooltip_covers_volume_timing_outcomes_and_partial_evidence(self):
+    def test_iteration_tooltip_only_shows_identity_and_volume(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("hoverNumber", "iterationColumns")
         script += """
@@ -79,18 +79,13 @@ const columns=iterationColumns(volume,timing,draws,frontiers);
 assert.deepEqual(columns.map(c=>c.x),[1,2]);
 assert.equal(columns[0].title,'cg1 r1');
 assert.ok(columns[0].subtitle.includes('run-cg1'));
-assert.deepEqual(columns[0].sections.map(s=>s.title),['Self-play volume','Timing · measured','Outcomes','Oldest retained training source']);
-assert.ok(columns[0].sections[0].rows[0][1].includes('eligible'));
-assert.equal(columns[0].sections[1].rows.find(r=>r[0]==='Total recorded')[1],`${hoverNumber(50/60)} min`);
-assert.equal(columns[0].sections[2].rows.find(r=>r[0]==='Decisive games')[1],`${hoverNumber(7)} / ${hoverNumber(10)} (${hoverNumber(70)}%)`);
-assert.equal(columns[0].sections[3].rows[0][1],'window cg2 r5');
-assert.equal(columns[1].sections.length,1);
-assert.ok(columns[1].sections[0].title.includes('partial'));
-assert.equal(columns[1].sections[0].rows.find(r=>r[0]==='Moves / second')[1],'—');
+assert.deepEqual(columns[0].sections,[{title:'Self-play volume',rows:[['Games','10 · eligible 8'],['Positions','100 · eligible 80']]}]);
+assert.equal(columns[1].title,'cg1 r2');
+assert.deepEqual(columns[1].sections,[]);
 """
         self.run_js(script)
 
-    def test_eye_audit_tooltip_exposes_sizes_coverage_and_real_denominators(self):
+    def test_behavior_only_iterations_keep_identity_without_audit_details(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("hoverNumber", "iterationColumns")
         script += """
@@ -98,14 +93,8 @@ const row={family:'cg13',run:'run-cg13',iteration:'1',global_iteration:'121',boa
 const columns=iterationColumns([],[],[],[],[row,{...row,global_iteration:'122',coverage_complete:'0',audited_games:'2'}]);
 assert.deepEqual(columns.map(c=>c.x),[121,122]);
 assert.equal(columns[0].title,'cg13 r1');
-const section=columns[0].sections[0];
-assert.ok(section.title.includes('geometric proxy'));
-assert.equal(section.rows.find(r=>r[0]==='Board sizes')[1],'9×9, 13×13');
-assert.ok(section.rows.find(r=>r[0]==='Audit coverage')[1].includes('10 / 10 games'));
-assert.ok(section.rows.find(r=>r[0]==='≤5% recorded estimate')[1].includes('3 / 30 (10%)'));
-assert.ok(section.rows.find(r=>r[0]==='≥95% recorded estimate')[1].startsWith('—'));
-assert.equal(section.rows.find(r=>r[0]==='Mean / median moves')[1],'10 / 9');
-assert.ok(columns[1].sections[0].title.includes('partial audit'));
+assert.ok(columns[0].subtitle.includes('run-cg13'));
+assert.ok(columns.every(c=>c.sections.length===0));
 """
         self.run_js(script)
 
@@ -116,10 +105,7 @@ assert.ok(columns[1].sections[0].title.includes('partial audit'));
         script += self.functions("hoverNumber", "iterationColumns", "renderIterations")
         script += """
 const row={family:'cg15',run:'run-cg15',iteration:'15',global_iteration:'255',board_sizes:'13',coverage_complete:'1',audited_games:'104',expected_games:'104',recorded_games:'104',available_games:'104',benson_games:'104',benson_stones:'63',mean_benson_stones:String(63/104)};
-const section=iterationColumns([],[],[],[],[row])[0].sections.find(s=>s.title==='Opposing stones in Benson-alive');
-assert.equal(section.rows.find(r=>r[0]==='Naturally finished games')[1],'104');
-assert.equal(section.rows.find(r=>r[0]==='Total stones (Black + White)')[1],'63');
-assert.equal(section.rows.find(r=>r[0]==='Mean stones / finished game')[1],hoverNumber(63/104));
+assert.deepEqual(iterationColumns([],[],[],[],[row])[0].sections,[]);
 const iterationRange=()=>({}),groupLines=()=>[],star='',frontierPoints=()=>[],timingSeries=()=>[];
 const number=x=>x==null||x===''?null:Number(x);
 const line=(name,data,extra={})=>({name,data,...extra});

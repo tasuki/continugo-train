@@ -22,7 +22,7 @@ class PlayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             check_browser_bridge(Path(directory))
 
-    def test_dashboard_startup_skips_native_build_and_inference(self):
+    def test_dashboard_startup_skips_refresh_native_build_and_inference(self):
         with (
             patch("continugo_train.training_data.refresh") as refresh,
             patch.object(play, "ThreadingHTTPServer") as http,
@@ -33,7 +33,7 @@ class PlayTests(unittest.TestCase):
             server = http.return_value.__enter__.return_value
             server.serve_forever.side_effect = KeyboardInterrupt
             play.main([])
-            refresh.assert_called_once_with(play.ROOT)
+            refresh.assert_not_called()
             build.assert_not_called()
             worker.assert_not_called()
             inference.assert_not_called()

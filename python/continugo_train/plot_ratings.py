@@ -343,7 +343,7 @@ def draw_panel(plt, axis, points, labels=False, *, champions_only=False):
 
 
 def larger_board_points(points, output, size, *, champions_only=False):
-    """Independent board ratings, with cg12-r0060 fixed at the 9x9 anchor."""
+    """Independent board ratings, with cg12-r0060 fixed at 1600 on each board."""
     store = Path(output).parent
     anchor = next((p for p in points if p.network == "cg12-r0060"), None)
     if anchor is None:
