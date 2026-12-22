@@ -6,7 +6,7 @@ from pathlib import Path
 from functools import lru_cache
 
 from .rated_paths import game_paths
-from .rating_store import GAME_NAME
+from .rating_store import GAME_NAME, network_sort_key
 from .ratings import _atomic_csv
 
 # Parse root properties only: comments may contain escaped brackets and fake REs.
@@ -61,12 +61,6 @@ def _dashboard_moves(path, mtime_ns, ctime_ns, size):
     from .rated_sgf import TOKENS
 
     return sum(token[1] is not None for token in TOKENS.finditer(path.read_text()))
-
-
-def _network_sort_key(name):
-    parts = re.split(r"([0-9]+)", name)
-    parts[1::2] = map(int, parts[1::2])
-    return parts, name
 
 
 def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", network="",
@@ -140,7 +134,7 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", 
             })
     if family or network:
         names += sorted((name for name in known if name != "random" and included(name)),
-                        key=_network_sort_key)
+                        key=network_sort_key)
     result = []
     for size, board in boards.items():
         active = {name for pair in board["played"] for name in pair}

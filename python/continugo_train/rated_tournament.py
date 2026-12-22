@@ -12,6 +12,7 @@ from . import gate, joint_ratings, ratings
 from .evaluation import EvaluationConfig
 from .paths import utc_now
 from .rate_saved import ArtifactRunner, champion_lock, load_champions, save_champions
+from .rating_store import COLUMNS, network_sort_key
 from .train import atomic_checkpoint
 
 VERSION = "board-rated-tournament-v1"
@@ -37,8 +38,8 @@ def refresh(runner):
             })
     estimates = joint_ratings.fit(records)
     rows = []
-    columns = ["network", "rating", "deviation", "games", "wins", "losses", "draws", "truncated"]
-    for name in state["participants"]:
+    # The frozen participant order controls scheduling, not CSV presentation.
+    for name in sorted(state["participants"], key=network_sort_key):
         key = ratings.REFERENCE_ID if name == ANCHOR else name
         if key not in estimates:
             continue  # Do not invent ratings for unplayed networks.
@@ -49,9 +50,9 @@ def refresh(runner):
             values[key] = round(values[key])
         rows.append({"network": name, **values})
     size = state["board_size"]
-    ratings._atomic_csv(runner.root / f"networks{size:02d}.csv", columns, rows)
+    ratings._atomic_csv(runner.root / f"networks{size:02d}.csv", COLUMNS, rows)
     ratings._atomic_csv(
-        runner.root.parent / f"networks{size:02d}.csv", ["lineage", *columns],
+        runner.root.parent / f"networks{size:02d}.csv", ["lineage", *COLUMNS],
         [{"lineage": runner.root.name, **row} for row in rows],
     )
 

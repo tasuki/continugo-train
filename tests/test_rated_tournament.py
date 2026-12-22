@@ -41,6 +41,27 @@ class TournamentRatingsTests(unittest.TestCase):
             self.assertEqual(state["config"]["sizes"], (19,))
             self.assertEqual(state["anchor_rating"], 1600)
 
+    def test_csv_order_is_natural_and_does_not_change_the_schedule(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = Path(temporary) / "lineage"
+            store.mkdir()
+            opponents = ["cg10-r1", "cg9-r10", "cg9-r2"]
+            participants = [ANCHOR, *opponents]
+            for size in (13, 19):
+                state = {
+                    "board_size": size, "participants": participants.copy(),
+                    "jobs": [{
+                        "candidate_name": ANCHOR, "opponent_name": opponent,
+                        "gate": {"games": [{"candidate_black": True, "result": "B+1"}]},
+                    } for opponent in opponents],
+                }
+                refresh(SimpleNamespace(root=store, state=state, check=Mock()))
+                for directory in (store, store.parent):
+                    with (directory / f"networks{size}.csv").open() as stream:
+                        self.assertEqual([row["network"] for row in csv.DictReader(stream)],
+                                         ["cg9-r2", "cg9-r10", "cg10-r1", ANCHOR])
+                self.assertEqual(state["participants"], participants)
+
     def test_board_fit_is_independent_and_anchor_is_exact(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = Path(temporary) / "artifacts/20261122"

@@ -16,6 +16,13 @@ GAME_NAME = re.compile(
 )
 
 
+def network_sort_key(name):
+    """Sort network families and revisions numerically, not lexicographically."""
+    parts = re.split(r"([0-9]+)", name)
+    parts[1::2] = map(int, parts[1::2])
+    return parts, name
+
+
 def refresh(store, config, cache=None, *, visualize=True):
     """Fit header-recorded outcomes; native inspection is only for HTML rendering.
 
