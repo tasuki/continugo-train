@@ -1,6 +1,7 @@
 """Recipe-driven, frozen training campaigns. See docs/current/campaigns.md."""
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -120,22 +121,29 @@ def fork_checkpoint(parent, family, source, digest):
 
 
 def seed_cache(record, binary, density):
-    """Reuse only exact extractor matches; rebuild locally without touching ancestors."""
+    """Keep a local link to compatible cache data, or build a local cache."""
     from .feature_cache import CacheReader, build_cache, sidecar_path
 
     original, target = Path(record["source"]), Path(record["path"])
     destination = sidecar_path(target)
-    if not destination.exists() and not destination.is_symlink():
+    if destination.is_symlink():
+        raise ValueError(f"Expected a local cache, not a symlink: {destination}")
+    if not destination.exists():
         try:
+            # Older campaigns used symlink chains; link the actual cache file.
+            source = sidecar_path(original).resolve(strict=True)
             with CacheReader(
                 original, density=density, binary=binary, file_sha256=record["sha256"]
             ):
                 pass
+            destination.parent.mkdir(exist_ok=True)
+            destination.hardlink_to(source)
         except (FileNotFoundError, ValueError):
             build_cache(target, density=density, binary=binary)
-        else:
-            destination.parent.mkdir(exist_ok=True)
-            destination.symlink_to(sidecar_path(original).resolve())
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            build_cache(target, density=density, binary=binary)
     with CacheReader(target, density=density, binary=binary, file_sha256=record["sha256"]):
         pass
     return str(destination.resolve())
@@ -384,7 +392,6 @@ def campaign_runner(run, receipt, *, repository=None):
     """Shared window ordering/cache propagation, reports and boundary ratings."""
     repository = Path(repository or Path.cwd()).resolve()
     from . import loop, plot_timing, timing
-    from .feature_cache import sidecar_path
 
     class CampaignLoop(loop.LoopRunner):
         def __init__(self, root, state, lock_fd):
@@ -406,13 +413,11 @@ def campaign_runner(run, receipt, *, repository=None):
         def snapshots(self):
             super().snapshots()
             for record in self.state["bootstrap"]:
-                source = sidecar_path(Path(record["source"])).resolve()
-                target = sidecar_path(self.path(record["path"]))
-                target.parent.mkdir(exist_ok=True)
-                if not target.exists() and not target.is_symlink():
-                    target.symlink_to(source)
-                if target.resolve() != source or not target.is_file():
-                    raise ValueError(f"Missing or changed bootstrap cache: {target}")
+                seed_cache(
+                    dict(record, path=self.path(record["path"])),
+                    self.config.feature_binary,
+                    self.state["feature_spec"]["samples_per_diameter"],
+                )
 
         def refresh_empty_board(self, report, iteration, *, include_model=None):
             done = iteration.get("empty_board_reports", {})

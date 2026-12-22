@@ -1,5 +1,6 @@
 """Shared campaign policy: freezing, forks, cache compatibility and recovery."""
 
+import errno
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -7,9 +8,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import torch
+from test_features import SGF
 
 from continugo_train import campaign, loop
-from continugo_train.feature_cache import sidecar_path
+from continugo_train.feature_cache import CacheReader, build_cache, sidecar_path
+from continugo_train.features import feature_binary
 
 
 class CampaignTests(unittest.TestCase):
@@ -136,6 +139,9 @@ class CampaignTests(unittest.TestCase):
             root = Path(directory)
             original, target = root / "old/game.sgf", root / "new/game.sgf"
             target.parent.mkdir()
+            source_cache = sidecar_path(original)
+            source_cache.parent.mkdir(parents=True)
+            source_cache.write_bytes(b"old cache")
             record = {"source": str(original), "path": str(target), "sha256": "digest"}
             with (
                 patch("continugo_train.feature_cache.CacheReader") as reader,
@@ -148,7 +154,80 @@ class CampaignTests(unittest.TestCase):
                 result = campaign.seed_cache(record, root / "features", 4)
                 build.assert_called_once_with(target, density=4, binary=root / "features")
                 self.assertEqual(result, str(sidecar_path(target)))
-                self.assertFalse(sidecar_path(original).exists())
+                self.assertEqual(source_cache.read_bytes(), b"old cache")
+
+    def test_seed_and_bootstrap_hardlinks_survive_ancestor_cache_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "cg14/game.sgf"
+            previous = root / "cg15/loop/bootstrap/game.sgf"
+            run = root / "cg16"
+            seed = run / "seed-data/rank-000000.sgf"
+            loop_root = run / "loop"
+            for path in (original, previous, seed):
+                path.parent.mkdir(parents=True)
+                path.write_text(SGF)
+            loop_root.mkdir()
+            binary = feature_binary()
+            build_cache(original, binary=binary)
+            old_cache = sidecar_path(original)
+            previous_cache = sidecar_path(previous)
+            previous_cache.parent.mkdir()
+            previous_cache.symlink_to(old_cache)
+
+            digest = campaign.sha(seed)
+            local_cache = sidecar_path(seed)
+            record = {"source": str(previous), "path": str(seed), "sha256": digest}
+            self.assertEqual(campaign.seed_cache(record, binary, 4), str(local_cache))
+            self.assertFalse(local_cache.is_symlink())
+            self.assertTrue(local_cache.samefile(old_cache))
+            previous_cache.unlink()
+            old_cache.unlink()
+
+            checkpoint = run / "parent.pt"
+            checkpoint.write_bytes(b"checkpoint")
+            initial = {
+                "path": "initial.pt",
+                "source": str(checkpoint),
+                "sha256": campaign.sha(checkpoint),
+            }
+            record = {"path": "bootstrap/game-000000.sgf", "source": str(seed), "sha256": digest}
+            state = {
+                "config": {"feature_binary": str(binary)},
+                "feature_spec": {"samples_per_diameter": 4},
+                "initial_checkpoint": initial,
+                "initial_actor_checkpoint": initial,
+                "snapshots_ready": False,
+                "bootstrap": [record],
+            }
+            runner = campaign.campaign_runner(run, {})(loop_root, state, None)
+            runner.snapshots()
+            snapshot = loop_root / record["path"]
+            snapshot_cache = sidecar_path(snapshot)
+            self.assertFalse(snapshot_cache.is_symlink())
+            self.assertTrue(snapshot_cache.samefile(local_cache))
+            local_cache.unlink()
+            seed.unlink()
+            runner.snapshots()
+            with CacheReader(snapshot, binary=binary) as reader:
+                self.assertEqual(reader.load(0).ply, 0)
+
+    def test_cross_filesystem_seed_cache_is_rebuilt_locally(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, target = root / "old/game.sgf", root / "new/game.sgf"
+            for path in (original, target):
+                path.parent.mkdir()
+                path.write_text(SGF)
+            binary = feature_binary()
+            build_cache(original, binary=binary)
+            record = {"source": str(original), "path": str(target), "sha256": campaign.sha(target)}
+            with patch.object(Path, "hardlink_to", side_effect=OSError(errno.EXDEV, "cross-device")):
+                result = campaign.seed_cache(record, binary, 4)
+            self.assertEqual(result, str(sidecar_path(target)))
+            self.assertFalse(sidecar_path(target).samefile(sidecar_path(original)))
+            with CacheReader(target, binary=binary) as reader:
+                self.assertEqual(reader.load(0).ply, 0)
 
     def test_shared_runner_preserves_bootstrap_order_and_disabled_ratings(self):
         with tempfile.TemporaryDirectory() as directory:

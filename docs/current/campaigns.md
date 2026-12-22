@@ -22,11 +22,20 @@ recipe and binaries into the recipe's output directory. `runtime.json` records
 SHA-256 fingerprints and source revision. The supervisor re-execs that frozen
 package; children use it too. Subsequent invocations verify rather than overwrite
 it. Changed recipes/runtime require a new campaign. `--prepare-only` builds and
-prepares window games/checkpoints but launches no games or training. Exact-compatible
-seed caches are shared by symlink (keep those ancestral caches available). Missing
-or extractor-incompatible caches are rebuilt in the new campaign, never rewritten
-or relabeled in historical campaigns. Preparation reports progress on stdout;
-redirect stdout/stderr to `<output>/run.log` for unattended runs.
+prepares window games/checkpoints but launches no games or training. Newly frozen
+forks hardlink compatible caches into `seed-data/features/`, following any symlinks
+in the source campaign to the actual cache files. Missing or incompatible caches,
+and caches that cannot be hardlinked across filesystems, are rebuilt locally. The
+loop also hardlinks its bootstrap caches rather than symlinking them.
+
+Once fork preparation succeeds (`status.json` says `prepared` after
+`--prepare-only`, or `launch.json` has been written), the new fork no longer needs
+ancestral cache paths. Unlinking the old caches won't break the new fork, but may
+break older runs that still need them, including older frozen runs using symlinks.
+Only caches not retained by another hardlink free disk space. Keep the SGFs,
+checkpoints, and loop state if you still need them for recovery or other forks.
+Preparation reports progress on stdout; redirect stdout/stderr to
+`<output>/run.log` for unattended runs.
 
 The launcher passes an absolute `CONTINUGO_VIEWER_BUNDLE` path to the frozen
 runtime so rating reports can find the shared viewer outside the campaign tree.
