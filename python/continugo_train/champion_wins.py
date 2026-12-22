@@ -63,6 +63,12 @@ def _dashboard_moves(path, mtime_ns, ctime_ns, size):
     return sum(token[1] is not None for token in TOKENS.finditer(path.read_text()))
 
 
+def _network_sort_key(name):
+    parts = re.split(r"([0-9]+)", name)
+    parts[1::2] = map(int, parts[1::2])
+    return parts, name
+
+
 def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", network="",
                    opponent="", include_games=True):
     """Counts for champions, one family, or a network against all its opponents."""
@@ -134,7 +140,7 @@ def dashboard_data(artifacts_root, sizes=(9, 13, 19), *, family="", lineage="", 
             })
     if family or network:
         names += sorted((name for name in known if name != "random" and included(name)),
-                        key=lambda name: re.sub(r"-r(\d+)$", lambda m: f"-r{int(m[1]):012d}", name))
+                        key=_network_sort_key)
     result = []
     for size, board in boards.items():
         active = {name for pair in board["played"] for name in pair}

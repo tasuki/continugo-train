@@ -163,6 +163,24 @@ class ChampionWinsTests(unittest.TestCase):
             self.assertEqual(board["names"], ["random", "cg1-r0002"])
             self.assertEqual(board["wins"][1][0], "1")
 
+    def test_dashboard_orders_opponents_by_family_and_revision_numbers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            games = root / "sgfs/09/day"
+            games.mkdir(parents=True)
+            network = "cg12-r1"
+            opponents = ["random", "cg9-r2", "cg9-r10", "cg10-r1", "cg11-r1"]
+            for opponent in reversed(opponents):
+                (games / f"{network}-vs-{opponent}-seed1.sgf").write_text(
+                    "(;SZ[9]RE[B+1];B[])"
+                )
+            board, = dashboard_data(root, sizes=(9,), network=network)["boards"]
+            self.assertEqual(board["names"], [*opponents, network])
+            selected = len(opponents)
+            for index, opponent in enumerate(opponents):
+                self.assertEqual(board["wins"][selected][index], "1")
+                self.assertEqual(board["games"][f"{index}:{selected}"][0]["white"], opponent)
+
     def test_invalid_result_does_not_replace_csv(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "game.sgf"
