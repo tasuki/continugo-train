@@ -5,12 +5,43 @@ use crate::{
     buffer_pool::Buffer,
     features::{FeatureExtractor, resolution},
 };
-use continugo_rules::{COORDINATE_ACTIONS, Game};
+use continugo_rules::{Action, COORDINATE_ACTIONS, Game};
 use ort::value::Tensor;
 use rayon::prelude::*;
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc, time::Instant};
 
 pub const MAX_BATCH: usize = 32;
+const GEOMETRY_CELL_LIMIT: usize = 3;
+
+/// Drop lower-scoring coordinates before the within-cell softmax. Illegal
+/// coordinates already have a nonfinite score and cannot take up a slot.
+fn cap_geometry_cells(actions: &[Action], scores: &mut [f32], size: usize) {
+    let mut best = BTreeMap::new();
+    let missing = usize::MAX;
+    for (i, action) in actions.iter().enumerate() {
+        let score = scores[i];
+        if !score.is_finite() {
+            continue;
+        }
+        let top = best
+            .entry(crate::cells::cell(action.index(), size))
+            .or_insert([missing; GEOMETRY_CELL_LIMIT]);
+        if let Some(slot) = top.iter().position(|&other| {
+            other == missing
+                || score > scores[other]
+                || (score == scores[other] && action.index() < actions[other].index())
+        }) {
+            let evicted = top[GEOMETRY_CELL_LIMIT - 1];
+            top[slot..].rotate_right(1);
+            top[slot] = i;
+            if evicted != missing {
+                scores[evicted] = f32::NEG_INFINITY;
+            }
+        } else {
+            scores[i] = f32::NEG_INFINITY;
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum InferenceOutput {
@@ -532,15 +563,13 @@ impl OnnxEvaluator {
                 if shape != [batch as i64, width as i64] || scores.iter().any(|v| !v.is_finite()) {
                     return Err("invalid scorer outputs".into());
                 }
-                for (row, (&i, moves)) in indices.iter().zip(&moves).enumerate() {
+                for (row, moves) in moves.iter().enumerate() {
                     for j in 0..moves.legal.len() {
                         if moves.legal[j] != 0 {
                             raw[row][start + j] = super::root_temperature::logit(
                                 scores[row * width + j],
                                 temperatures[row],
                             );
-                            result[i].as_mut().unwrap().legal
-                                [actions[row][start + j].index() as usize] = 1;
                         }
                     }
                 }
@@ -549,6 +578,9 @@ impl OnnxEvaluator {
                 self.stats.scorer_max_batch = self.stats.scorer_max_batch.max(batch);
             }
             for (row, &i) in indices.iter().enumerate() {
+                if self.geometry_budget.is_some() {
+                    cap_geometry_cells(&actions[row], &mut raw[row], size);
+                }
                 let context = &queries[i].1;
                 let mut maxima = Buffer::filled(size * size, f64::NEG_INFINITY);
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
@@ -578,8 +610,9 @@ impl OnnxEvaluator {
                     if score.is_finite() {
                         let cell = crate::cells::cell(action.index(), size);
                         let local_logp = f64::from(score) - maxima[cell] - sums[cell].ln();
-                        evaluation.logits[action.index() as usize] =
-                            (cell_logp[cell] + local_logp) as f32;
+                        let index = action.index() as usize;
+                        evaluation.legal[index] = 1;
+                        evaluation.logits[index] = (cell_logp[cell] + local_logp) as f32;
                     }
                 }
                 evaluation.logits[COORDINATE_ACTIONS as usize] = pass_logp as f32;
@@ -588,5 +621,23 @@ impl OnnxEvaluator {
             self.stats.scorer_positions += batch as u64;
         }
         Ok(result.into_iter().map(Option::unwrap).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_keeps_best_legal_scores_per_cell_with_stable_ties() {
+        let actions =
+            [5, 6, 4, 3, 7, 8, 970, 971, 999_002].map(|id| Action::from_index(id).unwrap());
+        let absent = f32::NEG_INFINITY;
+        let mut scores = [2.0, 0.0, 2.0, 2.0, absent, 3.0, 0.0, absent, absent];
+        cap_geometry_cells(&actions, &mut scores, 2);
+        assert_eq!(
+            scores,
+            [absent, absent, 2.0, 2.0, absent, 3.0, 0.0, absent, absent]
+        );
     }
 }

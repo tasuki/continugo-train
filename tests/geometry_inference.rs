@@ -4,7 +4,7 @@ use continugo_train::inference::{Evaluator, InferenceDevice, InferenceOutput, On
 use std::path::PathBuf;
 
 #[test]
-#[ignore = "set CONTINUGO_GEOMETRY_MODEL and ORT_DYLIB_PATH to existing schema-5 artifacts"]
+#[ignore = "set CONTINUGO_GEOMETRY_MODEL and ORT_DYLIB_PATH to existing geometry-capable artifacts"]
 fn geometry_policy_preserves_pass_cache_batching_and_value_only_semantics() {
     let model = PathBuf::from(std::env::var_os("CONTINUGO_GEOMETRY_MODEL").unwrap());
     let mut evaluator = OnnxEvaluator::load(&model, None, 1, InferenceDevice::Cpu).unwrap();
@@ -66,9 +66,17 @@ fn geometry_policy_preserves_pass_cache_batching_and_value_only_semantics() {
         evaluator.samples_per_diameter(),
     )
     .unwrap();
+    let mut retained = vec![0; resolution * resolution];
+    let mut complete = vec![0; resolution * resolution];
     for (i, &legal) in a.legal.iter().enumerate() {
+        assert_eq!(legal != 0, a.logits[i].is_finite());
+        if baseline.legal[i] != 0 {
+            complete[continugo_train::cells::cell(i as u32, resolution)] += 1;
+        }
         if legal != 0 {
-            assert!(selected.contains(&continugo_train::cells::cell(i as u32, resolution)));
+            let cell = continugo_train::cells::cell(i as u32, resolution);
+            retained[cell] += 1;
+            assert!(selected.contains(&cell));
             game.play(Spot {
                 x: (i % 1000) as i32,
                 y: (i / 1000) as i32,
@@ -76,6 +84,9 @@ fn geometry_policy_preserves_pass_cache_batching_and_value_only_semantics() {
             .unwrap();
         }
     }
+    assert!(retained.iter().all(|&count| count <= 3));
+    assert!(retained.contains(&3));
+    assert!(complete.iter().any(|&count| count > 3));
     assert_eq!(evaluator.stats.encoder_positions, 1); // estimate -> policy reuses geometry
     evaluator.configure_features(4, 1 << 30).unwrap();
     let batch = evaluator

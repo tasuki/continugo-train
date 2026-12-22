@@ -110,11 +110,13 @@ random reservations are not silently discarded to meet the target.
 
 Only the shortlist receives authoritative legality, capture, connection and
 splitting features. Illegal proposals are rejected. Splitting uses actual child
-survivors after captures. The existing fine NN ranks the legal alternatives.
+survivors after captures. After fine scoring, geometry-based search keeps up to
+three legal coordinates per cell, ranked by fine score (ties favor lower action
+IDs). This does not change complete-cell inference or training.
 
 Policy normalization preserves global coarse pass mass. Selected nonempty cells
 share placement mass according to their coarse weights, with a local softmax over
-each cell's shortlisted legal coordinates. This is a restricted-domain policy,
+each cell's retained coordinates. This is a restricted-domain policy,
 not complete-cell or exhaustive full-board inference.
 
 Source bits are `1` Extend, `2` Join, `4` Hug, `16` Capture and `32` Random.

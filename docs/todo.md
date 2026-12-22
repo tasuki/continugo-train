@@ -4,7 +4,6 @@ Remove tasks when done. Favor changes that improve playing strength per hour.
 
 ## Training efficiency
 
-- [ ] **Top priority:** Measure how the new three-move cap affects passing and playing strength. Separately, test pooling move visits by cell. [Background](../scratch/20261218-coarse-fine/README.md)
 - [ ] Test endgame safeguards against filling your own eyes and playing self-capturing moves, without blocking useful captures. [KataGo reference][kg-ending]
 - [ ] Measure how often games drag on after repeated passes. If it's common, test skipping moves in already settled areas. [KataGo reference][kg-ending]
 - [ ] Test whether search explores more efficiently when it uses what it has learned about existing moves to decide when to try new ones. [KataGo reference][kg-selection]

@@ -328,8 +328,10 @@ pool, diversity ranking, or padding to a target count. The budget remains soft:
 log overflow instead of silently dropping selected geometric opportunities.
 Only the direct shortlist receives authoritative legality/tactical/splitting
 features. Illegal proposals are removed; adaptive refill is not yet implemented.
-The existing fine NN and normalization operate on this **restricted domain**;
-pass keeps its coarse mass. Training remains complete-cell `cells-v1`, unchanged.
+After fine scoring, geometry mode keeps the top three legal coordinates per cell
+(or fewer if fewer are legal). The within-cell softmax uses only those retained;
+cell and pass mass stay the same. Complete-cell inference and `cells-v1` training
+are unchanged, as is final move selection.
 
 `proposal_seconds`, `proposal_preliminary`, and `proposal_overflow` report extra
 CPU work separately from fine extraction. With `infer --profile-json`,
