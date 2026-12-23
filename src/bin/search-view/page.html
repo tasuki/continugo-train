@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One ContinuGo search</title>
+<style>
+  :root { color-scheme: light; font: 16px system-ui, sans-serif; color: #24292c; background: #f7f6f1; }
+  body { max-width: 1160px; margin: 24px auto; padding: 0 16px; }
+  h1 { margin: 0 0 5px; font-size: clamp(1.35rem, 3vw, 2rem); }
+  h2 { font-size: 1.15rem; margin: 8px 0; }
+  p { line-height: 1.45; margin: 8px 0; }
+  .dim { color: #555d60; }
+  .controls, .info { background: white; border: 1px solid #dcded8; border-radius: 10px; padding: 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0; }
+  button { font: inherit; border: 1px solid #b5bdbd; background: #f6f8f6; border-radius: 5px; padding: 6px 10px; }
+  button:not(:disabled) { cursor: pointer; }
+  input[type=range] { flex: 1; min-width: 140px; accent-color: #16616d; }
+  #counter { min-width: 10ch; text-align: center; font-variant-numeric: tabular-nums; }
+  main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); gap: 16px; align-items: start; }
+  .board { position: relative; aspect-ratio: 1; }
+  #mark { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .tag { display: inline-block; font-weight: 650; font-size: .82rem; padding: 3px 7px; border-radius: 4px; background: #ecefea; }
+  .new { background: #d7f6ec; color: #005646; }
+  .again { background: #ecdfff; color: #522099; }
+  .chosen { background: #fceac1; color: #744700; }
+  .path { display: flex; flex-wrap: wrap; gap: 5px; min-height: 24px; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin-bottom: 0; }
+  dt { color: #555d60; } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  details { margin-top: 16px; overflow-wrap: anywhere; } summary { cursor: pointer; }
+  pre { font-size: .85rem; white-space: pre-wrap; }
+  table { width: 100%; text-align: left; border-collapse: collapse; margin: 8px 0; font-variant-numeric: tabular-nums; }
+  td, th { padding: 5px; border-bottom: 1px solid #dcded8; }
+  #error { color: #a00; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+</style>
+<h1 id="title">One ContinuGo search</h1>
+<p id="subtitle" class="dim"></p>
+<div class="controls" aria-label="Search timeline">
+  <button id="prev-sim" title="Previous simulation (Up)" aria-label="Previous simulation">↑ sim</button>
+  <button id="prev" title="Previous event (Left)" aria-label="Previous event">←</button>
+  <input id="step" type="range" min="0" value="0" aria-label="Search event">
+  <output id="counter" for="step"></output>
+  <button id="next" title="Next event (Right)" aria-label="Next event">→</button>
+  <button id="next-sim" title="Next simulation (Down)" aria-label="Next simulation">↓ sim</button>
+  <label><input id="visits-only" type="checkbox"> Move visits only</label>
+  <button id="revisit">First revisit</button>
+  <button id="choice" title="Final choice (End)">Final choice</button>
+</div>
+<p id="error" role="alert" hidden></p>
+<main>
+  <div>
+    <div class="board">
+      <div id="position"></div>
+      <svg id="mark" viewBox="0 0 1000 1000" aria-hidden="true"><circle id="outline" fill="none" stroke="white"/><circle id="ring" fill="none"/></svg>
+    </div>
+    <p><span class="tag new">Solid teal · first visit</span> <span class="tag again">Dashed purple · revisit</span></p>
+    <p class="dim">Only the current search path is on the board. It rewinds during backup and resets at each simulation. A pass has no board marker.</p>
+  </div>
+  <section class="info" aria-label="Current event">
+    <p id="context" class="dim"></p>
+    <div id="path" class="path" aria-label="Current path"></div>
+    <h2 id="event" aria-live="polite"></h2>
+    <p id="description"></p>
+    <dl id="facts" class="facts"></dl>
+    <div id="result" hidden>
+      <table><thead><tr><th>Move</th><th>Rerun visits</th><th>SGF visits</th></tr></thead><tbody id="leaders"></tbody></table>
+      <p class="dim">Top five by rerun visits, plus either chosen move if not in the top five. Coordinates are on ContinuGo’s 1000 × 1000 board; y grows downward.</p>
+    </div>
+  </section>
+</main>
+<details>
+  <summary>Source &amp; search settings</summary>
+  <p>This is a fresh, seeded rerun, not a reconstruction of the training-time trace. The SGF saves the chosen move and aggregate root visits, not the traversal or the RNG state at this ply.</p>
+  <p>Widening allows up to <code>ceil(widening × parent visits^exponent)</code> placements, not counting pass. When selecting from existing children, <code>U = cpuct × √parent visits × P / (1 + child visits)</code>. The placement priors are renormalized over inserted placements; pass has its own fixed mass.</p>
+  <p id="source"></p><pre id="settings"></pre>
+  <p><a href="trace.json">Raw trace JSON</a></p>
+</details>
+<script type="application/json" id="search-data">__SEARCH_DATA_JSON__</script>
+<script src="continugo-viewer.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const d = JSON.parse($('search-data').textContent);
+  const prefix = d.prefix.slice(0, d.prefix.lastIndexOf(')'));
+  const pass = 1000000;
+  const xy = id => [id % 1000, Math.floor(id / 1000)];
+  const label = id => id == null ? 'not recorded' : id === pass ? 'pass' : `(${xy(id).join(', ')})`;
+  const isBlack = ply => d.black_to_move === ((ply - d.ply) % 2 === 0);
+  const color = ply => isBlack(ply) ? 'Black' : 'White';
+  const record = (id, ply) => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const coord = id === pass ? '' : xy(id).map(n => alphabet[Math.floor(n / 52)] + alphabet[n % 52]).join('');
+    return `;${isBlack(ply) ? 'B' : 'W'}[${coord}]`;
+  };
+  const f = n => n == null ? 'unknown' : n.toFixed(4);
+  const pct = n => `${(n * 100).toFixed(2)}%`;
+  const path = [];
+  let simulation = 0;
+  const jumps = [0];
+  const frames = d.frames.map((frame, i) => {
+    const { ply, event, action, child_visits } = frame;
+    path.length = ply - d.ply;
+    if (event === 'start') { simulation = frame.simulation; jumps.push(i); }
+    if (event === 'descend') path.push({ action, ply, first: child_visits === 0 });
+    return { ...frame, simulation, path: path.slice() };
+  });
+  jumps.push(frames.length);
+  frames.push({ event: 'result', ply: d.ply, simulation, path: [{ action: d.chosen, ply: d.ply, choice: true }] });
+  const all = frames.map((_, i) => i);
+  const end = frames.length - 1;
+  const visits = all.filter(i => i === 0 || i === end || frames[i].event === 'descend');
+  const firstRevisit = frames.findIndex(s => s.event === 'descend' && s.child_visits > 0);
+  $('revisit').disabled = firstRevisit < 0;
+  $('title').textContent = `${d.size}×${d.size} · move ${d.ply + 1} · ${color(d.ply)} to play`;
+  $('subtitle').textContent = `${d.mode} · komi ${d.komi} · ${d.config.simulations} simulations · search seed ${d.seed} · rerun`;
+  const match = d.recorded_model_id == null ? '' : d.recorded_model_id === d.model_id ? ' (matches SGF)' : ' (differs from SGF)';
+  $('source').textContent = `SGF: ${d.sgf} · ply ${d.ply} · game seed ${d.game_seed ?? 'not recorded'} · model: ${d.model} (${d.device}) · ID ${d.model_id}${match}`;
+  $('settings').textContent = JSON.stringify({ root_noise: d.root_noise, ...d.config }, null, 2);
+  const node = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
+  const rootVisits = new Map(d.policy);
+  const savedVisits = new Map(d.recorded_policy || []);
+  for (const id of new Set([...d.policy.slice(0, 5).map(([id]) => id), d.chosen, d.recorded])) {
+    if (id == null) continue;
+    const tags = [id === d.chosen && 'rerun choice', id === d.recorded && 'SGF move'].filter(Boolean).join(', ');
+    const row = document.createElement('tr');
+    row.append(node('td', label(id) + (tags ? ` · ${tags}` : '')), node('td', rootVisits.get(id) ?? '—'), node('td', savedVisits.get(id) ?? '—'));
+    $('leaders').append(row);
+  }
+  function estimateFacts(e) {
+    return e ? [['Outcome head', f(e.value)], ['Expected margin', `${(e.score * d.size ** 2).toFixed(1)} ± ${(e.score_stdev * d.size ** 2).toFixed(1)} points (mean ± σ)`]] : [];
+  }
+  function describe(s) {
+    switch (s.event) {
+      case 'root': return ['Evaluate the root', `The network evaluates the saved position. This seeds the root with one local visit before any move is visited.${d.config.rollout ? ' In rollout mode the root critic sets the score center but contributes no value evidence.' : ''}`,
+        [...estimateFacts(s.estimate), ['Root critic utility', f(s.utility)], ['Fixed score center', `${s.center_black.toFixed(1)} points, Black-relative`]]];
+      case 'start': return ['Restart at the root', 'Start the next simulation from the saved position, with all earlier search statistics intact.', []];
+      case 'pass_added': return ['Add pass without visiting it', s.terminal_q == null ? 'Pass is enumerated before placements. It starts at zero visits and is evaluated only if selected.' : 'Passing here would finish the game. Search knows its exact utility before giving it a visit.',
+        [['Pass visits', 0], ...(s.terminal_q == null ? [] : [['Exact Q', f(s.terminal_q)]])]];
+      case 'policy': return ['Prepare the placement queue', 'Draw from a mixture of the conditional network policy and uniform candidates inside the evaluated cells. Duplicate draws merge their importance weights; queued moves are not children yet.',
+        [['Unique queued placements', s.queued], ['Pass prior', pct(s.pass_prior)], ['Independent mixture', pct(d.config.independent_exploration)]]];
+      case 'descend': {
+        const widen = s.reason === 'widen';
+        const first = s.child_visits === 0;
+        const note = widen ? 'Progressive widening takes the next distinct placement from the queue and visits it immediately, without a PUCT contest.' :
+          `${s.queued === 0 ? 'The placement queue is empty.' : 'The placement limit has been reached.'} PUCT picks the highest Q − cost + U among the children already in the tree.`;
+        return [`${widen ? 'Add & visit' : first ? 'First visit to' : 'Revisit'} ${label(s.action)}`, note,
+          [['Mover', color(s.ply)], ['Child visits before', s.child_visits], ['Parent visits before', s.parent_visits],
+           ['Placements / limit before', `${s.placements} / ${s.widening_limit}`], ['Queue before', s.queued], ['Selection cost', f(s.cost)],
+           ...(widen ? [['Merged importance weight', f(s.importance)]] : [['Q · parent perspective', f(s.q)], ['Prior P', pct(s.prior)], ['U · exploration bonus', f(s.u)], ['PUCT score', f(s.score)]])]];
+      }
+      case 'leaf': return [s.terminal ? 'Score a terminal leaf' : 'Evaluate a new leaf', s.terminal ? 'Exact game utility, no network query.' : s.estimate ? 'On the first visit only the critic is needed. The placement queue is deferred until the search returns to this node.' : 'This configuration gets its leaf evidence from rollouts.',
+        [...estimateFacts(s.estimate), ['Leaf utility', f(s.utility)], ['Node visits after', s.visits]]];
+      case 'backup': return ['Back up one level', 'Rebuild this node’s value from its own leaf evidence and the current child values, downweighting weaker replies without removing visits.',
+        [['Node visits after', s.visits], ['Visits with value evidence', s.value_visits], ['Mean utility', f(s.mean)]]];
+      case 'result': return [`Rerun chose ${label(d.chosen)}`, `Original SGF move: ${label(d.recorded)}. The rerun samples from root visits at temperature ${d.temperature.toFixed(3)}${d.temperature === 0 ? ' (highest visits)' : ''}.`,
+        [['Simulations', d.config.simulations], ['Root placements visited', d.policy.filter(([id, n]) => id !== pass && n > 0).length]]];
+    }
+  }
+  try {
+    const viewer = ContinugoViewer.mount($('position'), { sgf: prefix + ')', showPolicy: false, hover: true });
+    let shown = all;
+    let cursor = 0;
+    let currentSgf;
+    function render(target) {
+      cursor = Math.min(shown.length - 1, Math.max(0, target));
+      const s = frames[shown[cursor]];
+      const sgf = prefix + s.path.map(p => record(p.action, p.ply)).join('') + ')';
+      if (sgf !== currentSgf) { viewer.update({ sgf }); currentSgf = sgf; }
+      const tip = s.path.at(-1);
+      const mark = (s.event === 'descend' || s.event === 'result') && tip.action !== pass;
+      $('mark').style.display = mark ? '' : 'none';
+      if (mark) {
+        const [x, y] = xy(tip.action);
+        for (const id of ['ring', 'outline']) {
+          const circle = $(id);
+          circle.setAttribute('cx', x);
+          circle.setAttribute('cy', y);
+          circle.setAttribute('r', d.radius * .78);
+          circle.setAttribute('stroke-width', id === 'ring' ? 5 : 8);
+        }
+        $('ring').setAttribute('stroke', tip.choice ? '#a45d00' : tip.first ? '#007a61' : '#7728c9');
+        $('ring').setAttribute('stroke-dasharray', tip.first || tip.choice ? 'none' : '7 5');
+      }
+      $('step').max = shown.length - 1;
+      $('step').value = cursor;
+      $('step').setAttribute('aria-valuetext', `${cursor + 1} of ${shown.length}`);
+      $('counter').textContent = `${cursor + 1} / ${shown.length}`;
+      $('prev').disabled = cursor === 0;
+      $('next').disabled = cursor === shown.length - 1;
+      $('prev-sim').disabled = $('prev').disabled;
+      $('next-sim').disabled = $('next').disabled;
+      const phase = s.event === 'result' ? 'Final choice' : s.simulation === 0 ? 'Setup' : `Simulation ${s.simulation} / ${d.config.simulations}`;
+      const shownPly = d.ply + s.path.length;
+      $('context').textContent = `${phase} · depth ${s.path.length} · ${s.event === 'leaf' && s.terminal ? 'game over' : `${color(shownPly)} to move`}`;
+      $('path').replaceChildren(...(s.path.length ? s.path.map(p => node('span', `${color(p.ply)[0]} ${label(p.action)}`, `tag ${p.choice ? 'chosen' : p.first ? 'new' : 'again'}`)) : [node('span', 'Root position', 'tag')]));
+      const [heading, description, facts] = describe(s);
+      $('event').textContent = heading;
+      $('description').textContent = description;
+      $('facts').replaceChildren(...facts.flatMap(([k, v]) => [node('dt', k), node('dd', v)]));
+      $('result').hidden = s.event !== 'result';
+    }
+    const jump = i => render(shown.findIndex(frame => frame >= i));
+    const simJumps = () => shown === all ? jumps : shown.filter((i, j) => i === end || j === 0 || frames[i].simulation !== frames[shown[j - 1]].simulation);
+    const back = () => jump(simJumps().findLast(i => i < shown[cursor]) ?? 0);
+    const forward = () => jump(simJumps().find(i => i > shown[cursor]) ?? end);
+    const choice = () => jump(end);
+    $('step').addEventListener('input', e => render(Number(e.target.value)));
+    $('prev').onclick = () => render(cursor - 1);
+    $('next').onclick = () => render(cursor + 1);
+    $('prev-sim').onclick = back;
+    $('next-sim').onclick = forward;
+    $('revisit').onclick = () => jump(firstRevisit);
+    $('choice').onclick = choice;
+    $('visits-only').onchange = e => {
+      const i = shown[cursor];
+      shown = e.target.checked ? visits : all;
+      jump(i);
+    };
+    document.addEventListener('keydown', e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.matches('input, textarea, select, [contenteditable]')) return;
+      const nav = { ArrowLeft: () => render(cursor - 1), ArrowRight: () => render(cursor + 1), ArrowUp: back, ArrowDown: forward, Home: () => render(0), End: choice }[e.key];
+      if (nav) { e.preventDefault(); nav(); }
+    });
+    render(0);
+  } catch (e) {
+    $('error').hidden = false;
+    $('error').textContent = `Viewer error: ${e.message}`;
+  }
+})();
+</script>
+</html>

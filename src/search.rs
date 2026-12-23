@@ -5,13 +5,15 @@ use crate::{
 use continugo_analysis::SmallEyeAnalysis;
 use continugo_rules::{Color, Game, PreparedGame, territory};
 use rand::Rng;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 pub mod rollout;
+pub mod trace;
 mod useless_move;
 use crate::score_utility::{UtilityConfig, UtilityContext};
 use rollout::{RolloutConfig, RolloutStats};
+use trace::{Event, Frame, Recorder, Selection};
 
 pub(crate) const SMALL_EYE_PENALTY_POINTS: f64 = 0.5;
 
@@ -30,7 +32,7 @@ impl<'a> RootEyes<'a> {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SearchConfig {
     pub simulations: u32,
     /// Self-play move sampling schedule; evaluation always uses maximum visits.
@@ -54,7 +56,7 @@ pub struct SearchConfig {
     /// Maximum root-only useless move penalty, in board points; zero disables it.
     pub useless_move_penalty_points: f64,
     /// Explicit unguided bootstrap guidance; never enabled for neural search.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bootstrap_avoid_eyes: bool,
     /// Experimental cold-start evaluation; None retains the normal leaf evaluator.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -399,6 +401,7 @@ impl Node {
         Ok((value, estimate))
     }
 
+    #[cfg(test)]
     fn simulate_neural(
         &mut self,
         evaluator: &mut dyn Evaluator,
@@ -407,15 +410,48 @@ impl Node {
         stats: &mut RolloutStats,
         eyes: Option<&mut RootEyes<'_>>,
     ) -> Result<Option<SearchValue>, String> {
+        self.simulate_neural_recorded(evaluator, config, rng, stats, eyes, &mut Recorder(None))
+    }
+
+    fn simulate_neural_recorded(
+        &mut self,
+        evaluator: &mut dyn Evaluator,
+        config: &SearchConfig,
+        rng: &mut impl Rng,
+        stats: &mut RolloutStats,
+        eyes: Option<&mut RootEyes<'_>>,
+        trace: &mut Recorder,
+    ) -> Result<Option<SearchValue>, String> {
         debug_assert!(eyes.is_none() || self.is_root);
+        let ply = self.game.record().len();
         if self.game.is_finished() {
-            return Ok(self.update_estimate(Some(terminal_search_value(
-                &self.game,
-                self.utility_context(config),
-            ))));
+            let value = terminal_search_value(&self.game, self.utility_context(config));
+            trace.emit(|| Frame {
+                ply,
+                event: Event::Leaf {
+                    visits: self.visits + 1,
+                    terminal: true,
+                    estimate: None,
+                    utility: Some(value.value),
+                },
+            });
+            return Ok(self.update_estimate(Some(value)));
         }
+        let pass_added = self.children.is_empty();
         self.expand_pass(config, rng)?;
+        if pass_added {
+            trace.emit(|| Frame {
+                ply,
+                event: Event::PassAdded {
+                    terminal_q: self.children[0]
+                        .child
+                        .terminal_value
+                        .map(|v| v.flipped().value),
+                },
+            });
+        }
         if self.visits == 0 {
+            let mut estimate = None;
             let value = if let Some(rollout) = &config.rollout {
                 rollout::evaluate(
                     &self.game,
@@ -426,27 +462,39 @@ impl Node {
                     stats,
                 )
             } else {
+                let leaf = evaluator.estimate(&self.game)?;
+                estimate = Some(leaf);
                 Some(
-                    evaluator
-                        .estimate(&self.game)?
-                        .utility(
-                            self.utility_context(config),
-                            color_sign(self.game.on_move()),
-                        )?
-                        .into(),
+                    leaf.utility(
+                        self.utility_context(config),
+                        color_sign(self.game.on_move()),
+                    )?
+                    .into(),
                 )
             };
+            trace.emit(|| Frame {
+                ply,
+                event: Event::Leaf {
+                    visits: 1,
+                    terminal: false,
+                    estimate,
+                    utility: value.map(|v| v.value),
+                },
+            });
             return Ok(self.update_estimate(value));
         }
         // Most new leaves are never expanded: skip cell selection and exact
         // scoring for value queries. Materialize policy on a subsequent visit.
         if self.neural.is_none() {
             self.evaluate_neural(evaluator, config, rng)?;
+            trace.emit(|| self.policy_frame());
         }
         let policy = self.neural.as_mut().expect("evaluated before expansion");
+        let queued = policy.candidates.len();
+        let placements = self.children.len() - 1;
         let limit = (config.widening * f64::from(self.visits).powf(config.widening_exponent)).ceil()
             as usize;
-        if self.children.len() - 1 < limit
+        if placements < limit
             && let Some((action, importance)) = policy.candidates.pop()
         {
             let game = self
@@ -472,6 +520,19 @@ impl Node {
             child.importance = importance;
             child.useless_move_cost = cost;
             self.children.push(Edge { action, child });
+            trace.emit(|| Frame {
+                ply,
+                event: Event::Descend {
+                    action: action.index(),
+                    child_visits: 0,
+                    parent_visits: self.visits,
+                    placements,
+                    widening_limit: limit,
+                    queued,
+                    cost,
+                    reason: Selection::Widen { importance },
+                },
+            });
             // A newly proposed action always gets a real evaluation, even if the
             // network undervalues it. This preserves independent exploration.
             let value = self
@@ -479,9 +540,9 @@ impl Node {
                 .last_mut()
                 .unwrap()
                 .child
-                .simulate_neural(evaluator, config, rng, stats, None)?
+                .simulate_neural_recorded(evaluator, config, rng, stats, None, trace)?
                 .map(SearchValue::flipped);
-            return Ok(self.backup_children(value));
+            return Ok(self.backup_recorded(value, trace));
         }
         let placement_weight: f64 = self
             .children
@@ -492,30 +553,82 @@ impl Node {
         let exploration = config.cpuct * f64::from(self.visits).sqrt();
         let pass = policy.pass;
         let placement = policy.placement;
-        let best = self
+        let prior = |index: usize, edge: &Edge| {
+            if index == 0 {
+                pass
+            } else if placement_weight > 0.0 {
+                placement * edge.child.importance / placement_weight
+            } else {
+                placement / placements as f64
+            }
+        };
+        let bonus = |prior, visits| exploration * prior / (1.0 + f64::from(visits));
+        let (best, score, _) = self
             .children
             .iter()
             .enumerate()
             .map(|(index, edge)| {
-                let prior = if index == 0 {
-                    pass
-                } else if placement_weight > 0.0 {
-                    placement * edge.child.importance / placement_weight
-                } else {
-                    placement / (self.children.len() - 1) as f64
-                };
                 let score = edge.child.opponent_mean() - edge.child.useless_move_cost
-                    + exploration * prior / (1.0 + f64::from(edge.child.visits));
+                    + bonus(prior(index, edge), edge.child.visits);
                 (index, score, rng.random::<u64>())
             })
             .max_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)))
-            .unwrap()
-            .0;
+            .unwrap();
+        trace.emit(|| {
+            let edge = &self.children[best];
+            let prior = prior(best, edge);
+            Frame {
+                ply,
+                event: Event::Descend {
+                    action: edge.action.index(),
+                    child_visits: edge.child.visits,
+                    parent_visits: self.visits,
+                    placements,
+                    widening_limit: limit,
+                    queued,
+                    cost: edge.child.useless_move_cost,
+                    reason: Selection::Puct {
+                        q: edge.child.opponent_mean(),
+                        prior,
+                        u: bonus(prior, edge.child.visits),
+                        score,
+                    },
+                },
+            }
+        });
         let value = self.children[best]
             .child
-            .simulate_neural(evaluator, config, rng, stats, None)?
+            .simulate_neural_recorded(evaluator, config, rng, stats, None, trace)?
             .map(SearchValue::flipped);
-        Ok(self.backup_children(value))
+        Ok(self.backup_recorded(value, trace))
+    }
+
+    fn policy_frame(&self) -> Frame {
+        let policy = self.neural.as_ref().unwrap();
+        Frame {
+            ply: self.game.record().len(),
+            event: Event::Policy {
+                pass_prior: policy.pass,
+                queued: policy.candidates.len(),
+            },
+        }
+    }
+
+    fn backup_recorded(
+        &mut self,
+        value: Option<SearchValue>,
+        trace: &mut Recorder,
+    ) -> Option<SearchValue> {
+        let value = self.backup_children(value);
+        trace.emit(|| Frame {
+            ply: self.game.record().len(),
+            event: Event::Backup {
+                visits: self.visits,
+                value_visits: self.value_visits,
+                mean: self.mean(),
+            },
+        });
+        value
     }
 
     /// Pass is an ordinary action. Only a terminal pass has a known utility;
@@ -823,6 +936,37 @@ pub(crate) fn search_neural_selfplay(
     rng: &mut impl Rng,
     root_noise: bool,
 ) -> Result<SearchResult, String> {
+    search_neural_impl(
+        game,
+        config,
+        evaluator,
+        rng,
+        root_noise,
+        &mut Recorder(None),
+    )
+}
+
+/// Rerun a single position and record the actual search, including optional self-play root noise.
+pub fn trace_neural_search(
+    game: &Game,
+    config: &SearchConfig,
+    evaluator: &mut dyn Evaluator,
+    rng: &mut impl Rng,
+    root_noise: bool,
+) -> Result<(SearchResult, Vec<Frame>), String> {
+    let mut trace = Recorder(Some(Vec::new()));
+    let result = search_neural_impl(game, config, evaluator, rng, root_noise, &mut trace)?;
+    Ok((result, trace.0.unwrap()))
+}
+
+fn search_neural_impl(
+    game: &Game,
+    config: &SearchConfig,
+    evaluator: &mut dyn Evaluator,
+    rng: &mut impl Rng,
+    root_noise: bool,
+    trace: &mut Recorder,
+) -> Result<SearchResult, String> {
     config.validate()?;
     if game.is_finished() {
         return Err("Cannot search a finished game".into());
@@ -840,8 +984,28 @@ pub(crate) fn search_neural_selfplay(
     // supplies no return evidence; subsequent values come only from playouts.
     root.update_estimate(config.rollout.is_none().then_some(value.into()));
     let mut rollout_stats = RolloutStats::default();
-    for _ in 0..config.simulations {
-        root.simulate_neural(evaluator, config, rng, &mut rollout_stats, eyes.as_mut())?;
+    trace.emit(|| Frame {
+        ply: game.record().len(),
+        event: Event::Root {
+            estimate,
+            utility: value,
+            center_black: root.score_center_black,
+        },
+    });
+    trace.emit(|| root.policy_frame());
+    for simulation in 1..=config.simulations {
+        trace.emit(|| Frame {
+            ply: game.record().len(),
+            event: Event::Start { simulation },
+        });
+        root.simulate_neural_recorded(
+            evaluator,
+            config,
+            rng,
+            &mut rollout_stats,
+            eyes.as_mut(),
+            trace,
+        )?;
     }
     Ok(SearchResult {
         rollout_stats,
@@ -1786,6 +1950,68 @@ mod tests {
             value_calls: 0,
             forbid_value: false,
         }
+    }
+
+    #[test]
+    fn trace_counts_first_visits_and_revisits_without_changing_search() {
+        let game = Game::default().play(Spot { x: 500, y: 500 }).unwrap();
+        let config = SearchConfig {
+            simulations: 20,
+            ..Default::default()
+        };
+        let mut plain_rng = StdRng::seed_from_u64(42);
+        let mut trace_rng = plain_rng.clone();
+        let mut plain_eval = misleading(3.0);
+        let mut trace_eval = misleading(3.0);
+        let plain = search_neural(&game, &config, &mut plain_eval, &mut plain_rng).unwrap();
+        let (traced, frames) =
+            trace_neural_search(&game, &config, &mut trace_eval, &mut trace_rng, false).unwrap();
+        let policy = |result: SearchResult| {
+            result
+                .policy
+                .into_iter()
+                .map(|v| (v.action, v.visits))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(policy(plain), policy(traced));
+        assert_eq!(plain_rng.random::<u64>(), trace_rng.random::<u64>());
+        assert_eq!(plain_eval.policy_calls, trace_eval.policy_calls);
+        assert_eq!(plain_eval.value_calls, trace_eval.value_calls);
+
+        let mut path = Vec::new();
+        let mut visits = std::collections::HashMap::<Vec<u32>, u32>::new();
+        let mut first = 0;
+        let mut revisits = 0;
+        let mut root_backups = 0;
+        for frame in frames {
+            let depth = frame.ply - game.record().len();
+            assert!(depth <= path.len());
+            path.truncate(depth);
+            match frame.event {
+                Event::Descend {
+                    action,
+                    child_visits,
+                    ..
+                } => {
+                    path.push(action);
+                    let n = visits.entry(path.clone()).or_default();
+                    assert_eq!(*n, child_visits);
+                    *n += 1;
+                    if child_visits == 0 {
+                        first += 1;
+                    } else {
+                        revisits += 1;
+                    }
+                }
+                Event::Backup { visits, .. } if depth == 0 => {
+                    root_backups += 1;
+                    assert_eq!(visits, root_backups + 1);
+                }
+                _ => {}
+            }
+        }
+        assert!(first > 0 && revisits > 0);
+        assert_eq!(root_backups, config.simulations);
     }
 
     #[test]

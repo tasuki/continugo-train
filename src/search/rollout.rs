@@ -32,7 +32,7 @@ impl RolloutArgs {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
 pub struct RolloutConfig {
     pub playouts: u32,
     pub max_moves: usize,

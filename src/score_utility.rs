@@ -2,7 +2,7 @@
 //! centers and curve widths are in points. The center is fixed for one search.
 use serde::Serialize;
 
-#[derive(clap::Args, Clone, Copy, Debug, Serialize, PartialEq)]
+#[derive(clap::Args, Clone, Copy, Debug, serde::Deserialize, Serialize, PartialEq)]
 pub struct UtilityConfig {
     #[arg(long, default_value_t = 1.0)]
     pub win_loss_utility_factor: f64,

@@ -35,7 +35,7 @@ pub enum Engine {
 
 /// Randomly spend extra search on policy-training positions. The cheap budget
 /// remains SearchConfig::simulations; this schedule never applies to evaluation.
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, Serialize)]
 pub struct PolicySearchConfig {
     pub simulations: u32,
     pub probability: f64,
@@ -54,7 +54,7 @@ pub struct PolicySearchConfig {
 }
 
 impl PolicySearchConfig {
-    fn search_config(&self, cheap: &SearchConfig) -> SearchConfig {
+    pub fn search_config(&self, cheap: &SearchConfig) -> SearchConfig {
         SearchConfig {
             simulations: self.simulations,
             independent_exploration: self
