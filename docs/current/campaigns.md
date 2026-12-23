@@ -156,9 +156,9 @@ Loop settings come directly from
 current `LoopConfig` defaults, not from an ancestral campaign. No tuning overrides
 are necessary. Preparation freezes everything before generation starts.
 
-New campaign evaluators use 9×9, independently of training sizes. Existing shared
-evaluators retain their frozen protocol. Standalone `rate-saved --sizes 9` can
-explicitly choose the board mix when initializing an evaluator, not on resume.
+Champion challenges use 9×9, independently of training sizes. After promotion,
+anchor matches also use 13×13 and 19×19. Existing shared evaluators retain their
+frozen native runtime, search settings and move caps.
 
 ## Iteration timing
 

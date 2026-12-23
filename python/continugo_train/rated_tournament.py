@@ -12,7 +12,7 @@ from . import gate, joint_ratings, ratings
 from .evaluation import EvaluationConfig
 from .paths import utc_now
 from .rate_saved import ArtifactRunner, champion_lock, load_champions, save_champions
-from .rating_store import COLUMNS, network_sort_key
+from .rating_store import refresh_board
 from .train import atomic_checkpoint
 
 VERSION = "board-rated-tournament-v1"
@@ -20,41 +20,12 @@ ANCHOR = joint_ratings.DISPLAY_ANCHOR
 
 
 def refresh(runner):
-    """Fit this board alone; the anchor's uncertainty is deliberately zero."""
-    state = runner.state
-    records = []
-    for job in state["jobs"]:
+    """Keep the board summary inclusive of non-tournament rated evidence."""
+    for job in runner.state["jobs"]:
         for record in (job.get("gate") or {}).get("games", []):
-            if record is None:
-                continue
-            runner.check(record)
-            black, white = job["candidate_name"], job["opponent_name"]
-            if not record["candidate_black"]:
-                black, white = white, black
-            records.append({
-                "black": ratings.REFERENCE_ID if black == ANCHOR else black,
-                "white": ratings.REFERENCE_ID if white == ANCHOR else white,
-                "result": record["result"],
-            })
-    estimates = joint_ratings.fit(records)
-    rows = []
-    # The frozen participant order controls scheduling, not CSV presentation.
-    for name in sorted(state["participants"], key=network_sort_key):
-        key = ratings.REFERENCE_ID if name == ANCHOR else name
-        if key not in estimates:
-            continue  # Do not invent ratings for unplayed networks.
-        values = dict(estimates[key])
-        values["rating"] += joint_ratings.DISPLAY_RATING - 100
-        # Round only the exported view, not the fitted estimates or anchor.
-        for key in ("rating", "deviation"):
-            values[key] = round(values[key])
-        rows.append({"network": name, **values})
-    size = state["board_size"]
-    ratings._atomic_csv(runner.root / f"networks{size:02d}.csv", COLUMNS, rows)
-    ratings._atomic_csv(
-        runner.root.parent / f"networks{size:02d}.csv", ["lineage", *COLUMNS],
-        [{"lineage": runner.root.name, **row} for row in rows],
-    )
+            if record is not None:
+                runner.check(record)
+    refresh_board(runner.root, runner.state["board_size"])
 
 
 class TournamentRunner(ArtifactRunner):

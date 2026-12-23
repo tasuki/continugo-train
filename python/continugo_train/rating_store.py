@@ -90,6 +90,12 @@ def refresh(store, config, cache=None, *, visualize=True):
     return {"states": states}, summary
 
 
+def refresh_board(store, size):
+    from . import lineage_ratings
+
+    return lineage_ratings.refresh_board(Path(store).resolve().parent, size)
+
+
 def main(argv=None):
     import torch
 
@@ -105,6 +111,8 @@ def main(argv=None):
     if args.artifacts_root is not None:
         root = args.artifacts_root.resolve()
         summary = lineage_ratings.refresh(root)
+        for size in (13, 19):
+            lineage_ratings.refresh_board(root, size)
         stores = sorted(root.glob("*/champions.json"))
         if stores:
             plot_ratings.update(stores[0].parent)
@@ -115,6 +123,8 @@ def main(argv=None):
             if not state_path.is_file():
                 parser.error("start rate-saved first to create the evaluator")
             state = torch.load(state_path, map_location="cpu", weights_only=True)
+            for size in (13, 19):
+                refresh_board(store, size)
             state["rating_cache"], summary = refresh(
                 store, EvaluationConfig.from_config(state["config"])
             )

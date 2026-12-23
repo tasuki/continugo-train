@@ -1,4 +1,5 @@
 import copy
+import csv
 import io
 import json
 import re
@@ -19,7 +20,7 @@ from continugo_train.evaluation import EvaluationConfig
 class ScriptedArena(ArenaJobs):
     def __init__(self):
         super().__init__()
-        self.wins = {"reference": 7, "champion-screen": 7, "champion-extension": 21}
+        self.wins = {"reference": 7, "champion-challenge": 7, "history": 2, "anchor": 2}
         self.interrupt_kind = None
 
     def __call__(self, command, logfile, lock_fd, environment=None):
@@ -30,9 +31,13 @@ class ScriptedArena(ArenaJobs):
         end = int(command[command.index("--games") + 1]) + int(
             command[command.index("--game-offset") + 1]
         )
-        kind = (
-            "champion-extension" if end == 30 else "reference" if reference else "champion-screen"
-        )
+        size = command[command.index("--sizes") + 1]
+        if size in ("13", "19"):
+            kind = "anchor"
+        elif end == 4:
+            kind = "history"
+        else:
+            kind = "reference" if reference else "champion-challenge"
         if self.interrupt_kind == kind:
             self.interrupt_kind = None
             if reference:
@@ -83,7 +88,9 @@ class ChampionTests(helpers.LoopHarness):
         self.store = Path(self.state["config"]["model_store"])
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.dict(rate_saved.POLICY, {"evaluation_every": 1}))
+        self.stack.enter_context(patch.dict(rate_saved.POLICY, {
+            "evaluation_every": 1, "challenge_games": 10, "history_games": 4,
+        }))
         self.stack.enter_context(patch.object(loop, "run_process", self.jobs))
 
         def report(_sgf, output, *_args, **_kwargs):
@@ -246,7 +253,7 @@ class ChampionTests(helpers.LoopHarness):
             self.assertNotIn("skipped", registry)
             self.assertNotIn(name, registry["evaluated"])
         matches = list(self.saved_state()["matches"].values())
-        self.assertEqual(len([job for job in matches if job["kind"] == "reference"]), 1)
+        self.assertEqual(len([job for job in matches if job["kind"] == "champion-challenge"]), 1)
         for job in matches:
             if job["kind"].startswith("champion-"):
                 self.assertEqual(job["candidate_name"], "test1-r0005")
@@ -401,49 +408,33 @@ class ChampionTests(helpers.LoopHarness):
                 [row["network"] for row in csv.DictReader(stream)], ["random", *self.ids]
             )
 
-    def test_history_reserves_previous_two_champions_before_rating_neighbors(self):
-        names = ["old", "previous", "incumbent", "near1", "near2", "candidate"]
+    def test_history_uses_only_the_two_immediate_predecessors(self):
+        champions = ["random", "older", "old", "previous", "incumbent", "candidate"]
+        models = set(champions[1:]) | {"rated-non-champion"}
         registry = {
-            "evaluated": dict.fromkeys(names),
-            "history": [{"model": name} for name in
-                        ["random", "old", "previous", "incumbent", "candidate"]],
+            "evaluated": dict.fromkeys(models),
+            "history": [{"model": name} for name in champions],
         }
-        states = {name: {"rating": rating} for name, rating in zip(
-            names, [100, 200, 800, 999, 998, 1000]
-        )}
-        states[rate_saved.ratings.REFERENCE_ID] = {"rating": 0}
         self.assertEqual(
-            rate_saved.history_opponents("candidate", "incumbent", registry, names, states),
-            ["incumbent", "previous", "near1"],
+            rate_saved.history_opponents("incumbent", registry, models),
+            ["incumbent", "previous", "old"],
         )
-        # An unavailable former champion must not block the remaining calibration slot.
+        # A missing model leaves its slot empty; don't backfill from older or non-champions.
         self.assertEqual(
-            rate_saved.history_opponents(
-                "candidate", "incumbent", registry,
-                [name for name in names if name != "previous"], states,
-            ),
-            ["incumbent", "near1", "near2"],
+            rate_saved.history_opponents("incumbent", registry, models - {"previous"}),
+            ["incumbent", "old"],
+        )
+        self.assertEqual(
+            rate_saved.history_opponents("older", registry, models), ["older", "random"],
         )
 
     def test_thresholds(self):
         decide = rate_saved.challenge_decision
-        self.assertEqual(decide({"games": 10, "wins": 6, "draws": 4}), "screen-failed")
-        self.assertEqual(decide({"games": 10, "wins": 7}), "continue")
-        self.assertEqual(
-            decide({"games": 10, "wins": 7}, {"games": 30, "wins": 20}), "challenge-failed"
-        )
-        self.assertEqual(decide({"games": 10, "wins": 7}, {"games": 30, "wins": 21}), "promoted")
-        self.assertNotIn("challenge_every", rate_saved.POLICY)
-        self.assertNotIn("reference_games", rate_saved.POLICY)
-        with patch.dict(
-            rate_saved.POLICY,
-            {"screen_games": 2, "win_rate_required": 0.5, "extension_games": 4},
-        ):
-            self.assertEqual(decide({"games": 2, "wins": 1}), "continue")
-            self.assertEqual(decide({"games": 2, "wins": 1}, {"games": 4, "wins": 2}), "promoted")
-            self.assertEqual(
-                decide({"games": 2, "wins": 1}, {"games": 4, "wins": 1}), "challenge-failed"
-            )
+        with patch.dict(rate_saved.POLICY, {"challenge_games": 100}):
+            self.assertEqual(decide({"games": 100, "wins": 69, "draws": 31}), "challenge-failed")
+            self.assertEqual(decide({"games": 100, "wins": 70, "truncated": 30}), "promoted")
+            with self.assertRaisesRegex(ValueError, "game count"):
+                decide({"games": 99, "wins": 99})
 
     def test_small_metadata_and_single_model_copy(self):
         metadata = saved_models.verify(self.store / "models/test1/r0001")
@@ -464,21 +455,36 @@ class ChampionTests(helpers.LoopHarness):
         self.assertEqual([entry["model"] for entry in registry["history"]], ["random", *self.ids])
         state = self.saved_state()
         matches = list(state["matches"].values())
-        self.assertEqual(len([job for job in matches if job["kind"] == "reference"]), 1)
-        self.assertEqual(len([job for job in matches if job["kind"] == "champion-screen"]), 2)
+        self.assertEqual(len([job for job in matches if job["kind"] == "champion-challenge"]), 3)
         self.assertEqual(len([job for job in matches if job["kind"] == "history"]), 6)
-        self.assertTrue(all(job["games"] == 50 for job in matches if job["kind"] == "history"))
+        self.assertTrue(all(job["games"] == 4 for job in matches if job["kind"] == "history"))
         for name, defeated in zip(self.ids, ["random", *self.ids[:-1]]):
-            opponents = state["trials"][name]["history_opponents"]
-            self.assertIn(defeated, opponents)
-            self.assertLessEqual(len(opponents), 3)
-            self.assertEqual(len(opponents), len(set(opponents)))
-        self.assertEqual(len(state["trials"][self.ids[-1]]["history_opponents"]), 3)
+            jobs = [job for job in matches if job["candidate_name"] == name]
+            self.assertEqual(
+                [(job["board_size"], job["opponent"], job["games"]) for job in jobs
+                 if job["kind"] in ("champion-challenge", "anchor")],
+                [(9, defeated, 10), (13, defeated, 4), (19, defeated, 4)],
+            )
+        self.assertEqual(len({job["seed"] + i for job in matches
+                              for i in range(job["games"] // 2)}), 39)
+        champions = ["random", *self.ids]
+        for i, name in enumerate(self.ids):
+            opponents = champions[i::-1]
+            self.assertEqual(state["trials"][name]["history_opponents"], opponents)
+            self.assertEqual(
+                [(job["board_size"], job["opponent"]) for job in matches
+                 if job["candidate_name"] == name and job["kind"] == "history"],
+                [(9, opponent) for opponent in opponents],
+            )
         self.assertEqual(state["rating_protocol"]["search"]["simulations"], 128)
         sgfs = list((self.store / "sgfs").glob("*/*/*.sgf"))
-        self.assertEqual(len(sgfs), 420)
+        self.assertEqual(len(sgfs), 78)
         self.assertTrue(all(rating_store.GAME_NAME.fullmatch(path.name) for path in sgfs))
-        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.nn.html"))), 420)
+        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.nn.html"))), 54)
+        for size in (13, 19):
+            with (self.store / f"networks{size}.csv").open() as stream:
+                games = {row["network"]: int(row["games"]) for row in csv.DictReader(stream)}
+            self.assertEqual(games, {"random": 4, self.ids[0]: 8, self.ids[1]: 8, self.ids[2]: 4})
         summary = (self.store / "networks09.csv").read_bytes()
         rating_store.refresh(
             self.store, EvaluationConfig.from_config(state["config"]), visualize=False
@@ -491,15 +497,18 @@ class ChampionTests(helpers.LoopHarness):
         self.assertEqual(len(self.jobs.calls), calls)
 
     def test_neural_challengers_rejected_without_random_games(self):
-        self.jobs.wins["champion-screen"] = 6
+        self.jobs.wins["champion-challenge"] = 6
         self.evaluate()
         state = self.saved_state()
-        references = [j for j in state["matches"].values() if j["kind"] == "reference"]
+        references = [j for j in state["matches"].values()
+                      if j["kind"] == "champion-challenge" and j["opponent"] == "random"]
         self.assertEqual([j["candidate_name"] for j in references], [self.ids[0]])
         registry = rate_saved.load_champions(self.store)
         self.assertEqual(registry["champion"], self.ids[0])
         for name in self.ids[1:]:
-            self.assertEqual(registry["evaluated"][name]["decision"], "screen-failed")
+            self.assertEqual(registry["evaluated"][name]["decision"], "challenge-failed")
+            self.assertEqual([j["kind"] for j in state["matches"].values()
+                              if j["candidate_name"] == name], ["champion-challenge"])
         calls = len(self.jobs.calls)
         self.evaluate(resume=True)
         self.assertEqual(len(self.jobs.calls), calls)
@@ -508,28 +517,28 @@ class ChampionTests(helpers.LoopHarness):
         play = rate_saved.play_match
         calls = []
 
-        def checked(runner, registry, candidate, opponent, kind, games):
-            if kind == "history":
+        def checked(runner, registry, candidate, opponent, kind, games, **kwargs):
+            if kind in ("history", "anchor"):
                 committed = rate_saved.load_champions(self.store)
                 self.assertEqual(committed["champion"], candidate)
                 self.assertEqual(committed["evaluated"][candidate]["decision"], "promoted")
             calls.append((candidate, kind))
-            return play(runner, registry, candidate, opponent, kind, games)
+            return play(runner, registry, candidate, opponent, kind, games, **kwargs)
 
         with patch.object(rate_saved, "play_match", checked):
             self.evaluate()
         for name in self.ids[1:]:
             kinds = [kind for candidate, kind in calls if candidate == name]
-            self.assertLess(kinds.index("champion-extension"), kinds.index("history"))
-            self.assertNotIn("reference", kinds)
+            self.assertEqual(kinds[:3], ["champion-challenge", "anchor", "anchor"])
+            self.assertEqual(set(kinds[3:]), {"history"})
 
     def test_interrupted_history_random_match_preserves_champion(self):
         play = rate_saved.play_match
 
-        def interrupt(runner, registry, candidate, opponent, kind, games):
+        def interrupt(runner, registry, candidate, opponent, kind, games, **kwargs):
             if candidate == self.ids[1] and kind == "history" and opponent == "random":
-                self.jobs.interrupt_kind = "reference"
-            return play(runner, registry, candidate, opponent, kind, games)
+                self.jobs.interrupt_kind = "history"
+            return play(runner, registry, candidate, opponent, kind, games, **kwargs)
 
         with (
             patch.object(rate_saved, "play_match", interrupt),
@@ -559,13 +568,8 @@ class ChampionTests(helpers.LoopHarness):
         self.assertEqual(rate_saved.load_champions(self.store)["champion"], "random")
         self.assertEqual(len(self.saved_state()["matches"]), 3)
 
-    def test_27_out_of_40_does_not_promote(self):
-        self.jobs.wins["champion-extension"] = 20
-        self.evaluate()
-        self.assertEqual(rate_saved.load_champions(self.store)["champion"], "random")
-
     def test_partial_pair_resumes_without_duplicate_games_or_retraining(self):
-        self.jobs.interrupt_kind = "champion-extension"
+        self.jobs.interrupt_kind = "champion-challenge"
         with self.assertRaises(KeyboardInterrupt):
             self.evaluate()
         paths = list((self.store / "sgfs").glob("*/*/*.sgf"))
@@ -574,8 +578,67 @@ class ChampionTests(helpers.LoopHarness):
         self.evaluate(resume=True)
         self.assertEqual(before, {path: path.read_bytes() for path in before})
         self.assertEqual(len(self.stage_calls("continugo_train.train")), training)
-        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.sgf"))), 420)
+        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.sgf"))), 78)
         self.assertEqual(rate_saved.load_champions(self.store)["champion"], self.ids[-1])
+
+    def test_policy_upgrade_is_idle_only_and_retryable(self):
+        path = self.store / "ratings/evaluator.pt"
+        path.parent.mkdir(exist_ok=True)
+        state = rate_saved.initialize(self.store, rate_saved.parse_args([
+            "--model-store", str(self.store), "--family", "test1",
+        ]))
+        registry = rate_saved.load_champions(self.store)
+        state["policy"] = dict(rate_saved.LEGACY_POLICY)
+        completed, pending = self.ids[:2]
+        state["trials"] = {completed: {"screen": {"wins": 7}}, pending: {"decision": None}}
+        registry.update(policy=dict(rate_saved.LEGACY_POLICY), champion=completed,
+                        pending=pending, next_seed=99000123)
+        registry["history"].append({"model": completed})
+        registry["evaluated"][completed] = {"complete": True, "screen_wins": 7}
+        loop.atomic_checkpoint(path, state)
+        rate_saved.save_champions(self.store, registry)
+        args = rate_saved.parse_args([
+            "--model-store", str(self.store), "--resume", "--upgrade-policy",
+        ])
+        calls = len(self.jobs.calls)
+        with self.assertRaisesRegex(ValueError, "finish the pending"):
+            rate_saved.run(args)
+        self.assertEqual(self.saved_state()["policy"], rate_saved.LEGACY_POLICY)
+        registry["pending"] = None  # Off-cycle, abandoned before the upgrade.
+        rate_saved.save_champions(self.store, registry)
+        with (
+            patch.object(rate_saved, "save_champions", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            rate_saved.run(args)
+        self.assertEqual(self.saved_state()["policy"], rate_saved.POLICY)
+        self.assertEqual(rate_saved.load_champions(self.store), registry)
+        rate_saved.run(args)
+        rate_saved.run(args)
+        migrated = rate_saved.load_champions(self.store)
+        self.assertEqual(migrated, {**registry, "policy": rate_saved.POLICY})
+        updated = self.saved_state()
+        self.assertEqual(updated["config"], state["config"])
+        self.assertEqual(updated["rating_protocol"], state["rating_protocol"])
+        self.assertEqual(updated["trials"], {completed: state["trials"][completed]})
+        self.assertEqual(updated["abandoned_legacy_trials"], {pending: state["trials"][pending]})
+        self.assertEqual(len(updated["policy_changes"]), 1)
+        self.assertEqual(len(self.jobs.calls), calls)
+
+    def test_interrupted_large_board_batch_resumes_before_next_candidate(self):
+        self.jobs.interrupt_kind = "anchor"
+        with self.assertRaises(KeyboardInterrupt):
+            self.evaluate()
+        registry = rate_saved.load_champions(self.store)
+        self.assertEqual(registry["champion"], self.ids[0])
+        self.assertEqual(registry["pending"], self.ids[0])
+        paths = {p: p.read_bytes() for p in (self.store / "sgfs").glob("*/*/*.sgf")}
+        self.evaluate(resume=True)
+        self.assertEqual(paths, {p: p.read_bytes() for p in paths})
+        key = f"{self.ids[0]}:anchor:random:13"
+        match = self.saved_state()["matches"][key]["reference"]
+        self.assertEqual(len(match["attempts"]), 2)
+        self.assertEqual(match["report"]["games"], 4)
 
     def test_promotion_commit_is_idempotent(self):
         save = rate_saved.save_champions

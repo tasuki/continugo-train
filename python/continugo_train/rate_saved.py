@@ -19,7 +19,7 @@ from .train import atomic_checkpoint, feature_spec
 
 INITIAL_SEED = 97000000
 
-POLICY = {
+LEGACY_POLICY = {
     "evaluation_every": 5,
     "win_rate_required": 0.7,
     "screen_games": 10,
@@ -27,46 +27,34 @@ POLICY = {
     "history_opponents": 3,
     "history_games": 50,
 }
+POLICY = {
+    "evaluation_every": 5,
+    "win_rate_required": 0.7,
+    "challenge_games": 100,
+    "history_opponents": 3,
+    "history_games": 100,
+    "anchor_sizes": [13, 19],
+}
 
 
-def history_opponents(candidate, opponent, registry, models, states):
-    """Reserve links to the last two champions, then fill by rating proximity."""
-    available = {name for name in registry["evaluated"] if name in models}
-    available.add("random")
-    available.difference_update({candidate, opponent})
-    opponents = [opponent]
-    for entry in reversed(registry["history"]):
-        previous = entry["model"]
-        if previous in {candidate, opponent}:
-            continue
-        if previous in available and len(opponents) < POLICY["history_opponents"]:
-            opponents.append(previous)
-            available.remove(previous)
-        break
-
-    def distance(name):
-        key = ratings.REFERENCE_ID if name == "random" else name
-        return abs(states[key]["rating"] - states[candidate]["rating"]), name
-
-    opponents.extend(
-        sorted(available, key=distance)[: POLICY["history_opponents"] - len(opponents)]
-    )
-    return opponents
+def history_opponents(opponent, registry, models):
+    """Return the defeated champion and its two immediate predecessors, if available."""
+    history = [entry["model"] for entry in registry["history"]]
+    for index in range(len(history) - 1, -1, -1):
+        if history[index] == opponent:
+            start = max(0, index - (POLICY["history_opponents"] - 1))
+            return [opponent, *(
+                name for name in reversed(history[start:index]) if name == "random" or name in models
+            )]
+    raise ValueError(f"defeated champion missing from history: {opponent}")
 
 
-def challenge_decision(screen, extension=None):
-    if screen["games"] != POLICY["screen_games"]:
-        raise ValueError("screen game count disagrees with policy")
-    if screen["wins"] / screen["games"] < POLICY["win_rate_required"]:
-        return "screen-failed"
-    if extension is None:
-        return "continue"
-    if extension["games"] != POLICY["extension_games"]:
-        raise ValueError("extension game count disagrees with policy")
+def challenge_decision(report):
+    if report["games"] != POLICY["challenge_games"]:
+        raise ValueError("challenge game count disagrees with policy")
     return (
         "promoted"
-        if (screen["wins"] + extension["wins"]) / (screen["games"] + extension["games"])
-        >= POLICY["win_rate_required"]
+        if report["wins"] / report["games"] >= POLICY["win_rate_required"]
         else "challenge-failed"
     )
 
@@ -91,7 +79,7 @@ def load_champions(store):
         value = json.loads(path.read_text())
         for obsolete in ("challenge_every", "reference_games"):
             value.get("policy", {}).pop(obsolete, None)
-        if value.get("policy") != POLICY or "champion" not in value:
+        if value.get("policy") not in (POLICY, LEGACY_POLICY) or "champion" not in value:
             raise ValueError("incompatible champion policy")
         compact_champions(value)
         return value
@@ -130,6 +118,15 @@ def save_champions(store, registry):
 
 
 class ArtifactRunner(EvaluationRunner):
+    def verify_runtime(self):
+        # Single-board jobs override the mix, not the evaluator's frozen runtime settings.
+        original = self.config
+        self.config = getattr(self, "_base_match_config", original)
+        try:
+            super().verify_runtime()
+        finally:
+            self.config = original
+
     def execute(self, command, logfile, environment=None):
         journal = os.environ.get(timing.ENVIRONMENT)
         if journal:
@@ -184,12 +181,14 @@ def initialize(store, args):
         )
     base = EvaluationConfig.from_config(source["config"])
     native = Path(base.selfplay_binary).parent
+    if args.sizes not in (None, (9,)):
+        raise ValueError("champion challenges are fixed to 9×9")
     config = replace(
         base,
         model_store=str(store),
-        sizes=args.sizes if args.sizes is not None else base.sizes,
-        size_weights="uniform" if args.sizes is not None else base.size_weights,
-        gate_games=POLICY["screen_games"],
+        sizes=(9,),
+        size_weights="uniform",
+        gate_games=POLICY["challenge_games"],
         reference_games=POLICY["history_games"],
         gate_simulations=(
             args.simulations if args.simulations is not None else EvaluationConfig.gate_simulations
@@ -222,9 +221,11 @@ def initialize(store, args):
     return state
 
 
-def play_match(runner, registry, candidate, opponent, kind, games, *, visualize=True):
+def play_match(runner, registry, candidate, opponent, kind, games, *, size=None, visualize=True):
     state = runner.state
     key = f"{candidate}:{kind}:{opponent}"
+    if size is not None:
+        key += f":{size:02d}"
     neural = opponent != "random"
     if key not in state["matches"]:
         seed = registry["next_seed"]
@@ -243,6 +244,7 @@ def play_match(runner, registry, candidate, opponent, kind, games, *, visualize=
             "seed": seed,
             "games": games,
             "kind": kind,
+            **({"board_size": size} if size is not None else {}),
             "opponent": opponent,
             "gate": None,
             "reference": None,
@@ -264,19 +266,29 @@ def play_match(runner, registry, candidate, opponent, kind, games, *, visualize=
         if record:
             runner.check(record)
     original = runner.config
-    runner.config = replace(original, seed=job["seed"], gate_games=games, reference_games=games)
+    if job["games"] != games or job.get("board_size") != size:
+        raise ValueError(f"saved match settings changed: {key}")
+    runner.config = replace(
+        original, seed=job["seed"], gate_games=games, reference_games=games,
+        **({"sizes": (size,), "size_weights": "uniform"} if size is not None else {}),
+    )
+    runner._base_match_config = original
     try:
         gate.evaluate(runner, job, reference=not neural)
         match = job[match_key]
         if not match.get("rated"):
-            state["rating_cache"], _summary = rating_store.refresh(
-                runner.root, runner.config, state.get("rating_cache"), visualize=visualize
-            )
+            if size in (13, 19):
+                rating_store.refresh_board(runner.root, size)
+            else:
+                state["rating_cache"], _summary = rating_store.refresh(
+                    runner.root, runner.config, state.get("rating_cache"), visualize=visualize
+                )
             match["rated"] = True
             runner.save()
         return match["report"]
     finally:
         runner.config = original
+        del runner._base_match_config
 
 
 def evaluate(runner, registry):
@@ -316,29 +328,12 @@ def evaluate(runner, registry):
             f"Candidate {number}/{len(state['candidates'])}: {candidate} vs champion {opponent}"
         )
         if trial["decision"] is None:
-            screen = (
-                play_match(
-                    runner, registry, candidate, "random", "reference", POLICY["screen_games"]
-                )
-                if opponent == "random"
-                else play_match(
-                    runner, registry, candidate, opponent, "champion-screen", POLICY["screen_games"]
-                )
+            challenge = play_match(
+                runner, registry, candidate, opponent, "champion-challenge",
+                POLICY["challenge_games"], size=9,
             )
-            trial["screen"] = screen
-            decision = challenge_decision(screen)
-            if decision == "continue":
-                extension = play_match(
-                    runner,
-                    registry,
-                    candidate,
-                    opponent,
-                    "champion-extension",
-                    POLICY["extension_games"],
-                )
-                trial["extension"] = extension
-                decision = challenge_decision(screen, extension)
-            trial["decision"] = decision
+            trial["challenge"] = challenge
+            trial["decision"] = challenge_decision(challenge)
             runner.save()
         if candidate not in registry["evaluated"]:
             if registry["champion"] != opponent:
@@ -346,12 +341,8 @@ def evaluate(runner, registry):
             receipt = {
                 "decision": trial["decision"],
                 "opponent": opponent,
-                "screen_wins": trial.get("screen", {}).get("wins"),
-                "total_wins": (
-                    trial["screen"]["wins"] + (trial.get("extension") or {}).get("wins", 0)
-                )
-                if trial.get("screen")
-                else None,
+                "total_wins": trial["challenge"]["wins"],
+                "challenge_games": trial["challenge"]["games"],
                 "complete": False,
                 "recorded_at": utc_now().isoformat(),
             }
@@ -371,13 +362,21 @@ def evaluate(runner, registry):
         if trial["history_opponents"] is None:
             opponents = []
             if trial["decision"] == "promoted":
-                opponents = history_opponents(
-                    candidate, opponent, registry, state["models"], state["rating_cache"]["states"]
-                )
+                opponents = history_opponents(opponent, registry, state["models"])
             trial["history_opponents"] = opponents
             runner.save()
+        if trial["decision"] == "promoted":
+            # Anchor against the frozen opponent, not the now-updated champion head.
+            for size in POLICY["anchor_sizes"]:
+                play_match(
+                    runner, registry, candidate, opponent, "anchor", POLICY["history_games"],
+                    size=size,
+                )
         for historical in trial["history_opponents"]:
-            play_match(runner, registry, candidate, historical, "history", POLICY["history_games"])
+            play_match(
+                runner, registry, candidate, historical, "history", POLICY["history_games"],
+                size=9,
+            )
         registry["evaluated"][candidate]["complete"] = True
         registry["pending"] = None
         save_champions(runner.root, registry)
@@ -521,6 +520,43 @@ def include_family(runner, registry, family, cadence=None):
     save_champions(runner.root, registry)
 
 
+def upgrade_policy(runner, registry):
+    """Switch at an idle boundary; checkpoint first so an interrupted upgrade is retryable."""
+    state = runner.state
+    if state["policy"] == registry["policy"] == POLICY:
+        return
+    if registry.get("pending") is not None or any(
+        not receipt.get("complete") for receipt in registry["evaluated"].values()
+    ):
+        raise ValueError("finish the pending evaluation with the old evaluator before upgrading policy")
+    if registry["policy"] != LEGACY_POLICY:
+        raise ValueError("incompatible champion policy upgrade")
+    if state["policy"] == LEGACY_POLICY:
+        recorded = utc_now().strftime("%Y%m%d-%H%M%S-%f")
+        backup = runner.root / "ratings" / "policy-upgrades" / recorded
+        backup.mkdir(parents=True)
+        atomic_checkpoint(backup / "evaluator.pt", state)
+        atomic_bytes(backup / "champions.json", (runner.root / "champions.json").read_bytes())
+        # Off-cycle abandoned trials cannot supply a decision or opponent to the new policy.
+        for name in list(state["trials"]):
+            if name not in registry["evaluated"]:
+                state.setdefault("abandoned_legacy_trials", {})[name] = state["trials"].pop(name)
+        state["policy"] = dict(POLICY)
+        state.setdefault("policy_changes", []).append({
+            "previous_policy": dict(LEGACY_POLICY), "policy": dict(POLICY),
+            "recorded_at": utc_now().isoformat(), "backup": str(backup),
+        })
+        runner.save()
+    elif state["policy"] != POLICY or not any(
+        change.get("previous_policy") == LEGACY_POLICY and change.get("policy") == POLICY
+        for change in state.get("policy_changes", [])
+    ):
+        raise ValueError("incompatible evaluator policy upgrade")
+    registry["policy"] = dict(POLICY)
+    save_champions(runner.root, registry)
+    runner.log("Champion policy upgraded; champion/history preserved, no games launched")
+
+
 def run(args):
     if args.model_store is None:
         raise ValueError("--model-store is required")
@@ -537,7 +573,7 @@ def run(args):
             state = torch.load(path, map_location="cpu", weights_only=True)
             for obsolete in ("challenge_every", "reference_games"):
                 state.get("policy", {}).pop(obsolete, None)
-            if state.get("root") != str(store) or state.get("policy") != POLICY:
+            if state.get("root") != str(store) or state.get("policy") not in (POLICY, LEGACY_POLICY):
                 raise ValueError("incompatible or relocated evaluator checkpoint")
         else:
             if path.exists():
@@ -548,6 +584,11 @@ def run(args):
         runner = ArtifactRunner(store, state, lock)
         runner.verify_runtime()
         registry = load_champions(store)
+        if args.upgrade_policy:
+            upgrade_policy(runner, registry)
+            return {"status": "policy-ready"}
+        if state["policy"] != POLICY or registry["policy"] != POLICY:
+            raise ValueError("run --resume --upgrade-policy before evaluating with the new policy")
         if args.upgrade_runtime is not None:
             upgrade_runtime(runner, registry, args.upgrade_runtime)
             runner.verify_runtime()
@@ -572,7 +613,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--sizes", type=lambda text: tuple(int(size) for size in text.split(",")),
-        help="evaluation board sizes (default: inherit source); uniform weights when supplied",
+        help="compatibility option; champion challenges are always 9×9",
     )
     parser.add_argument("--seed", type=int)
     parser.add_argument("--device", choices=["cpu", "cuda"])
@@ -590,7 +631,15 @@ def parse_args(argv=None):
         type=int,
         help="evaluation/challenge cadence for --include-family only (1 = every model)",
     )
+    parser.add_argument(
+        "--upgrade-policy", action="store_true",
+        help="migrate an idle existing evaluator to the current champion policy without playing games",
+    )
     args = parser.parse_args(argv)
+    if args.upgrade_policy and (
+        not args.resume or args.upgrade_runtime is not None or args.include_family
+    ):
+        parser.error("--upgrade-policy requires --resume and cannot be combined with other updates")
     if args.family_evaluation_every is not None and (
         not args.include_family or args.family_evaluation_every <= 0
     ):

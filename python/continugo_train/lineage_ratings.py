@@ -13,7 +13,7 @@ from pathlib import Path
 from . import joint_ratings, ratings
 from .rated_paths import game_paths
 from .rated_sgf import outcome, properties
-from .rating_store import COLUMNS, GAME_NAME
+from .rating_store import COLUMNS, GAME_NAME, network_sort_key
 
 
 @contextmanager
@@ -79,11 +79,22 @@ def refresh(root, feature_binary=None):
         return _refresh(root)
 
 
-def _refresh(root):
+def refresh_board(root, size):
+    """Independently fit all archived evidence for a larger board."""
+    if size not in (13, 19):
+        raise ValueError("larger-board ratings require size 13 or 19")
+    root = Path(root).resolve()
+    with joint_lock(root):
+        return _refresh(root, size)
+
+
+def _refresh(root, size=9):
     catalog = sources(root)
     directories = [registry.parent for registry in sorted(root.glob("*/champions.json"))]
     records = [record for store in [*directories, root]
-               for path in game_paths(store, size=9) if (record := outcome(path)) is not None]
+               for path in game_paths(store, size=size) if (record := outcome(path)) is not None]
+    if size != 9 and not records:
+        return {}
     # The fitter's reference ID differs from the public filename "random".
     for record in records:
         for color in ("black", "white"):
@@ -97,6 +108,8 @@ def _refresh(root):
     # Shared-root participants normally exist in a lineage catalog. Keep results
     # readable even if their model artifacts and registry have since been removed.
     order.extend(name for name in states if name not in order)
+    if size != 9:
+        order = sorted(names, key=network_sort_key)
     rows = [
         {
             "lineage": catalog.get(name, {}).get("lineage", ""),
@@ -106,11 +119,14 @@ def _refresh(root):
         }
         for name in order if name in states
     ]
-    ratings._atomic_csv(root / "networks09.csv", ["lineage", *COLUMNS], rows)
+    filename = f"networks{size:02d}.csv"
+    ratings._atomic_csv(root / filename, ["lineage", *COLUMNS], rows)
     reference = next((row for row in rows if row["network"] == "random"), None)
     for store in directories:
-        path = store / "networks09.csv"
+        path = store / filename
         local = {row["network"]: row for row in rows if row["lineage"] == store.name}
+        if size != 9 and not local:
+            continue
         if reference is not None:
             local["random"] = reference
         order = ["random"]

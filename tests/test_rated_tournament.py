@@ -3,11 +3,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import torch
 
 from continugo_train.rated_tournament import ANCHOR, initialize, refresh
+
+
+def evidence(store, size, games):
+    (store / "champions.json").write_text("{}\n")
+    directory = store / "sgfs" / str(size) / "2026-12-24"
+    directory.mkdir(parents=True, exist_ok=True)
+    for i, (black, white) in enumerate(games):
+        (directory / f"{black}-vs-{white}-seed{i}.sgf").write_text(f"(;SZ[{size}]RE[B+1])")
 
 
 class TournamentRatingsTests(unittest.TestCase):
@@ -21,8 +29,8 @@ class TournamentRatingsTests(unittest.TestCase):
             )
             torch.save({
                 "config": {}, "feature_spec": {}, "runtime_fingerprints": {},
-                "models": dict.fromkeys(participants, {}),
-                "checkpoints": dict.fromkeys(participants, {}),
+                "models": {name: {} for name in participants},
+                "checkpoints": {name: {} for name in participants},
             }, store / "ratings/evaluator.pt")
             registry = {"next_seed": 1000}
             with (
@@ -48,14 +56,9 @@ class TournamentRatingsTests(unittest.TestCase):
             opponents = ["cg10-r1", "cg9-r10", "cg9-r2"]
             participants = [ANCHOR, *opponents]
             for size in (13, 19):
-                state = {
-                    "board_size": size, "participants": participants.copy(),
-                    "jobs": [{
-                        "candidate_name": ANCHOR, "opponent_name": opponent,
-                        "gate": {"games": [{"candidate_black": True, "result": "B+1"}]},
-                    } for opponent in opponents],
-                }
-                refresh(SimpleNamespace(root=store, state=state, check=Mock()))
+                state = {"board_size": size, "participants": participants.copy(), "jobs": []}
+                evidence(store, size, [(ANCHOR, opponent) for opponent in opponents])
+                refresh(SimpleNamespace(root=store, state=state))
                 for directory in (store, store.parent):
                     with (directory / f"networks{size}.csv").open() as stream:
                         self.assertEqual([row["network"] for row in csv.DictReader(stream)],
@@ -71,15 +74,11 @@ class TournamentRatingsTests(unittest.TestCase):
             state = {
                 "board_size": 13, "anchor_rating": 1824.3,
                 "participants": [ANCHOR, "cg13-r0005", "cg13-r0010"],
-                "jobs": [{
-                    "candidate_name": ANCHOR, "opponent_name": "cg13-r0005",
-                    "gate": {"games": [
-                        {"candidate_black": True, "result": "B+1"},
-                        {"candidate_black": False, "result": "B+1"},
-                    ]},
-                }],
+                "jobs": [],
             }
-            runner = SimpleNamespace(root=store, state=state, check=Mock())
+            evidence(store, 13, [(ANCHOR, "cg13-r0005"), ("cg13-r0005", ANCHOR)])
+            evidence(store, 19, [(ANCHOR, "cg13-r0010")])
+            runner = SimpleNamespace(root=store, state=state)
             refresh(runner)
             with (store / "networks13.csv").open() as stream:
                 rows = {r["network"]: r for r in csv.DictReader(stream)}

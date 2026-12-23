@@ -488,11 +488,9 @@ user approval**, with no numerical auto-publication threshold.
 | Loop model-saving cadence | Every round; 0 disables; independent of rating cadence |
 | Shared evaluator eligibility / challenge cadence | Every fifth round; every eligible round challenges |
 | Initial evaluation champion | Random bot, `random-no-eye-fill-v1` |
-| Required win rate | 0.7 for the screen and for the combined screen + extension |
-| Challenge screen | 10 games; at least 7 **wins** to continue |
-| Challenge extension | 30 more games; at least 28 wins across all 40 to replace champion |
-| Random calibration | No separate batch; random is eligible within the history-opponent budget |
-| History-opponent policy | Up to 3 opponents: defeated champion plus up to 2 nearest-rated available historical opponents (including random); 50 fresh games each, after promotion only |
+| Promotion challenge | 100 games at 9×9 against the reigning champion; at least 70 **wins** to promote |
+| Post-promotion anchor | 100 fresh games at each of 9×9, 13×13 and 19×19 against the defeated champion |
+| Additional 9×9 history | 100 rated games each against the defeated champion’s two immediate predecessors, if available; no substitutes. |
 | Evaluation simulations | 128, shared by the evaluator and arena launcher; native arena requires a budget |
 | Shared evaluator neural / random move cap | 1024 / 1024 for new evaluators; existing evaluators retain frozen values |
 | Generic `EvaluationConfig` match / random defaults | 20 / 10 games; both move caps 1024 |

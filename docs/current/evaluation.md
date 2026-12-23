@@ -69,27 +69,21 @@ The registry retains decisions, champion history and recovery metadata.
 `policy_changes`, `runtime_changes` and `family_evaluation_every` live only in
 `evaluator.pt`, not in `champions.json`.
 
-1. Each eligible candidate plays **10 games against the reigning champion**.
-   At least **7 wins** permit continuation.
-2. It plays **30 more games against that same frozen champion**, with fresh paired seeds.
-   At least **28 wins across the full 40 automatically replace the champion**.
-3. **Only after promotion is committed**, the new champion plays **50 games each
-   against up to three history opponents**: the defeated champion, plus up to two
-   other available, previously evaluated opponents nearest its rating. Random is
-   eligible for these remaining slots, not a separate mandatory calibration batch.
-   The defeated champion gets a fresh history batch in addition to the challenge.
-   These extra games calibrate ratings; they do not veto promotion or reset it.
+1. Each eligible candidate plays one **100-game 9×9 challenge against the reigning
+   champion**. At least **70 wins** automatically promote the candidate.
+2. **Only after promotion is committed**, the new champion plays **100 fresh rated
+   games at each of 9×9, 13×13 and 19×19** against the defeated champion.
+3. It plays **100 rated 9×9 games each against the two champions immediately
+   before the defeated champion**, newest first. Missing opponents are skipped,
+   not replaced. Random plays only if it occupies one of those two history slots.
 
-`POLICY` in `rate_saved.py` is the single source of the six policy defaults.
-`win_rate_required: 0.7` applies to both the screen alone and the combined
-screen + extension: with 10 + 30 games, the thresholds are 7/10 and 28/40.
-Every evaluated round challenges the champion; there is no separate challenge cadence.
-The historical store's existing games and promotion history remain unchanged.
+All games are color-paired. Post-promotion batches cannot veto promotion.
+`POLICY` in `rate_saved.py` controls the defaults. Every evaluated round challenges
+the champion; there is no separate challenge cadence. Historical games and
+promotion decisions remain unchanged.
 
-Match reports contain counts, scores and truncation bounds, not a generic
-50% acceptance threshold or passed/failed label. Only the 7/10 and 28/40 win
-requirements above decide challenge continuation and champion replacement.
-Historical reports remain evidence; legacy `acceptance_rate` config is ignored.
+Match reports contain counts, scores and truncation bounds. Only the 70-win
+requirement above decides promotion; legacy `acceptance_rate` config is ignored.
 
 All neural turns use the [fixed evaluation search budget](constants.md#search-effort-and-action-selection),
 including random calibration and historical matches. The random bot is direct random
@@ -98,10 +92,10 @@ use the [evaluation move caps](constants.md#6-evaluation-champions-and-ratings)
 for both neural and direct-random reference matches. Existing evaluators retain their frozen caps.
 A cap is a safety limit, **not** a forced-scoring rule.
 
-Draws and truncations are **non-wins for promotion**. The denominators stay 10 and
-40. Ratings give natural draws half-points; truncations have no outcome and do not
-update skill. This is a practical filter, not a claimed confidence level; the small
-screen can reject genuine improvements. All planned games are played.
+Draws and truncations are **non-wins for promotion**; the denominator stays 100.
+Ratings give natural draws half-points; truncations have no outcome and do not
+update skill. This is a practical filter, not a claimed confidence level.
+All planned games are played.
 
 Champion selection never changes the training actor or publishes an accepted model.
 Publication remains a separate explicit user decision; see [model storage](model-store.md#approval-operation).
@@ -135,6 +129,18 @@ directory safely: an identical upgrade is a no-op (including during a pending tr
 paths alone is insufficient.
 
 ## Commands and recovery
+
+An evaluator created under the old screen/extension policy must be idle before
+migration. Finish any pending challenge using its old frozen evaluator, then use:
+
+```sh
+mise run rate-saved -- --model-store artifacts/20261122 --resume --upgrade-policy
+```
+
+This backs up both ledgers under `ratings/policy-upgrades/`, records the switch in
+`evaluator.pt`, and exits without playing games. Completed results, champion history,
+seed allocation and the frozen search/runtime are unchanged. Existing frozen campaigns
+need the updated evaluation modules before resuming against the migrated store.
 
 ```sh
 # Save every completed cg5 candidate, not just tenth-round milestones:
@@ -296,7 +302,9 @@ This schedules cg12-r0060 plus the twelve rated cg13 models: 78 pairings,
 allocator and lock prevent collisions/concurrent evaluators. Runtime, models,
 search budgets and schedule are frozen in `ratings/tournament13.pt`; interrupted
 games are adopted and only missing ordinals are replayed. Champion decisions are
-unchanged. Board ratings refresh after each pairing.
+unchanged. Board ratings refresh from all archived SGFs of that size after each
+pairing, including campaign anchor games. Rebuilding ratings also refreshes both
+larger-board summaries independently of the 9×9 fit.
 
 `ratings.png` at the shared root and in lineage `20261122` contains three vertically
 stacked panels (9×9, 13×13, 19×19), sharing the same horizontal `d` scale. Larger-board
