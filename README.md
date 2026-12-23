@@ -55,7 +55,6 @@ the todo or this README.
 - [mise](https://mise.jdx.dev/)
 - The base `continugo` repository checked out alongside this one at `../continugo`.
 
-Training campaigns, cg123 is **`runs/YYYYMMDD-cg123/`**; experiments/debugging in **`scratch/YYYYMMDD-name-of-the-thing/`**.
 The durable store is **`artifacts/`**, containing only **`models/`**, **`ratings/`**
 and date-grouped **`sgfs/`** (plus hidden control/lock files). Models are saved as
 `artifacts/models/cg5/r0001/` through `r0100/`; the evaluator references them directly.
@@ -78,7 +77,7 @@ mise run setup
 ```sh
 mise run test
 mise run check
-mise run selfplay -- --engine random --games 3 --output scratch/random
+mise run selfplay -- --engine random --games 3 --output "scratch/$(date +%Y%m%d)-random"
 mise run selfplay -- --help
 mise run model-bench -- --device cuda
 mise run pipeline-profile -- --help
@@ -146,10 +145,8 @@ standalone desktop dashboard with embedded images and ←/→ move navigation.
 Rated games get these sidecars beside the SGFs in `artifacts/sgfs/YYYY-MM-DD/`, from each
 mover's own network; random or unsupported turns are skipped.
 
-Name directories in both `scratch/` and `runs/` using
-`YYYYMMDD-description` (date only, no time), keeping related scripts and outputs
-together. A short training sanity check belongs in `scratch/`; a continuing
-training campaign belongs in `runs/`.
+A short training sanity check belongs in `scratch/`; a continuing training
+campaign belongs in `runs/`.
 Standalone export, neural self-play, arena and profiling outputs default to
 `scratch/`; training/loop outputs default to `runs/`. Explicit paths stay literal.
 See [artifact organization](docs/current/artifacts.md).
