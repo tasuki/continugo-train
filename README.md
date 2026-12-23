@@ -55,7 +55,7 @@ the todo or this README.
 - [mise](https://mise.jdx.dev/)
 - The base `continugo` repository checked out alongside this one at `../continugo`.
 
-Training campaigns live in **`runs/`**; experiments/debugging in **`scratch/`**.
+Training campaigns, cg123 is **`runs/YYYYMMDD-cg123/`**; experiments/debugging in **`scratch/YYYYMMDD-name-of-the-thing/`**.
 The durable store is **`artifacts/`**, containing only **`models/`**, **`ratings/`**
 and date-grouped **`sgfs/`** (plus hidden control/lock files). Models are saved as
 `artifacts/models/cg5/r0001/` through `r0100/`; the evaluator references them directly.
