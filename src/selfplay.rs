@@ -248,11 +248,15 @@ pub struct MoveEvaluation {
     pub win_pct: Option<f64>,
     /// Expected final signed margin in board points (the whole board is size²).
     pub score: Option<f64>,
+    /// Predicted standard deviation in board points; zero for an exact terminal score.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score_stddev: Option<f64>,
 }
 
 impl MoveEvaluation {
     fn after_move(game: &Game, evaluator: Option<&mut dyn Evaluator>) -> Result<Self, String> {
-        let estimate = if game.is_finished() {
+        let finished = game.is_finished();
+        let estimate = if finished {
             let areas = territory::areas(game.position().stones());
             let sign = color_sign(game.on_move().other());
             LeafEstimate {
@@ -283,6 +287,9 @@ impl MoveEvaluation {
         Ok(Self {
             win_pct: Some(rounded(50.0 * (estimate.value + 1.0))),
             score: Some(rounded(estimate.score * board_points)),
+            // Legacy point-only models use zero as a sentinel for no learned spread.
+            score_stddev: (finished || estimate.score_stdev > 0.0)
+                .then(|| rounded(estimate.score_stdev * board_points)),
         })
     }
 }
@@ -801,6 +808,7 @@ mod tests {
             evaluation: MoveEvaluation {
                 win_pct: Some(63.4),
                 score: Some(5.2),
+                score_stddev: None,
             },
             policy: Some(&policy),
             train_policy: None,
@@ -864,7 +872,7 @@ mod tests {
             Ok(LeafEstimate {
                 value: self.value,
                 score: self.score,
-                score_stdev: 0.0,
+                score_stdev: 0.08,
             })
         }
     }
@@ -935,15 +943,17 @@ mod tests {
         let comment = neural_move_comment(&game, &mut evaluator, &policy).unwrap();
         assert_eq!(
             comment,
-            r#"{"win_pct":63.4,"score":8.1,"policy":[["",5],["dSdS",3]]}"#
+            r#"{"win_pct":63.4,"score":8.1,"score_stddev":6.5,"policy":[["",5],["dSdS",3]]}"#
         );
         assert_eq!(evaluator.seen, vec![game]);
     }
 
     #[test]
-    fn post_move_annotations_flip_both_heads_and_convert_to_board_points() {
+    fn post_move_annotations_flip_signed_heads_and_convert_spread_to_board_points() {
         use continugo_rules::Spot;
-        for (size, expected_score) in [(9, 8.1), (13, 16.9), (19, 36.1)] {
+        for (size, expected_score, expected_stdev) in
+            [(9, 8.1, 6.5), (13, 16.9, 13.5), (19, 36.1, 28.9)]
+        {
             let after_black = Game::new(Board::new(size).unwrap())
                 .play(Spot { x: 500, y: 500 })
                 .unwrap();
@@ -958,6 +968,7 @@ mod tests {
                 assert_eq!(evaluator.seen, vec![game]);
                 assert_eq!(annotation.win_pct, Some(63.4));
                 assert_eq!(annotation.score, Some(expected_score));
+                assert_eq!(annotation.score_stddev, Some(expected_stdev));
             }
         }
     }
@@ -1023,6 +1034,7 @@ mod tests {
                 }
             };
             assert_eq!(annotation.score, Some(expected_score));
+            assert_eq!(annotation.score_stddev, Some(0.0));
         }
         assert!(evaluator.seen.is_empty());
     }
@@ -1127,6 +1139,7 @@ mod tests {
             assert!(comment.find("\"score\"").unwrap() < comment.find("\"policy\"").unwrap());
             assert_eq!(value["win_pct"], if ply % 2 == 0 { 36.6 } else { 63.4 });
             assert_eq!(value["score"], if ply % 2 == 0 { -16.9 } else { 16.9 });
+            assert_eq!(value["score_stddev"], 13.5);
         }
         replay(&record);
     }

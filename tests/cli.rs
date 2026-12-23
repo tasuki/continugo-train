@@ -512,6 +512,7 @@ fn saved_completed_mcts_game_has_a_scored_sgf_result() {
     };
     assert_eq!(terminal["win_pct"], win_pct);
     assert_eq!(terminal["score"], score);
+    assert_eq!(terminal["score_stddev"], 0.0);
 }
 
 #[test]

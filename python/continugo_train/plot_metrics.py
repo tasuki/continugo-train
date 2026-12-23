@@ -24,6 +24,7 @@ METRICS = (
     ("score_mse", "Score MSE"),
     ("ownership_mse", "Ownership MSE"),
 )
+SCORE_DIAGNOSTICS = ("score_nll", "score_one_sigma_coverage")
 
 
 @dataclass
@@ -48,6 +49,9 @@ def read_epochs(path):
                 fields = dict(re.findall(r"(\w+)=([^\s]+)", values))
                 try:
                     metrics = {name: float(fields[name]) for name, _ in METRICS}
+                    metrics.update(
+                        (name, float(fields[name])) for name in SCORE_DIAGNOSTICS if name in fields
+                    )
                     if not all(math.isfinite(value) for value in metrics.values()):
                         raise ValueError("nonfinite loss")
                 except (KeyError, ValueError) as error:

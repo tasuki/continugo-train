@@ -99,6 +99,15 @@ def family_runs(root, lineage, family):
             yield directory, [(number, games) for number, games in rows if games]
 
 
+def recorded_number(value):
+    if type(value) not in (int, float):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
 def evaluations(sgf):
     """Recorded post-move estimates, converted from mover to Black perspective."""
     tokens = re.compile(r"\(|\)|;|([A-Z]+)\s*((?:\[(?:\\.|[^\]\\])*\]\s*)+)", re.DOTALL)
@@ -119,13 +128,16 @@ def evaluations(sgf):
             text = re.sub(r"\\(.)", r"\1", text, flags=re.DOTALL)
             try:
                 annotation = json.loads(text)
-                win, score = (annotation.get(key) for key in ("win_pct", "score"))
-                win, score = (value if type(value) in (int, float) and math.isfinite(value)
-                              else None for value in (win, score))
+                win, score, stddev = (
+                    recorded_number(annotation.get(key))
+                    for key in ("win_pct", "score", "score_stddev")
+                )
                 rows[-1] = {
                     "win_pct": win if color == "B" or win is None else 100 - win,
                     "score": score if color == "B" or score is None else -score,
                 }
+                if stddev is not None and stddev >= 0:
+                    rows[-1]["score_stddev"] = stddev
                 policy = annotation.get("policy")
                 if isinstance(policy, list) and all(
                     isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)

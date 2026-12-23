@@ -29,7 +29,7 @@ Do not expose it to an untrusted network.
 - **Iterations** (`?lineage=20261122&tab=iterations`): generated volume, exact
   training-window frontiers, small-eye-fill rates, game lengths, stacked timing,
   moves/s and outcomes.
-- **Metrics** (`?lineage=20261122&tab=metrics`): five train/validation loss curves.
+- **Metrics** (`?lineage=20261122&tab=metrics`): train/validation losses and score calibration.
 - **Games** (`?lineage=20261122&family=cg15&tab=games`, single-family views):
   browse generated self-play by iteration and board size, then choose an SGF.
   The `..` entry returns to the iteration list. The embedded ContinuGo viewer
@@ -47,9 +47,15 @@ Do not expose it to an untrusted network.
   The game list aligns game numbers, move counts and recorded results (no repeated
   board-size column). Wide layouts use a taller scrolling sidebar. Two slim
   black/white bars beside the board show recorded post-move win probability and
-  score in **Black's perspective**, with numeric labels. The score bar saturates
-  at ±100 points while its label retains the actual margin; missing estimates
-  (including the opening position) show `—`. These are recorded SGF evaluations
+  score in **Black's perspective**. Numeric labels sit inside the stripes on the
+  leading side (Black at the bottom and White at the top in landscape). When the SGF records
+  `score_stddev`, the same score stripe blends between black and white across
+  `mean ± σ`. The spread is printed next to the estimate in portrait and below
+  it in landscape, and is also available on hover. The stripe only shows
+  ±100 points: it clips the gradient without rescaling it and can be all one
+  color. Without a recorded spread (or when σ is zero), it keeps the sharp split.
+  The label retains the actual margin, and missing estimates (including the
+  opening position) show `—`. These are recorded SGF evaluations
   (exact at termination), not new inference or policy-visit percentages.
   Above the board, the game's recorded komi and pass visits (count / total) are
   shown on the iteration/game/board-size line, separated by dots. Pass visits use the **next move's** policy annotation,
@@ -140,9 +146,10 @@ moves to the upper-left only if that corner overlaps less plotted data; ties kee
 the lower-left position.
 
 Metrics is also a compact full-width stack, with total loss slightly taller than
-the other heads, in-chart lower-left labels, one shared epoch axis and autoscaled
-loss ranges. Missing saved epochs remain gaps. Hovering combines train and
-validation values for all five losses without rounding tiny losses to zero.
+the other charts, in-chart lower-left labels, and one shared iteration axis. Each
+point uses the iteration's final saved epoch. Loss ranges are autoscaled; coverage
+uses a 0–100% axis. Missing metrics remain gaps. Hovering combines train and
+validation values without rounding tiny losses to zero.
 
 ## Recorded eye-filling, game-length and final Benson diagnostics
 
@@ -223,7 +230,7 @@ Each lineage gets:
 
 | File | Records |
 | --- | --- |
-| `metrics.csv` | One row per saved epoch and train/validation phase; five losses |
+| `metrics.csv` | One row per saved epoch and train/validation phase; total loss, policy CE, value MSE, score MSE, ownership MSE, and (where logged) score NLL and one-sigma coverage |
 | `timing.csv` | One row per recorded iteration; stage seconds, measured/estimated and complete flags, generated games/moves, moves/s |
 | `draws.csv` | Fully recorded self-play batches; natural draws and truncations separately |
 | `window-frontiers.csv` | Only proven per-size oldest sources from the existing volume cache, including the target training iteration |
@@ -243,9 +250,13 @@ Existing PNG reports and commands continue to work. Reporting failures warn rath
 than abort training. Previously frozen, hash-verified campaign packages are not
 rewritten; startup/backfill reads their logs and journals without modifying them.
 
-Loss extraction uses the existing saved-epoch parser, including recovery-attempt
-replacement rules. Training/validation windows change between rounds; losses are
-not fixed-dataset learning curves or measurements of playing strength.
+Metric extraction uses the saved-epoch parser, including recovery-attempt
+replacement rules. Score MSE measures the point prediction; Gaussian NLL is the
+optimized score loss. The separate coverage chart shows the percentage of final
+margins within the predicted mean ± one standard deviation (about 68% for a
+calibrated Gaussian). Backfill is log-only; older logs without these diagnostics
+leave gaps rather than implied zeros. Training/validation windows change between
+rounds; losses are not fixed-dataset learning curves or strength measurements.
 
 Timing uses the existing stage collector: arena is subtracted from evaluation;
 failed work counts, downtime between resumes does not. Historical log-lifetime

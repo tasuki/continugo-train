@@ -1,9 +1,23 @@
 'use strict';
+function scoreStripe(mean, sigma) {
+  // Read from the Black end (bottom on desktop, left on mobile). Compute the
+  // colors at the visible edges rather than pulling off-screen stops inward.
+  const grayAt=p=>Math.round(127.5*(1+Math.max(-1,Math.min(1,(2*p-100-mean)/sigma))));
+  const low=50+(mean/2-sigma/2),high=50+(mean/2+sigma/2);
+  const stops=[[0,grayAt(0)]];
+  if(low>0&&low<100)stops.push([low,0]);
+  if(high>0&&high<100)stops.push([high,255]);
+  stops.push([100,grayAt(100)]);
+  return {
+    stops:stops.map(([p,g])=>`rgb(${g},${g},${g}) ${p}%`).join(', '),
+    textColor:grayAt(mean<0?96:4)<118?'#fff':'#171717',
+  };
+}
 // Recorded SGFs only: browsing never starts an inference worker.
 class TrainingGames {
   constructor(panel) {
     this.panel=panel;this.iteration=null;this.game=null;this.viewer=null;this.serial=0;
-    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><output>—</output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div><div class="games-controls" hidden><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><span class="games-move"></span><button class="games-copy" aria-label="Copy SGF">SGF</button><span class="games-copy-status" role="status"></span></div></div></section>';
+    panel.innerHTML='<aside class="games-list" aria-label="Iterations and games"></aside><section class="games-replay"><p><span class="games-message">Choose an iteration.</span><span class="games-info" hidden> · <span class="games-komi"></span> · <span class="games-pass"></span></span></p><div class="games-position"><div class="games-board"></div><div class="games-gauges" aria-label="Recorded estimates, Black perspective"><div class="games-gauge" data-estimate="win"><output>—</output><div class="games-track" role="meter" aria-label="Black win probability" aria-valuemin="0" aria-valuemax="100"><div class="games-black"></div></div></div><div class="games-gauge" data-estimate="score"><output><span class="games-score-value">—</span><span class="games-score-stddev" hidden></span></output><div class="games-track" role="meter" aria-label="Black score margin, bar capped at 100 points" aria-valuemin="-100" aria-valuemax="100"><div class="games-black"></div></div></div></div><div class="games-controls" hidden><button data-step="-1" aria-label="Previous move">◀</button><input type="range" min="0" value="0" aria-label="Move"><button data-step="1" aria-label="Next move">▶</button><span class="games-move"></span><button class="games-copy" aria-label="Copy SGF">SGF</button><span class="games-copy-status" role="status"></span></div></div></section>';
     this.list=panel.querySelector('.games-list');this.message=panel.querySelector('.games-message');
     this.board=panel.querySelector('.games-board');this.controls=panel.querySelector('.games-controls');
     this.slider=this.controls.querySelector('input');
@@ -196,16 +210,33 @@ class TrainingGames {
       const gauge=this.panel.querySelector(`[data-estimate="${kind}"]`),track=gauge.querySelector('.games-track');
       const value=estimate?.[kind==='win'?'win_pct':'score'],valid=Number.isFinite(value);
       const bounded=valid?Math.max(kind==='win'?0:-100,Math.min(100,value)):0;
-      gauge.querySelector('output').textContent=!valid?'—':kind==='win'?`${value.toFixed(0)}%`:value===0?'0':`${value>0?'B':'W'}+${Math.abs(value).toFixed(0)}`;
+      const output=gauge.querySelector('output');
+      const prefix=kind==='score'&&valid&&value!==0?(value>0?'B+':'W+'):'';
+      const label=!valid?'—':kind==='win'?`${value.toFixed(0)}%`:Math.abs(value).toFixed(0);
+      if(kind==='score'){
+        const scoreLabel=output.querySelector('.games-score-value');
+        scoreLabel.textContent=label;scoreLabel.dataset.prefix=prefix;
+      }else output.textContent=label;
       track.classList.toggle('unknown',!valid);
       const blackShare=!valid?50:kind==='win'?bounded:(bounded+100)/2;
       track.style.setProperty('--black-share',`${blackShare}%`);
       gauge.classList.toggle('white-leading',blackShare<50);
-      gauge.style.setProperty('--estimate-color',blackShare>=50?'#fff':'#171717');
-      const output=gauge.querySelector('output');
-      output.dataset.leading=kind==='win'&&valid?`${Math.max(value,100-value).toFixed(0)}%`:output.textContent;
+      const sigma=estimate?.score_stddev,hasSigma=kind==='score'&&valid&&Number.isFinite(sigma)&&sigma>=0;
+      const stripe=hasSigma&&sigma>0?scoreStripe(value,sigma):null;
+      track.classList.toggle('score-uncertainty',!!stripe);
+      track.style.setProperty('--score-stops',stripe?.stops??'');
+      gauge.style.setProperty('--estimate-color',stripe?.textColor??(blackShare>=50?'#fff':'#171717'));
+      const spreadLabel=hasSigma?sigma.toFixed(0):'';
+      if(kind==='win')output.dataset.leading=valid?`${Math.max(value,100-value).toFixed(0)}%`:label;
+      else {
+        const spread=output.querySelector('.games-score-stddev');
+        spread.hidden=!hasSigma;
+        spread.textContent=hasSigma?`±${spreadLabel}`:'';
+      }
+      const scoreText=hasSigma?`Black score margin: ${value.toFixed(1)} ± ${spreadLabel} points (1σ)`:`${prefix}${label}`;
+      if(hasSigma)gauge.setAttribute('title',scoreText);else gauge.removeAttribute('title');
       if(valid)track.setAttribute('aria-valuenow',bounded);else track.removeAttribute('aria-valuenow');
-      track.setAttribute('aria-valuetext',valid?(kind==='win'?`${value.toFixed(1)}% Black win probability`:gauge.querySelector('output').textContent):'No recorded estimate');
+      track.setAttribute('aria-valuetext',valid?(kind==='win'?`${value.toFixed(1)}% Black win probability`:scoreText):'No recorded estimate');
     }
   }
 }

@@ -426,7 +426,7 @@ dialog{max-width:94vw;max-height:94vh;background:#172134;color:#fff;border:1px s
 <section><h2>Critics & ownership · shared trunk input, separate heads</h2><div id="heads" class="gallery"></div></section>
 <div id="inputs"><section><h2 id="coarsetitle">Every coarse input plane</h2><div id="coarse" class="gallery"></div></section><section><h2>Every exact move input feature</h2><div id="exact" class="gallery"></div></section></div>
 <details class="panel"><summary>All projected policy-context input channels</summary><p>These shared spatial channels feed the coarse cell head and are bilinearly sampled at each exact coordinate before adding the exact-feature projection. RMS above is only a summary; these are the individual channel values.</p><div id="context" class="gallery"></div></details>
-<details class="panel"><summary>Top diagnostic policy actions · exact feature values & methodology</summary><p>Local softmax uses all legal coordinates in each complete selected cell. Final policy redistributes placement mass over nonempty selected cells, preserving global coarse pass probability (or pass=1 if none). Input planes use fixed [0,1] scales except uncapped liberty areas; every map shows its range. Value is expected win/draw/loss outcome; “points” counts draws as half, not strict win probability. Score is signed final area / board area; stone units divide by stone-disc area. Ownership is auxiliary, not used in search. This report does not recompute ratings or change SGF training labels.</p><div style="overflow:auto"><table id="candidates"></table></div></details></main>
+<details class="panel"><summary>Top diagnostic policy actions · exact feature values & methodology</summary><p>Local softmax uses all legal coordinates in each complete selected cell. Final policy redistributes placement mass over nonempty selected cells, preserving global coarse pass probability (or pass=1 if none). Input planes use fixed [0,1] scales except uncapped liberty areas; every map shows its range. Value is expected win/draw/loss outcome; “points” counts draws as half, not strict win probability. Score is the expected final margin. ±1σ is the predicted spread of final margins, not an error bar on win percentage. Stone units divide by stone-disc area. Ownership is auxiliary, not used in search. This report does not recompute ratings or change SGF training labels.</p><div style="overflow:auto"><table id="candidates"></table></div></details></main>
 <dialog id="sgfcopy"><button id="copyclose" type="button">Close</button><h2>Copy the complete annotated SGF</h2><p>Automatic clipboard access was blocked. Press Ctrl+C or ⌘C to copy the selected text.</p><textarea id="sgftext" readonly aria-label="Complete original SGF" style="width:75vw;height:45vh;box-sizing:border-box"></textarea></dialog>
 """
 
@@ -436,6 +436,10 @@ SCRIPT = r"""
 const data=JSON.parse(document.getElementById('data').textContent), frames=data.frames;
 const $=id=>document.getElementById(id), fmt=(v,n=3)=>v==null?'unk':Number(v).toFixed(n);
 const signed=(v,n=2)=>v==null?'unk':(Number(v)<0?'-':'+')+Math.abs(Number(v)).toFixed(n);
+function scoreSummary(f){
+  const mean=signed(f.score_points,1),sigma=f.score_stdev*f.board_size**2;
+  return sigma>0?`${mean} ± ${fmt(sigma,1)} points (1σ)`:`${mean} points`;
+}
 let index=0, viewer=null, visitsViewer=null, moveViewer=null, copyFeedbackTimer=null;
 const sgfText=new TextDecoder().decode(Uint8Array.from(atob(data.sgf.split(',')[1]),c=>c.charCodeAt(0)));
 function legacyCopySGF(){
@@ -476,7 +480,7 @@ return '['+alphabet[Math.floor(x/52)]+alphabet[x%52]+alphabet[Math.floor(y/52)]+
 }
 function show(i){if(!frames.length)return;index=Math.max(0,Math.min(frames.length-1,i));const f=frames[index];$('slider').value=index;$('prev').disabled=!index;$('next').disabled=index===frames.length-1;$('position').textContent=`Move ${f.ply+1} / ${data.moves||frames.length} · view ${index+1}/${frames.length}`;$('turn').textContent=`${f.player?'White':'Black'} to play ${moveCode(f.view.action)}${f.counterfactual?' · counterfactual NN':''}`;
 $('stats').replaceChildren();
-for(const [label,value] of [[`Value ${signed(f.value)}`,`${fmt(f.points_pct,1)}%`],[`Score ${signed(f.score)}`,signed(f.score_points)],['Head utility',signed(f.utility)],[`Final Score ${signed(f.score_target)}`,signed(f.score_target==null?null:f.score_target*f.board_size**2)],[`P(pass) ${fmt(f.coarse_pass,2)} / final ${fmt(f.pass,2)}`,null],[`Playouts ${f.visits}`,`${f.pass_visits} pass`]]){
+for(const [label,value] of [[`Value ${signed(f.value)}`,`${fmt(f.points_pct,1)}%`],[`Score ${signed(f.score)}`,scoreSummary(f)],['Head utility',signed(f.utility)],[`Final Score ${signed(f.score_target)}`,signed(f.score_target==null?null:f.score_target*f.board_size**2)],[`P(pass) ${fmt(f.coarse_pass,2)} / final ${fmt(f.pass,2)}`,null],[`Playouts ${f.visits}`,`${f.pass_visits} pass`]]){
 if(value===null){const row=document.createElement('div');row.textContent=label;$('stats').append(row);continue}
 const row=document.createElement('div'),left=document.createElement('span'),right=document.createElement('span');
 row.className='stat-row';right.className='stat-number';left.textContent=label;right.textContent=value;row.append(left,right);$('stats').append(row);

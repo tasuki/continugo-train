@@ -14,7 +14,10 @@ from .timing import journal as timing_journal
 
 VERSION = 3
 IDENTITY = ("family", "iteration", "global_iteration", "run")
-METRICS = (*IDENTITY, "epoch", "global_epoch", "phase", *(name for name, _ in plot_metrics.METRICS))
+EPOCH_IDENTITY = (*IDENTITY, "epoch", "global_epoch", "phase")
+CORE_METRICS = (*EPOCH_IDENTITY, *(name for name, _ in plot_metrics.METRICS))
+METRICS = (*CORE_METRICS, *plot_metrics.SCORE_DIAGNOSTICS)
+LEGACY_SCORE_METRICS = (*EPOCH_IDENTITY, *plot_metrics.SCORE_DIAGNOSTICS)
 TIMING = (
     *IDENTITY,
     "estimated",
@@ -26,7 +29,12 @@ TIMING = (
 )
 DRAWS = (*IDENTITY, "games", "draws", "truncated")
 WINDOWS = (*IDENTITY, "games", "positions")
-TABLES = (("metrics", METRICS), ("timing", TIMING), ("draws", DRAWS), ("training-windows", WINDOWS))
+TABLES = (
+    ("metrics", METRICS),
+    ("timing", TIMING),
+    ("draws", DRAWS),
+    ("training-windows", WINDOWS),
+)
 FRONTIERS = (
     "board_size",
     "global_iteration",
@@ -101,7 +109,7 @@ def signature(directory, store):
 
 
 def summarize(directory, family, state):
-    losses, draws, windows = [], [], []
+    losses, score_metrics, draws, windows = [], [], [], []
     campaign = directory.parent if directory.name == "loop" else directory
     try:
         jobs = plot_metrics.collect_jobs(campaign)
@@ -113,7 +121,13 @@ def summarize(directory, family, state):
         number = int(job.label.split()[-1]) if job.label.startswith("Round ") else 0
         for epoch, phases in sorted(job.epochs.items()):
             for phase, values in phases.items():
-                losses.append({"iteration": number, "epoch": epoch, "phase": phase, **values})
+                key = {"iteration": number, "epoch": epoch, "phase": phase}
+                losses.append({**key, **{name: values[name] for name, _ in plot_metrics.METRICS}})
+                diagnostics = {
+                    name: values[name] for name in plot_metrics.SCORE_DIAGNOSTICS if name in values
+                }
+                if diagnostics:
+                    score_metrics.append({**key, **diagnostics})
     iterations = {item["number"]: item for item in state["iterations"]}
     for number, item in iterations.items():
         replay, splits = item.get("replay"), item.get("replay_splits", {})
@@ -169,6 +183,7 @@ def summarize(directory, family, state):
     return {
         "family": family,
         "metrics": losses,
+        "score-metrics": score_metrics,
         "timing": times,
         "draws": draws,
         "training-windows": windows,
@@ -181,13 +196,15 @@ def summarize(directory, family, state):
 def csv_history(store, runs):
     """Tracked CSVs remain usable on checkouts without gitignored runs/caches."""
     by_run = {}
-    for table, fields in TABLES:
+    for table, fields in (("score-metrics", LEGACY_SCORE_METRICS), *TABLES):
         path = store / f"{table}.csv"
         if not path.exists():
             continue
         with path.open(newline="") as stream:
             reader = csv.DictReader(stream)
-            if reader.fieldnames != list(fields):
+            if reader.fieldnames != list(fields) and not (
+                table == "metrics" and reader.fieldnames == list(CORE_METRICS)
+            ):
                 continue
             for row in reader:
                 key = (row["family"], row["run"])
@@ -195,10 +212,8 @@ def csv_history(store, runs):
                     key,
                     {
                         "family": row["family"],
-                        "metrics": [],
-                        "timing": [],
-                        "draws": [],
-                        "training-windows": [],
+                        **{name: [] for name, _ in TABLES},
+                        "score-metrics": [],
                         "last_completed": 0,
                     },
                 )
@@ -222,6 +237,15 @@ def csv_history(store, runs):
                         if value == "" or key == "phase"
                         else (int(value) if key in integers else float(value))
                     )
+                if table == "metrics":
+                    # Keep v3 cache core rows usable by old frozen tooling, while
+                    # recovering optional fields from the joined CSV when archived.
+                    extra = {name: record.pop(name, "") for name in plot_metrics.SCORE_DIAGNOSTICS}
+                    if any(value != "" for value in extra.values()):
+                        entry["score-metrics"].append({
+                            **{name: record[name] for name in ("iteration", "epoch", "phase")},
+                            **extra,
+                        })
                 entry[table].append(record)
                 if table == "timing" and record["complete"]:
                     entry["last_completed"] = max(entry["last_completed"], record["iteration"])
@@ -261,6 +285,9 @@ def export_store(store, *, extra=(), current=None):
             if identity not in known:
                 entries[path] = entry
                 known[identity] = path
+            elif entry["score-metrics"] and "score-metrics" not in entries[known[identity]]:
+                entries[known[identity]]["score-metrics"] = entry["score-metrics"]
+                entries[known[identity]].pop("signature", None)
         for directory, family in runs.items():
             old = known.get((family, plot_volume.run_name(directory)))
             if old and old != str(directory):
@@ -273,7 +300,11 @@ def export_store(store, *, extra=(), current=None):
                 continue
             stamp = signature(directory, store)
             previous = entries.get(key, {})
-            if previous.get("signature") == stamp and previous.get("family") == family:
+            if (
+                previous.get("signature") == stamp
+                and previous.get("family") == family
+                and "score-metrics" in previous
+            ):
                 continue
             state = current.get(directory)
             if state is None:
@@ -312,10 +343,19 @@ def export_store(store, *, extra=(), current=None):
             for number, epochs in sorted(rounds.items()):
                 starts[number] = local_epoch_offset
                 local_epoch_offset += epochs
+            diagnostics = {}
+            for row in entry.get("score-metrics", []):
+                key = (row["iteration"], row["epoch"], row["phase"])
+                diagnostics.setdefault(key, {}).update({
+                    name: row[name] for name in plot_metrics.SCORE_DIAGNOSTICS
+                    if row.get(name, "") != ""
+                })
             for table, rows in tables.items():
                 for row in entry.get(table, []):
                     record = {**identity, "global_iteration": run_offset + row["iteration"], **row}
                     if table == "metrics":
+                        key = (row["iteration"], row["epoch"], row["phase"])
+                        record.update(diagnostics.get(key, {}))
                         record["global_epoch"] = (
                             epoch_offset + starts[row["iteration"]] + row["epoch"]
                         )

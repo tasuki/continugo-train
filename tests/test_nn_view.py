@@ -87,6 +87,8 @@ class NnViewerTests(unittest.TestCase):
         self.assertNotIn('src="continugo-viewer.js"', text)
         self.assertIn("ArrowLeft", text)
         self.assertIn("ArrowRight", text)
+        self.assertIn("scoreSummary(f)", text)
+        self.assertIn("points (1σ)", text)
         self.assertNotIn('src="http', text)
         for ply, f in enumerate(data["frames"]):
             self.assertEqual(f["ply"], ply)

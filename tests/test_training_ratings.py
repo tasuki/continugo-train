@@ -93,6 +93,60 @@ assert.equal(browser.list.children[2].tag,'button');assert.equal(browser.list.ch
 """
         self.run_js(script)
 
+    def test_existing_score_stripe_renders_recorded_spread_and_clips_overflow(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += (Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js").read_text()
+        script += """
+assert.equal(scoreStripe(0,20).stops,'rgb(0,0,0) 0%, rgb(0,0,0) 40%, rgb(255,255,255) 60%, rgb(255,255,255) 100%');
+assert.equal(scoreStripe(100,20).stops,'rgb(0,0,0) 0%, rgb(0,0,0) 90%, rgb(128,128,128) 100%');
+assert.equal(scoreStripe(150,20).stops,'rgb(0,0,0) 0%, rgb(0,0,0) 100%');
+assert.equal(scoreStripe(-150,20).stops,'rgb(255,255,255) 0%, rgb(255,255,255) 100%');
+assert.equal(scoreStripe(0,200).stops,'rgb(64,64,64) 0%, rgb(191,191,191) 100%');
+assert.doesNotMatch(scoreStripe(Number.MAX_VALUE,Number.MAX_VALUE).stops,/NaN|Infinity/);
+const node=()=>({dataset:{},attrs:new Map(),style:{setProperty(key,value){this[key]=value;}},
+ classList:new Set(),setAttribute(key,value){this.attrs.set(key,value);},removeAttribute(key){this.attrs.delete(key);}});
+function gauge(){
+ const g=node(),track=node(),output=node(),value=node(),spread=node();
+ for(const el of [g,track])el.classList.toggle=(k,on)=>on?el.classList.add(k):el.classList.delete(k);
+ g.querySelector=s=>s==='output'?output:track;
+ output.querySelector=s=>s==='.games-score-value'?value:spread;
+ return {g,track,output,value,spread};
+}
+const score=gauge(),win=gauge(),pass=node();
+const browser=Object.create(TrainingGames.prototype);
+browser.panel={querySelector:s=>s.includes('score')?score.g:s.includes('win')?win.g:pass};
+browser.controls={querySelector:node};browser.viewer={update(){}};browser.slider={};browser.moves=4;
+browser.evaluations=[null,{score:125,score_stddev:40.7,win_pct:70},{score:-42,win_pct:30},
+ {score:4,score_stddev:0},{score:null,score_stddev:10}];
+browser.move(1);
+assert.ok(score.track.classList.has('score-uncertainty'));
+assert.equal(score.value.dataset.prefix,'B+');assert.equal(score.value.textContent,'125');
+assert.equal(score.spread.textContent,'±41');assert.equal(score.spread.hidden,false);
+assert.equal(score.track.attrs.get('aria-valuenow'),100);
+assert.equal(score.track.attrs.get('aria-valuetext'),'Black score margin: 125.0 ± 41 points (1σ)');
+assert.equal(score.g.attrs.get('title'),score.track.attrs.get('aria-valuetext'));
+assert.equal(win.output.textContent,'70%');assert.ok(!win.track.classList.has('score-uncertainty'));
+assert.ok(!score.g.classList.has('white-leading') && !win.g.classList.has('white-leading'));
+browser.move(2);
+assert.ok(score.g.classList.has('white-leading') && win.g.classList.has('white-leading'));
+assert.equal(win.output.dataset.leading,'70%');
+assert.equal(win.track.attrs.get('aria-valuenow'),30);
+assert.ok(!score.track.classList.has('score-uncertainty'));
+assert.equal(score.track.style['--score-stops'],'');
+assert.equal(score.track.style['--black-share'],'29%');
+assert.equal(score.value.dataset.prefix,'W+');assert.equal(score.value.textContent,'42');
+assert.equal(score.track.attrs.get('aria-valuetext'),'W+42');assert.ok(!score.g.attrs.has('title'));
+assert.equal(score.spread.hidden,true);assert.equal(score.spread.textContent,'');
+browser.move(3);
+assert.ok(!score.track.classList.has('score-uncertainty'));
+assert.match(score.g.attrs.get('title'),/± 0 points/);
+assert.equal(score.spread.textContent,'±0');assert.equal(score.spread.hidden,false);
+browser.move(4);
+assert.equal(score.value.textContent,'—');assert.ok(!score.g.attrs.has('title'));
+assert.equal(score.spread.hidden,true);
+"""
+        self.run_js(script)
+
     def test_game_deep_links(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0]
@@ -621,7 +675,7 @@ assert.equal(series[0].markLine,undefined);
             "iterationRange", "iterationOptions", "familyIterationAxis", "familyBoundaryGrid", "fittedRange", "boundary", "renderMetrics"
         )
         script += """
-const fmt=v=>String(v),tooltip=()=>'';
+const fmt=v=>String(v),tooltip=()=>'',number=v=>v==null||v===''?null:Number(v);
 const parent={children:[]},$=()=>parent;
 function element(tag,text,parent){const n={tag,textContent:text,children:[]};parent.children.push(n);return n;}
 const line=(name,data,extra={})=>({name,data,type:'line',...extra}),captures=[];
@@ -647,6 +701,23 @@ assert.notEqual(captures[4].options.yAxis.axisLabel.formatter(0.000001),'0');
 renderMetrics([]);
 assert.equal(captures.length,5);
 assert.ok(parent.children.at(-1).textContent.includes('No saved training metrics'));
+captures.length=0;
+renderMetrics([
+ {...row,phase:'train',score_nll:'-1.6',score_one_sigma_coverage:'0.75'},
+ {...row,phase:'validation',score_nll:'-1.5',score_one_sigma_coverage:''},
+ {...row,family:'cg2',global_iteration:'2',phase:'train',score_nll:'',score_one_sigma_coverage:'0'},
+]);
+assert.equal(captures.length,7);
+const nll=captures.find(c=>c.id==='loss-score_nll');
+assert.ok(nll.options.yAxis.min<=-1.6 && nll.options.yAxis.max>=-1.5);
+assert.deepEqual(nll.series[0].data.map(d=>d[1]),[-1.6,null,null]);
+const coverage=captures.find(c=>c.id==='loss-score_one_sigma_coverage');
+assert.deepEqual(coverage.series[0].data.map(d=>d[1]),[75,null,0]);
+assert.equal(coverage.series[1].data[0][1],null);
+assert.equal(coverage.options.yAxis.min,0);
+assert.equal(coverage.options.yAxis.max,100);
+assert.equal(coverage.series[0].markLine.data.at(-1).yAxis,68);
+assert.ok(coverage.series[0].markLine.data.some(point=>point.xAxis===2));
 """
         self.run_js(script)
 

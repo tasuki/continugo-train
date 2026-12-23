@@ -122,12 +122,18 @@ assert.deepEqual(rendered.get('benson')[0].data.map(d=>d[1]),[63/104,null,null])
         script += self.functions("hoverNumber", "metricColumns")
         script += """
 const row={family:'cg14',run:'run-cg14',iteration:'3',epoch:'2',global_iteration:'39',global_epoch:'42',loss:'1.2',policy_ce:'1',value_mse:'0.01',score_mse:'0.001',ownership_mse:'0.000000001'};
-const columns=metricColumns([{...row,epoch:'1',phase:'train'},{...row,phase:'train'},{...row,phase:'validation'}]);
+const columns=metricColumns([
+ {...row,epoch:'1',phase:'train',score_nll:'-9'},
+ {...row,phase:'train'},
+ {...row,phase:'validation',score_nll:'-1.6',score_one_sigma_coverage:'0.75'},
+]);
 assert.equal(columns.length,1);
 assert.equal(columns[0].x,39);
 assert.equal(columns[0].title,'cg14 r3 · epoch 2');
 assert.deepEqual(columns[0].sections.map(s=>s.title),['Train','Validation']);
-assert.ok(columns[0].sections.every(s=>s.rows.length===5));
+assert.equal(columns[0].sections[0].rows.length,5);
+assert.ok(columns[0].sections[1].rows.some(([label,value])=>label==='Score NLL'&&value==='-1.6'));
+assert.ok(columns[0].sections[1].rows.some(([label,value])=>label==='Within 1σ'&&value==='75%'));
 assert.notEqual(columns[0].sections[0].rows.at(-1)[1],'0');
 """
         self.run_js(script)

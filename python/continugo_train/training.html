@@ -62,18 +62,25 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .games-board { width:100%; max-width:700px; min-width:0; flex:1 }
 .games-gauges { display:flex; gap:8px; flex:none }
 .games-gauge { display:flex; flex-direction:column; align-items:center; width:54px; gap:5px; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap }
-.games-gauge output { font-size:12px }
+.games-gauge output { font-size:12px; text-align:center }
+.games-gauge[data-estimate="win"] output { font-size:0 }
+.games-gauge[data-estimate="win"] output::after { content:attr(data-leading); font-size:12px }
+.games-score-value { font-weight:700 }
+.games-score-value[data-prefix]:not([data-prefix=""])::before { content:attr(data-prefix); font-weight:400 }
+.games-score-stddev:not([hidden]) { display:block; font-size:11px }
 .games-track { position:relative; flex:1; width:12px; min-height:80px; background:#fff; border:1px solid #888; border-radius:3px; overflow:hidden }
 .games-black { position:absolute; bottom:0; left:0; width:100%; height:var(--black-share,50%); background:#171717 }
+.games-track.score-uncertainty { background:linear-gradient(var(--score-direction,to top),var(--score-stops)) }
+.games-track.score-uncertainty .games-black { display:none }
 .games-track.unknown { opacity:.25 }
 @media(orientation:portrait) {
   .games-position { flex-direction:column; gap:8px }
   .games-gauges { flex-direction:column; width:100%; max-width:700px; gap:8px }
   .games-gauge { position:relative; flex:none; min-width:0; width:100%; gap:0 }
-  .games-gauge output { position:absolute; z-index:1; top:50%; left:8px; transform:translateY(-50%); color:var(--estimate-color,#fff); font-size:0; line-height:20px; pointer-events:none }
-  .games-gauge output::after { content:attr(data-leading); font-size:12px }
+  .games-gauge output { position:absolute; z-index:1; top:50%; left:8px; transform:translateY(-50%); color:var(--estimate-color,#fff); line-height:20px; pointer-events:none }
+  .games-score-stddev:not([hidden]) { display:inline; margin-inline-start:.35em }
   .games-gauge.white-leading output { left:auto; right:8px }
-  .games-track { flex:none; width:100%; height:26px; min-height:0 }
+  .games-track { flex:none; width:100%; height:26px; min-height:0; --score-direction:to right }
   .games-black { width:var(--black-share,50%); height:100% }
 }
 .games-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:12px; width:100% }
@@ -97,11 +104,17 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
   body:has(#games-panel.viewing-game:not([hidden])) main { padding:8px }
   #games-panel { grid-template-columns:300px minmax(0,1fr); gap:12px }
   .games-list { max-height:calc(100dvh - 16px) }
-  .games-position { gap:16px; max-width:none }
-  .games-board { flex:none; width:min(calc(100% - 220px),calc(100dvh - 60px)); max-width:none }
+  .games-position { gap:8px; max-width:none }
+  .games-board { flex:0 1 min(100%,calc(100dvh - 60px)); width:auto; max-width:none; margin-inline-end:8px }
   .games-gauges { gap:0 }
-  .games-gauge { flex:none; width:44px }
-  .games-controls { flex:none; flex-direction:column; flex-wrap:nowrap; width:100px; min-height:0; margin-top:0 }
+  .games-gauge { position:relative; flex:none; width:44px }
+  .games-gauge .games-track { width:calc(100% - 4px) }
+  .games-gauge output { position:absolute; z-index:1; inset-inline:3px; bottom:6px; color:var(--estimate-color,#fff); line-height:1.15; pointer-events:none; overflow:hidden; text-overflow:ellipsis }
+  .games-gauge.white-leading output { top:6px; bottom:auto }
+  .games-score-value,.games-score-stddev { display:block; overflow:hidden; text-overflow:ellipsis }
+  .games-score-value::before { display:block }
+  .games-score-stddev[hidden] { display:none }
+  .games-controls { flex:none; flex-direction:column; flex-wrap:nowrap; width:72px; min-height:0; margin-top:0 }
   .games-controls input { writing-mode:vertical-lr; direction:ltr; width:24px; height:0; min-width:0; min-height:40px; margin:0 }
   .games-move { width:100%; text-align:center }
   .games-copy { flex:none; white-space:nowrap }
@@ -129,11 +142,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
   #rated-replay-panel { position:fixed; inset:0; z-index:90; padding:8px; overflow:auto }
   #rated-replay-panel .mutual-games-split { grid-template-columns:clamp(280px,28vw,380px) minmax(0,1fr); gap:12px }
   #rated-replay-panel .mutual-games-split > ol { max-height:calc(100dvh - 16px) }
-  #rated-replay-panel .games-replay { display:grid; grid-template-columns:minmax(0,1fr) 100px; gap:8px }
-  #rated-replay-panel .games-replay > p { grid-column:1 / -1 }
-  #rated-replay-panel .games-position { min-width:0; gap:8px }
-  #rated-replay-panel .games-board { width:min(calc(100% - 96px),calc(100dvh - 60px)) }
-  #rated-replay-panel .games-controls { grid-column:2; grid-row:2 }
+  #rated-replay-panel .games-position { min-width:0 }
+  #rated-replay-panel .games-board { margin-inline-end:0 }
 }
 @media(orientation:portrait) { #rated-replay-panel { margin-top:16px } }
 .mutual-games-replay { position:sticky; top:12px; min-width:0 }
@@ -288,11 +298,14 @@ function iterationColumns(volume,timing,draws,frontiers,behavior=[]) {
   return [...columns.values()].sort((a,b)=>a.x-b.x);
 }
 function metricColumns(metrics) {
-  const columns=new Map(),labels={loss:'Total loss',policy_ce:'Policy cross-entropy',value_mse:'Value MSE',score_mse:'Score MSE',ownership_mse:'Ownership MSE'};
+  const columns=new Map(),labels={loss:'Total loss',policy_ce:'Policy cross-entropy',value_mse:'Value MSE',score_mse:'Score MSE',score_nll:'Score NLL',score_one_sigma_coverage:'Within 1σ',ownership_mse:'Ownership MSE'};
   for(const r of metrics){
     const x=Number(r.global_iteration);
     if(!columns.has(x)||Number(r.epoch)>columns.get(x).epoch)columns.set(x,{x,epoch:Number(r.epoch),title:`${r.family} r${r.iteration} · epoch ${r.epoch}`,subtitle:`Lineage iteration ${hoverNumber(x)} · ${r.run}`,sections:[]});
-    if(Number(r.epoch)===columns.get(x).epoch)columns.get(x).sections.push({title:r.phase==='train'?'Train':'Validation',rows:Object.entries(labels).map(([key,label])=>[label,hoverNumber(r[key])])});
+    if(Number(r.epoch)===columns.get(x).epoch)columns.get(x).sections.push({title:r.phase==='train'?'Train':'Validation',rows:Object.entries(labels).filter(([key])=>key in r).map(([key,label])=>{
+      const value=hoverNumber(r[key]);
+      return [label,key==='score_one_sigma_coverage'&&value!=='—'?`${hoverNumber(100*Number(r[key]))}%`:value];
+    })});
   }
   return [...columns.values()].sort((a,b)=>a.x-b.x);
 }
@@ -583,29 +596,36 @@ function renderIterations(v,t,d,frontiers,families,behavior=[]) {
   if(!active.length){$('games').parentElement.hidden=false;chart('games',[],iterationOptions(range,true));}
 }
 function renderMetrics(rows) {
-  const parent=$('metrics-panel'),labels={loss:'Total loss',policy_ce:'Policy CE',value_mse:'Value MSE',score_mse:'Score MSE',ownership_mse:'Ownership MSE'};
+  const parent=$('metrics-panel'),labels={loss:'Total loss',policy_ce:'Policy CE',value_mse:'Value MSE',score_mse:'Score MSE',score_nll:'Score NLL',score_one_sigma_coverage:'Within 1σ (%)',ownership_mse:'Ownership MSE'};
   if(!rows.length){const card=element('section','No saved training metrics for this selection yet.',parent);card.className='card wide loss-card metric-card';return;}
   // One point per iteration: show its final saved epoch, including bootstrap r0.
   const latest=new Map();
   for(const r of rows)latest.set(r.global_iteration,Math.max(latest.get(r.global_iteration)||0,Number(r.epoch)));
   rows=rows.filter(r=>Number(r.epoch)===latest.get(r.global_iteration));
-  const range=iterationRange([rows]),keys=Object.keys(labels);
+  const value=(r,key)=>{
+    const v=number(r?.[key]);
+    return Number.isFinite(v)?(key==='score_one_sigma_coverage'?100*v:v):null;
+  };
+  const range=iterationRange([rows]),keys=Object.keys(labels).filter(key=>
+    !['score_nll','score_one_sigma_coverage'].includes(key)||rows.some(r=>value(r,key)!==null));
   for(const [index,key] of keys.entries()){
-    const last=index===keys.length-1,card=element('section',null,parent);
+    const last=index===keys.length-1,coverage=key==='score_one_sigma_coverage',card=element('section',null,parent);
     card.className='card wide loss-card metric-card'+(key==='loss'?' metric-total':'')+(last?' metric-last':'');
     const dom=element('div',null,card);dom.id='loss-'+key;dom.className='chart';
     element('span',labels[key],card).className='metric-label';
     const series=['train','validation'].map(phase=>{
       const values=new Map(rows.filter(r=>r.phase===phase).map(r=>[Number(r.global_iteration),r])),iterations=[...values.keys()],data=[];
       if(iterations.length)for(let iteration=Math.min(...iterations);iteration<=Math.max(...iterations);iteration++){
-        const r=values.get(iteration);data.push([iteration,r?Number(r[key]):null,r?`${r.family} r${r.iteration} · epoch ${r.epoch}`:'Missing saved iteration']);
+        const r=values.get(iteration);data.push([iteration,value(r,key),r?`${r.family} r${r.iteration} · epoch ${r.epoch}`:'Missing saved iteration']);
       }
       return line(phase,data,{markLine:phase==='train'?boundary(rows,'global_iteration'):undefined});
     });
-    const options=iterationOptions(range,last,{yAxis:fittedRange(rows.map(r=>Number(r[key])),true)});
+    const bounds=coverage?{min:0,max:100,interval:25}:fittedRange(rows.map(r=>value(r,key)),key!=='score_nll');
+    const options=iterationOptions(range,last,{yAxis:bounds});
     familyBoundaryGrid(options,series,rows,last,index===0);
+    if(coverage)series[0].markLine.data.push({yAxis:68,lineStyle:{type:'dashed',opacity:.8},label:{show:true,position:'insideEndTop',formatter:'68% Gaussian reference',color:'#a2b1c6'}});
     if(index===0)familyIterationAxis(options,rows);
-    options.yAxis.axisLabel={formatter:v=>v!==0&&Math.abs(v)<0.001?v.toExponential(1):v.toLocaleString(undefined,{maximumSignificantDigits:4})};
+    options.yAxis.axisLabel={formatter:coverage?v=>`${v}%`:v=>v!==0&&Math.abs(v)<0.001?v.toExponential(1):v.toLocaleString(undefined,{maximumSignificantDigits:4})};
     chart(dom.id,series,options);
   }
 }
@@ -1092,9 +1112,9 @@ async function render() {
     const files=current?.files||catalog.files;
     const sizes=ratingBoards(files);
     const iterationFiles=['volume','timing','draws','window-frontiers','behavior'];
-    const [tables,volume,metrics,timing,draws,frontiers,behavior] = await Promise.all([
+    const [tables,volume,timing,draws,frontiers,behavior,metrics] = await Promise.all([
       tab==='ratings'?Promise.all(sizes.map(async size=>[size,await csv(base+`networks${size}.csv`,files)])):Promise.resolve([]),
-      ...['volume','metrics','timing','draws','window-frontiers','behavior'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
+      ...[...iterationFiles,'metrics'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
     let policies={lineages:{}};
     if(tab==='policies'){
       const response=await fetch('/api/empty-board',{cache:'no-store'});

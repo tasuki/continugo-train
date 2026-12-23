@@ -146,6 +146,27 @@ class TrainingGamesTests(unittest.TestCase):
             '(;SZ[9];B[]C[{"win_pct":"bad","score":NaN}])'),
             [None, {'win_pct': None, 'score': None}])
 
+    def test_recorded_score_spread_is_unsigned_and_optional(self):
+        sgf = '''(;SZ[17]
+;B[]C[{"win_pct":50,"score":120,"score_stddev":65.7}]
+;W[]C[{"score":-15,"score_stddev":60}]
+;B[]C[{"score":0,"score_stddev":-3}]
+;W[]C[{"score":0,"score_stddev":1e999}]
+;B[]C[{"score":0,"score_stddev":true}]
+;W[]C[{"score":4,"score_stddev":0}])'''
+        self.assertEqual(training_games.evaluations(sgf), [
+            None,
+            {'win_pct': 50, 'score': 120, 'score_stddev': 65.7},
+            {'win_pct': None, 'score': 15, 'score_stddev': 60},
+            {'win_pct': None, 'score': 0},
+            {'win_pct': None, 'score': 0},
+            {'win_pct': None, 'score': 0},
+            {'win_pct': None, 'score': -4, 'score_stddev': 0},
+        ])
+        large = '1' + '0' * 310
+        rows = training_games.evaluations(f'(;SZ[17];B[]C[{{"score":6,"score_stddev":{large}}}])')
+        self.assertEqual(rows[1], {'win_pct': None, 'score': 6})
+
     def test_game_list_includes_result_and_replay_estimates(self):
         self.game.write_text('(;SZ[9]KM[8.5]RE[W+2.5];B[]C[{"win_pct":40,"score":-2.5}])')
         rows = training_games.browse(self.root, 'lineage', 'cg1', '1')['games']

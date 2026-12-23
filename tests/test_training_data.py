@@ -94,6 +94,47 @@ class TrainingDataTests(unittest.TestCase):
         self.assertEqual((loop / "loop.pt").read_bytes(), original)
         self.assertEqual(training_data.manifest(self.root)["lineages"][0]["id"], "lineage")
 
+    def test_score_diagnostics_backfill_legacy_cache_and_survive_archive(self):
+        loop, _, log = self.run_fixture()
+        training_data.export_store(self.store)
+        log.write_text(
+            epoch(1).replace("score_mse=0.2", "score_mse=0.2 score_nll=-1.7 score_one_sigma_coverage=0.75")
+            + epoch(2)
+            + epoch(3, saved=False).replace("score_mse=0.2", "score_mse=0.2 score_nll=-1.9")
+        )
+        # Simulate the frozen exporter having already cached these same logs.
+        cache_path = self.store / ".training-cache.json"
+        cache = json.loads(cache_path.read_text())
+        entry = cache["runs"][str(loop)]
+        entry.pop("score-metrics")
+        entry["signature"] = training_data.signature(loop, self.store)
+        cache_path.write_text(json.dumps(cache))
+        training_data.export_store(self.store)
+        path = self.store / "metrics.csv"
+        rows = read_csv(path)
+        self.assertEqual(
+            [(r["epoch"], r["phase"], r["score_nll"], r["score_one_sigma_coverage"]) for r in rows],
+            [("1", "train", "-1.7", "0.75"), ("1", "validation", "-1.7", "0.75"),
+             ("2", "train", "", ""), ("2", "validation", "", "")],
+        )
+        self.assertFalse((self.store / "score-metrics.csv").exists())
+        cache_path.unlink()
+        (loop / "loop.pt").unlink()
+        # A previous export may have stored the same data in two CSVs.
+        sidecar = self.store / "score-metrics.csv"
+        training_data.write_csv(sidecar, training_data.LEGACY_SCORE_METRICS, [
+            {name: row[name] for name in training_data.LEGACY_SCORE_METRICS} for row in rows[:2]
+        ])
+        training_data.write_csv(path, training_data.CORE_METRICS, [
+            {name: row[name] for name in training_data.CORE_METRICS} for row in rows
+        ])
+        training_data.export_store(self.store)
+        self.assertEqual(read_csv(path), rows)
+        sidecar.unlink()
+        cache_path.unlink()
+        training_data.export_store(self.store)
+        self.assertEqual(read_csv(path), rows)
+
     def test_rating_axis_uses_portable_checkpoint_counters_including_inherited_data(self):
         metadata = self.store / "models/cg2/r0001/metadata.json"
         metadata.parent.mkdir(parents=True)
