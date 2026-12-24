@@ -3,8 +3,9 @@ use clap::Parser;
 use continugo_train::{
     inference::{InferenceDevice, OnnxEvaluator},
     replay::load_position,
+    resignation::Streak,
     search::{SearchConfig, SearchParameters, search_neural},
-    selfplay::neural_move_comment,
+    selfplay::MoveEvaluation,
 };
 use rand::{SeedableRng, rngs::StdRng};
 use serde::Deserialize;
@@ -40,6 +41,27 @@ struct Request {
     sgf: String,
     ply: usize,
     simulations: Option<u32>,
+}
+
+fn resignation_streak(
+    record: &continugo_rules::sgf::Record,
+    ply: usize,
+    color: continugo_rules::Color,
+) -> Streak {
+    // Only this branch's own-turn history counts; undo and retries share no state.
+    let mut streak = Streak::default();
+    for (play, properties) in record.plays.iter().zip(&record.move_properties).take(ply) {
+        if play.color() == color {
+            let pct = properties
+                .iter()
+                .find(|(key, _)| key == "C")
+                .and_then(|(_, values)| values.first())
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .and_then(|value| value["win_pct"].as_f64());
+            streak.observe(pct);
+        }
+    }
+    streak
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -79,38 +101,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 return Err("Game ended by resignation".into());
             }
-            // Reconstruct only this branch's own-turn history; no session-global
-            // counter can leak across games, retries, or browser undo.
-            let mut streak = continugo_train::resignation::Streak::default();
-            for index in 0..request.ply {
-                if record.plays[index].color() == position.game.on_move() {
-                    let pct = record.move_properties[index]
-                        .iter()
-                        .find(|(key, _)| key == "C")
-                        .and_then(|(_, values)| values.first())
-                        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-                        .and_then(|value| value["resign_win_pct"].as_f64())
-                        .unwrap_or(100.0);
-                    streak.observe(pct);
-                }
-            }
-            let pct = continugo_train::resignation::win_pct(&position.game, &mut evaluator)?;
-            if streak.observe(pct) {
-                let result = if position.game.on_move() == continugo_rules::Color::Black {
+            let color = position.game.on_move();
+            let mut streak = resignation_streak(&record, request.ply, color);
+            let result = search_neural(&position.game, &config, &mut evaluator, &mut rng)?;
+            let action = result.best(&mut rng);
+            let child = action.apply(&position.game)?;
+            let evaluation = MoveEvaluation::after_move(&child, Some(&mut evaluator))?;
+            if let Some(resignation) = streak.after_candidate(&child, evaluation.win_pct)? {
+                let result = if color == continugo_rules::Color::Black {
                     "W+R"
                 } else {
                     "B+R"
                 };
-                return Ok(json!({"resigned": true, "result": result, "move": null}));
+                return Ok(json!({
+                    "resigned": true,
+                    "result": result,
+                    "move": null,
+                    "comment": resignation,
+                }));
             }
-            let result = search_neural(&position.game, &config, &mut evaluator, &mut rng)?;
-            let action = result.best(&mut rng);
-            let child = action.apply(&position.game)?;
-            let comment = neural_move_comment(&child, &mut evaluator, &result.policy)?;
-            let mut comment: serde_json::Value =
-                serde_json::from_str(&comment).map_err(|e| e.to_string())?;
-            comment["resign_win_pct"] = json!(pct);
-            let comment = comment.to_string();
+            let comment = evaluation.neural_comment(&result.policy)?;
             Ok(json!({
                 "move": action.spot().map(|s| json!({"x": s.x, "y": s.y})),
                 "comment": comment,
@@ -121,4 +131,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         io::stdout().flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use continugo_rules::{Color, sgf};
+
+    #[test]
+    fn history_uses_only_played_own_turns_and_the_displayed_win_pct() {
+        let record = sgf::decode_record(concat!(
+            "(;FF[9071]GM[9071]SZ[9]",
+            r#";B[bbbb]C[{"win_pct":0.9}];W[]"#,
+            r#";B[cccc]C[{"win_pct":0.8}];W[]"#,
+            r#";B[dddd]C[{"win_pct":0.7}];W[]"#,
+            r#";B[eeee]C[{"win_pct":0.6}];W[]"#,
+            r#";B[ffff]C[{"win_pct":1.0}];W[])"#,
+        ))
+        .unwrap();
+        assert!(resignation_streak(&record, 8, Color::Black).observe(Some(0.9)));
+        assert!(!resignation_streak(&record, 8, Color::White).observe(Some(0.9)));
+        assert!(!resignation_streak(&record, 10, Color::Black).observe(Some(0.9)));
+    }
 }

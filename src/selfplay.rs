@@ -254,7 +254,7 @@ pub struct MoveEvaluation {
 }
 
 impl MoveEvaluation {
-    fn after_move(game: &Game, evaluator: Option<&mut dyn Evaluator>) -> Result<Self, String> {
+    pub fn after_move(game: &Game, evaluator: Option<&mut dyn Evaluator>) -> Result<Self, String> {
         let finished = game.is_finished();
         let estimate = if finished {
             let areas = territory::areas(game.position().stones());
@@ -292,21 +292,17 @@ impl MoveEvaluation {
                 .then(|| rounded(estimate.score_stdev * board_points)),
         })
     }
-}
 
-/// The same post-move evaluation and pre-move visits used by self-play SGFs.
-pub fn neural_move_comment(
-    game: &Game,
-    evaluator: &mut dyn Evaluator,
-    policy: &[Visit],
-) -> Result<String, String> {
-    let comment = MoveComment {
-        evaluation: MoveEvaluation::after_move(game, Some(evaluator))?,
-        policy: Some(policy),
-        train_policy: None,
-        profile: None,
-    };
-    serde_json::to_string(&comment).map_err(|error| error.to_string())
+    /// Browser SGFs use the same comment format as self-play.
+    pub fn neural_comment(self, policy: &[Visit]) -> Result<String, String> {
+        serde_json::to_string(&MoveComment {
+            evaluation: self,
+            policy: Some(policy),
+            train_policy: None,
+            profile: None,
+        })
+        .map_err(|error| error.to_string())
+    }
 }
 
 #[derive(Serialize)]
@@ -547,7 +543,7 @@ fn generate_inner<const PROFILE: bool>(
         crate::resignation::Streak::default(),
         crate::resignation::Streak::default(),
     ];
-    let mut resigned = None;
+    let mut resignation = None;
     while !game.is_finished() && policies.len() < config.max_moves {
         let move_started = PROFILE.then(Instant::now);
         let mut move_profile = MoveProfile {
@@ -558,27 +554,6 @@ fn generate_inner<const PROFILE: bool>(
                 .map_or(0, |index| index.coordinates().len()),
             ..MoveProfile::default()
         };
-        if evaluation_game
-            && matches!(config.engine, Engine::Neural)
-            && reference_color != Some(game.on_move())
-        {
-            let pct = if opponent.is_some() && game.on_move() == Color::White {
-                crate::resignation::win_pct(
-                    &game,
-                    opponent.as_deref_mut().expect("opposing evaluator"),
-                )?
-            } else {
-                crate::resignation::win_pct(
-                    &game,
-                    evaluator.as_deref_mut().expect("validated evaluator"),
-                )?
-            };
-            let index = usize::from(game.on_move() == Color::White);
-            if resignation_streaks[index].observe(pct) {
-                resigned = Some(game.on_move());
-                break;
-            }
-        }
         let random_turn =
             matches!(config.engine, Engine::Random) || reference_color == Some(game.on_move());
         // Decide before inspecting/searching the position, never from its result.
@@ -656,6 +631,13 @@ fn generate_inner<const PROFILE: bool>(
                 Some(evaluator.as_deref_mut().expect("validated evaluator")),
             )?
         };
+        if evaluation_game && !random_turn && matches!(config.engine, Engine::Neural) {
+            let index = usize::from(game.on_move() == Color::White);
+            resignation = resignation_streaks[index].after_candidate(&next, evaluation.win_pct)?;
+            if resignation.is_some() {
+                break;
+            }
+        }
         move_evaluations.push(evaluation);
         if let Some(index) = &mut availability {
             let update_started = PROFILE.then(Instant::now);
@@ -691,8 +673,9 @@ fn generate_inner<const PROFILE: bool>(
     let finished = game.is_finished();
     let scoring_started = PROFILE.then(Instant::now);
     // A resignation supplies a winner, not a scored margin. SGF exports +R below.
-    let result = resigned
-        .map(|loser| territory::Outcome::Win(loser.other(), 0.0))
+    let result = resignation
+        .as_ref()
+        .map(|_| territory::Outcome::Win(game.on_move().other(), 0.0))
         .or_else(|| finished.then(|| game.result()));
     if let Some(started) = scoring_started {
         profile.scoring_seconds = started.elapsed().as_secs_f64();
@@ -730,8 +713,8 @@ fn generate_inner<const PROFILE: bool>(
     if let Some(result) = result {
         record.root.push((
             "RE".into(),
-            vec![if let Some(loser) = resigned {
-                if loser == Color::Black {
+            vec![if resignation.is_some() {
+                if game.on_move() == Color::Black {
                     "W+R".into()
                 } else {
                     "B+R".into()
@@ -745,6 +728,11 @@ fn generate_inner<const PROFILE: bool>(
         "C".into(),
         vec![serde_json::to_string(&metadata.comment()).map_err(|e| e.to_string())?],
     ));
+    if let Some(resignation) = resignation {
+        record
+            .root
+            .push((crate::resignation::SGF_PROPERTY.into(), vec![resignation]));
+    }
     for (index, policy) in metadata.policies.iter().enumerate() {
         let comment = MoveComment {
             evaluation: metadata.move_evaluations[index],
@@ -891,7 +879,8 @@ mod tests {
             },
         };
         let losing = || FixedEstimate {
-            value: -0.99,
+            // High for the side to move at the root, low for the mover after their move.
+            value: 0.99,
             score: 0.0,
             seen: Vec::new(),
         };
@@ -910,6 +899,19 @@ mod tests {
                 .iter()
                 .any(|(key, values)| key == "RE" && values == &["W+R"])
         );
+        let (_, note) = decoded
+            .root
+            .iter()
+            .find(|(key, _)| key == crate::resignation::SGF_PROPERTY)
+            .unwrap();
+        let searched = black.seen.last().unwrap().record();
+        assert_eq!(searched.len(), 9);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&note[0]).unwrap(),
+            serde_json::json!({"candidate": sgf::encode_play(searched[8]).unwrap(), "win_pct": 0.5})
+        );
+        assert_eq!(record.metadata.move_evaluations.len(), 8);
+        assert_eq!(record.metadata.move_evaluations[6].win_pct, Some(0.5));
         let replay = crate::replay::ReplayGame::load(&record.sgf).unwrap();
         let info = replay.info(1).unwrap();
         assert!(info.completed);
@@ -940,7 +942,10 @@ mod tests {
                 visits: 5,
             },
         ];
-        let comment = neural_move_comment(&game, &mut evaluator, &policy).unwrap();
+        let comment = MoveEvaluation::after_move(&game, Some(&mut evaluator))
+            .unwrap()
+            .neural_comment(&policy)
+            .unwrap();
         assert_eq!(
             comment,
             r#"{"win_pct":63.4,"score":8.1,"score_stddev":6.5,"policy":[["",5],["dSdS",3]]}"#

@@ -26,14 +26,17 @@ The evaluator inherits its source loop's search settings, then freezes them.
 Maximum-visits selection breaks ties randomly.
 
 Neural evaluation (including reference and cross-lineage matches) and interactive
-browser play share resignation: before each own turn, the network's unrounded
-win percentage must be strictly below 1% for five consecutive own turns. A value
-of 1% or higher resets that player's streak; opponent turns do not count.
-Resignation ends the game before playing the fifth move and records `B+R` or
-`W+R`. Browser history preserves the observations across requests and isolates
-branches/retries. Resigned games provide rating evidence, never training labels.
-Training self-play and bootstrap never resign. Frozen existing evaluator runtimes
-are unchanged; the policy applies when using the updated runtime.
+browser play share resignation. Search picks the candidate move first, then the
+usual one-decimal post-move `win_pct` (from the mover's perspective) must be
+strictly below 1% for five consecutive own turns. A value of 1% or higher resets
+that player's streak; opponent turns do not count. A naturally finishing move
+is played and scored. Otherwise, resignation leaves the fifth candidate unplayed
+and records `B+R` or `W+R`, plus `CGRESIGN` in the SGF root with the unplayed
+`candidate` in SGF notation and its `win_pct`. The browser reconstructs the
+streak from the current branch's move comments. Resigned games provide rating
+evidence, never training labels. Training self-play and bootstrap never resign.
+Frozen existing evaluator runtimes are unchanged; the policy applies when using
+the updated runtime.
 
 Self-play uses the [decaying, board-scaled temperature schedule](constants.md#search-effort-and-action-selection). Only expensive training searches receive policy
 supervision; naturally completed cheap positions retain outcome/score/ownership
