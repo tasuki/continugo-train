@@ -126,6 +126,7 @@ class PlayTests(unittest.TestCase):
             self.assertEqual(family["families"], ["cg1", "cg2"])
             recent, = get("?lineage=A&scope=recent")
             self.assertEqual(recent["global_max"], 0.5)
+            self.assertEqual(recent["recent_count"], 100)
             self.assertEqual(list(recent["lineages"]), ["A"])
             self.assertEqual([(row["id"], row["board_size"]) for row in recent["lineages"]["A"]],
                              [("cg1-r0002", 9), ("cg2-r0011", 9), ("cg2-r0011", 13), ("cg2-r0012", 9)])
@@ -139,7 +140,10 @@ class PlayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "artifacts/lineage").mkdir(parents=True)
-            (root / "artifacts/lineage/metrics.csv").write_text("family,loss\ncg1,2\n")
+            (root / "artifacts/lineage/metrics.csv").write_text(
+                "family,iteration,global_iteration,run,epoch,loss\n"
+                "cg1,2,2,run1,1,2\ncg1,2,2,run1,2,1.9\ncg1,3,3,run1,1,1.8"
+            )
             (root / "artifacts/lineage/champions.json").write_text(json.dumps({
                 "history": [{"model": "cg1-r0001"}],
             }))
@@ -156,6 +160,9 @@ class PlayTests(unittest.TestCase):
             }))
             (root / "python/continugo_train").mkdir(parents=True)
             (root / "python/continugo_train/example.py").write_text("# exposed package file")
+            chart = root / ("python" + play.ECHARTS)
+            chart.parent.mkdir()
+            chart.write_text("/* vendored chart library */")
             with ThreadingHTTPServer(
                 ("127.0.0.1", 0), functools.partial(Handler, directory=directory)
             ) as server:
@@ -173,6 +180,9 @@ class PlayTests(unittest.TestCase):
                         ("/continugo_train/example.py", 200, b"exposed package file"),
                         ("/artifacts/lineage/metrics.csv", 200, b"cg1,2"),
                         ("/api/training", 200, b'"id":"lineage"'),
+                        ("/api/training-recent?lineage=lineage", 200,
+                         b'[{"family":"cg1","iteration":2,"run":"run1","global_iteration":2}]'),
+                        ("/api/training-recent?lineage=../lineage", 400, b'"error"'),
                         ("/api/champion-wins", 200, b'"wins":[["","0"],["1",""]]'),
                         ("/api/empty-board", 200, b'"shared_src":"data:image/png;base64,test"'),
                         ("/api/bot", 200, b'"available":false'),
@@ -182,6 +192,25 @@ class PlayTests(unittest.TestCase):
                         self.assertEqual(response.status, status, route)
                         self.assertIn(expected, response.read())
                         self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                    client.request("GET", play.ECHARTS)
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), chart.read_bytes())
+                    immutable = "public, max-age=31536000, immutable"
+                    self.assertEqual(response.getheader("Cache-Control"), immutable)
+                    client.request("HEAD", play.ECHARTS, headers={
+                        "If-Modified-Since": response.getheader("Last-Modified"),
+                    })
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 304)
+                    self.assertEqual(response.getheader("Cache-Control"), immutable)
+                    response.read()
+                    chart.unlink()
+                    client.request("GET", play.ECHARTS)
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 404)
+                    self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                    response.read()
                     client.request("POST", "/api/move", "{}")
                     response = client.getresponse()
                     self.assertEqual(response.status, 503)

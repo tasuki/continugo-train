@@ -453,13 +453,42 @@ def refresh(root=ROOT):
     refresh_behavior(root)
 
 
-def cumulative_generated_games(store):
+def recent_iterations(store):
+    """Compact index shared by all Recent 100 views, including sparse tabs."""
+    rounds = {}
+    for name in ("volume", "timing", "metrics"):
+        try:
+            text = (store / f"{name}.csv").read_text()
+        except FileNotFoundError:
+            continue
+        # Like the browser CSV parser, ignore an unfinished live tail.
+        for row in csv.DictReader(text[:text.rfind("\n") + 1].splitlines()):
+            if None in row or None in row.values():
+                continue
+            try:
+                position = int(row["global_iteration"])
+                identity = (row["family"], int(row["iteration"]), row.get("run") or "")
+            except (KeyError, ValueError, TypeError):
+                continue
+            rounds.setdefault(position, set()).add(identity)
+    return [
+        {"family": family, "iteration": iteration, "run": run, "global_iteration": position}
+        for position in sorted(rounds, reverse=True)[:100]
+        for family, iteration, run in sorted(rounds[position])
+    ]
+
+
+def volume_rows(store):
+    try:
+        with (Path(store) / "volume.csv").open(newline="") as stream:
+            return list(csv.DictReader(stream))
+    except FileNotFoundError:
+        return []
+
+
+def cumulative_generated_games(store, *, volume=None):
     """Count completed self-play generation, never replay membership or split IDs."""
-    path = Path(store) / "volume.csv"
-    if not path.exists():
-        return {}
-    with path.open(newline="") as stream:
-        rows = list(csv.DictReader(stream))
+    rows = volume_rows(store) if volume is None else volume
     if not rows or not {"run", "iteration", "global_iteration", "games"}.issubset(rows[0]):
         return {}
     total, counts, seen = 0, {}, set()
@@ -476,10 +505,10 @@ def cumulative_generated_games(store):
     return counts
 
 
-def rating_progress(store):
+def rating_progress(store, *, volume=None):
     """Checkpoint d counters plus lineage-wide generated games from volume history."""
     store = Path(store)
-    generated = cumulative_generated_games(store)
+    generated = cumulative_generated_games(store, volume=volume)
     windows_path = store / "training-windows.csv"
     windows = {}
     if windows_path.exists():
@@ -529,13 +558,15 @@ def manifest(root=ROOT):
         registry = store / "champions.json"
         champions = json.loads(registry.read_text()) if registry.exists() else {}
         campaigns = list(campaign_runs(root, store.name))
+        volume = volume_rows(store)
+        families = {family for _, family in campaigns} | {r["family"] for r in volume if r.get("family")}
         lineages.append(
             {
                 "id": store.name,
                 "champion": champions.get("champion"),
                 "history": [r["model"] for r in champions.get("history", [])],
-                "progress": rating_progress(store),
-                "families": sorted({family for _, family in campaigns}),
+                "progress": rating_progress(store, volume=volume),
+                "families": sorted(families),
                 "active_game_families": sorted({family for run, family in campaigns
                                                 if loop_running(root / "runs" / run / "loop")}),
                 "files": [p.name for p in store.glob("*.csv")],

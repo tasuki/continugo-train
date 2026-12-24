@@ -44,15 +44,15 @@ class TrainingGames {
     if(this.iterationRun)query.set('run',this.iterationRun);
     return query;
   }
-  async request(extra={}) {
-    const response=await fetch('/api/training-games?'+this.query(extra),{cache:'no-store'});
+  async request(extra={},signal) {
+    const response=await fetch('/api/training-games?'+this.query(extra),{cache:'no-store',signal});
     const result=await response.json();if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);return result;
   }
-  async iterationList() {
-    if(!this.acrossFamilies)return (await this.request()).iterations.sort((a,b)=>b.iteration-a.iteration);
+  async iterationList(signal) {
+    if(!this.acrossFamilies)return (await this.request({},signal)).iterations.sort((a,b)=>b.iteration-a.iteration);
     const {families,ranks,recent}=this.acrossFamilies;
     const groups=await Promise.all(families.map(async family=>{
-      const {iterations}=await this.request({family});
+      const {iterations}=await this.request({family},signal);
       return iterations.map(row=>({...row,family}));
     }));
     const rank=row=>ranks.get(gameIterationKey(row));
@@ -78,7 +78,7 @@ class TrainingGames {
     this.panel.classList.remove('viewing-game');
     this.controls.hidden=true;this.panel.querySelector('.games-info').hidden=true;this.message.textContent='Choose an iteration.';
   }
-  async refresh(lineage,family,acrossFamilies=null) {
+  async refresh(lineage,family,acrossFamilies=null,signal) {
     let restoreGame=null;
     if(this.lineage!==lineage||this.family!==family||this.acrossFamilies?.recent!==acrossFamilies?.recent){
       this.clearIteration();
@@ -90,14 +90,15 @@ class TrainingGames {
       }
     }
     this.lineage=lineage;this.family=family;this.acrossFamilies=acrossFamilies;
-    await this.showList();
-    if(restoreGame!=null&&this.lineage===lineage&&this.family===family)await this.selectGame(restoreGame);
+    const pending=this.showList(signal), serial=this.serial;
+    await pending;
+    if(restoreGame!=null&&serial===this.serial&&!signal?.aborted)await this.selectGame(restoreGame,null,signal);
   }
-  async showList() {
+  async showList(signal) {
     if(!this.game)this.panel.classList.remove('viewing-game');
     const serial=++this.serial;
     try {
-      const rows=this.iteration==null?await this.iterationList():(await this.request({iteration:this.iteration})).games;
+      const rows=this.iteration==null?await this.iterationList(signal):(await this.request({iteration:this.iteration},signal)).games;
       if(serial!==this.serial)return;
       this.list.replaceChildren();
       if(this.iteration==null){
@@ -173,7 +174,7 @@ class TrainingGames {
       }
     } catch(error){if(serial===this.serial)this.message.textContent=error.message;}
   }
-  async selectGame(index,artifact=null) {
+  async selectGame(index,artifact=null,signal) {
     const iteration=this.iteration,serial=++this.serial;
     this.message.textContent=artifact?'Loading game…':`Loading r${iteration}, game ${index}…`;
     try {
@@ -182,7 +183,8 @@ class TrainingGames {
         const response=await fetch('/api/rated-game?'+new URLSearchParams({path:artifact.path}),{cache:'no-store'});
         result=await response.json();
         if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
-      }else result=await this.request({iteration,game:index});
+      }else result=await this.request({iteration,game:index},signal);
+      if(serial!==this.serial)return;
       if(!window.ContinugoViewer){
         TrainingGames.bundle??=new Promise((resolve,reject)=>{
           const script=document.createElement('script');script.src='/training-viewer.js';

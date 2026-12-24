@@ -81,8 +81,8 @@ Do not expose it to an untrusted network.
 
 Breadcrumbs form the page heading and lead back from a family to its lineage and
 the global overview. Direct, highlighted links switch lineages, cg families and
-data tabs—no dropdowns. Navigation preserves the active tab and uses bookmarkable
-URLs. Each graph has a static, non-clickable legend directly after its faint
+data tabs—no dropdowns. Navigation stays in the same page, with bookmarkable URLs
+and browser Back/Forward support. Each graph has a static, non-clickable legend directly after its faint
 in-chart label, containing only that graph's series and deduplicated markers.
 The label and legend move together under the same corner-overlap rule; entries
 wrap within the plot on narrow screens. There is no separate top legend. Hovering snaps to a recorded x position and
@@ -95,7 +95,11 @@ CSV downloads for the active tab are linked below.
 
 The single page is `python/continugo_train/training.html`, with locally vendored
 Apache ECharts 5.6.0 under `vendor/` (license and notice included). No CDN, npm
-installation or frontend build is involved.
+installation or frontend build is involved. The browser caches the versioned ECharts
+file for a year. Game replay code loads on demand.
+Tabs request their own data; Recent 100 uses a compact lineage-wide iteration index
+instead of downloading unrelated CSVs. The page reuses recent CSVs and catalog data
+when switching views, and the 60-second refresh fetches fresh data for the active view.
 
 Ratings use **d · cumulative generated positions in the training lineage** on the
 x axis, exactly like the existing PNGs. These are checkpoint `progress.data_positions`

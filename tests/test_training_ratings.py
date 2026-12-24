@@ -33,6 +33,69 @@ class TrainingPageTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_in_page_navigation_fetches_only_the_active_view(self):
+        script = "import assert from 'node:assert/strict';\n" + """
+const origin='http://localhost';
+const metrics='/training?lineage=A&scope=recent&tab=metrics';
+const policies='/training?lineage=A&tab=policies';
+let location=new URL(policies,origin), poll, pushed=0;
+const history={pushState(_state,_title,href){pushed++;location=new URL(href,origin);},
+ replaceState(_state,_title,href){location=new URL(href,origin);}};
+const nodes=new Map(), listeners={};
+function node(){return {hidden:false,append(){},replaceChildren(){},setAttribute(){}};}
+const document={hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},
+ querySelectorAll:()=>[],createElement:node,head:{append(){throw Error('Unexpected script load');}},
+ addEventListener(type,handler){listeners[type]=handler;}};
+const window={addEventListener(type,handler){listeners[type]=handler;},scrollTo(){}};
+function setInterval(handler){poll=handler;}
+function click(href,extra={}){
+ const anchor={href,target:'',hasAttribute:()=>false};let prevented=false;
+ listeners.click({button:0,target:{closest:()=>anchor},preventDefault(){prevented=true;},...extra});
+ return prevented;
+}
+const calls=[];let releasePolicy;
+async function fetch(path,{signal}){
+ calls.push({path,signal});
+ if(path==='/api/empty-board?lineage=A&scope=recent')await new Promise(resolve=>{releasePolicy=resolve;});
+ const value=path==='/api/training'?{files:[],lineages:[{id:'A',files:['metrics.csv','timing.csv','volume.csv'],families:['cg1']}]}:
+  path.startsWith('/api/training-recent')?[{family:'cg1',run:'run1',iteration:2,global_iteration:2}]:{lineages:{}};
+ return {ok:true,json:async()=>value,text:async()=> 'family,global_iteration\\n'};
+}
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const requested=()=>calls.splice(0).map(call=>call.path);
+"""
+        script += self.page.split("<script>\n", 1)[1].split("</script>", 1)[0]
+        script += """
+await settle();
+assert.deepEqual(requested(),['/api/training','/api/empty-board?lineage=A']);
+assert.equal($('policies-panel').hidden,false);
+assert.equal(click(metrics,{ctrlKey:true}),false);
+assert.equal(click('/?sgf=example'),false);
+assert.equal(pushed,0);
+assert.equal(click(metrics),true);
+await settle();
+assert.equal(pushed,1);
+assert.deepEqual(requested(),['/artifacts/A/metrics.csv','/api/training-recent?lineage=A']);
+assert.equal($('metrics-panel').hidden,false);
+assert.equal($('policies-panel').hidden,true);
+assert.match($('status').textContent,/1 recent lineage iterations/);
+click('/training?lineage=A&scope=recent&tab=policies');
+await settle();
+const slow=calls.pop();assert.equal(slow.path,'/api/empty-board?lineage=A&scope=recent');
+// Back while a request is in flight: ignore old results and reuse completed CSVs.
+location=new URL(metrics,origin);listeners.popstate();releasePolicy();
+await settle();
+assert.ok(slow.signal.aborted);
+assert.equal(location.href,origin+metrics);
+assert.equal($('policies-panel').hidden,true);
+assert.deepEqual(requested(),[]);
+assert.equal(pushed,2);
+poll();await settle();
+assert.deepEqual(requested(),['/api/training','/artifacts/A/metrics.csv','/api/training-recent?lineage=A']);
+document.hidden=true;poll();await settle();assert.deepEqual(requested(),[]);
+"""
+        self.run_js(script)
+
     def test_replay_arrow_keys_move_once(self):
         replay = (
             Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js"
@@ -157,7 +220,7 @@ let selected='20261122',family='cg15',tab='games';
 let location=new URL('http://localhost/training?lineage=20261122&family=cg15&tab=games&iteration=2&game=17');
 const history={replaceState(_a,_b,url){location=new URL(url,location);}};
 setURL();assert.equal(location.searchParams.get('game'),'17');
-const browser=Object.create(TrainingGames.prototype);
+const browser=Object.create(TrainingGames.prototype);browser.serial=0;
 browser.panel={classList:{remove(){}},querySelector(){return {};}};browser.controls={};browser.message={};
 browser.showList=async()=>{};
 browser.selectGame=async index=>{browser.game=`${browser.iteration}/${index}`;};
@@ -542,7 +605,7 @@ assert.deepEqual(policyValueModels(models,records,'B','cg1'),['B/cg1-r0001']);
 assert.deepEqual(policyValueModels(models,records,'','cg1'),['cg1-r0001','B/cg1-r0001']);
 assert.deepEqual(policyValueModels(models,records,'missing',''),[]);
 const selected='A',family='';
-const fetch=async()=>({ok:true,text:async()=> 'const selector=0;'});
+const readTraining=async()=> 'const selector=0;';
 const panel={replaceChildren(frame){this.frame=frame;}},$=()=>panel;
 const document={createElement:()=>({style:{},setAttribute(){}}),getElementById:()=>({replaceChildren(){}})};
 class DOMParser {

@@ -3,7 +3,6 @@
 Run the timeline or policy_value module with --output to reuse a report's caches.
 """
 
-import csv
 import json
 import re
 from pathlib import Path
@@ -26,27 +25,6 @@ def model_metadata(store):
     return sorted(models, key=lambda row: (natural_order(row[1]["family"]), row[1]["round"]))
 
 
-def recent_rounds(store):
-    """Use the same latest 100 distinct lineage iterations as the dashboard charts."""
-    rounds = {}
-    for name in ("volume", "timing", "metrics"):
-        try:
-            text = (store / f"{name}.csv").read_text()
-        except FileNotFoundError:
-            continue
-        # Like the dashboard CSV parser, ignore an unfinished live tail.
-        for row in csv.DictReader(text[:text.rfind("\n") + 1].splitlines()):
-            if None in row or None in row.values():
-                continue
-            try:
-                position = int(row["global_iteration"])
-                identity = (row["family"], int(row["iteration"]))
-            except (KeyError, ValueError, TypeError):
-                continue
-            rounds.setdefault(position, set()).add(identity)
-    return {identity for position in sorted(rounds, reverse=True)[:100] for identity in rounds[position]}
-
-
 def dashboard_data(root, *, lineage="", family="", scope=""):
     """Project only matching snapshots; retain the shared image color scale."""
     from ..training_games import identifier
@@ -62,8 +40,14 @@ def dashboard_data(root, *, lineage="", family="", scope=""):
         data = json.loads((artifacts / "empty-board/data.json").read_text())
     except FileNotFoundError:
         return {"lineages": {}}
-    window = recent_rounds(artifacts / lineage) if scope == "recent" and not family else None
+    window = None
     result = {"global_max": data.get("global_max"), "lineages": {}}
+    if scope == "recent" and not family:
+        from ..training_data import recent_iterations
+
+        rows = recent_iterations(artifacts / lineage)
+        window = {(r["family"], r["iteration"]) for r in rows}
+        result["recent_count"] = len({r["global_iteration"] for r in rows})
     for name, rows in data.get("lineages", {}).items():
         if lineage and name != lineage:
             continue

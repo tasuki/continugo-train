@@ -16,6 +16,8 @@ from .runtime import inference_environment
 from .selfplay import SelfplayConfig, arguments
 
 ROOT = Path(__file__).resolve().parents[2]
+# Treat this URL as immutable; a new ECharts build must use a new filename.
+ECHARTS = "/continugo_train/vendor/echarts-5.6.0.min.js"
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -39,10 +41,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return str(target)
         return super().translate_path(path)
 
+    def send_response(self, code, message=None):
+        self.response_status = code
+        super().send_response(code, message)
+
     def end_headers(self):
-        # CSVs are mutable snapshots; don't let Last-Modified's second precision
-        # hide multiple epoch/stage updates in the same second.
-        self.send_header("Cache-Control", "no-store")
+        if self.response_status in (200, 304) and urlsplit(self.path).path == ECHARTS:
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            # CSVs are live snapshots; Last-Modified has only second precision.
+            self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
     def respond(self, value, status=200):
@@ -74,6 +82,16 @@ class Handler(SimpleHTTPRequestHandler):
             from .training_data import manifest
 
             self.respond(manifest(Path(self.directory)))
+        elif route == "/api/training-recent":
+            from .training_data import recent_iterations
+            from .training_games import identifier
+
+            try:
+                lineage = identifier(query.get("lineage", [""])[0])
+            except ValueError as error:
+                self.respond({"error": str(error)}, 400)
+            else:
+                self.respond(recent_iterations(Path(self.directory) / "artifacts" / lineage))
         elif route == "/api/training-games":
             from .training_games import browse
 
