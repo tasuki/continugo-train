@@ -135,6 +135,24 @@ class Handler(SimpleHTTPRequestHandler):
                 include_games=query.get("games", [""])[0] == "1",
                 sizes=(int(query["size"][0]),) if query.get("size", [""])[0].isdigit() else (9, 13, 19),
             ))
+        elif route == "/api/empty-board/policy-value":
+            from .empty_board.policy_value_data import catalog, panels
+
+            root = Path(self.directory)
+            try:
+                if "model" in query:
+                    data = panels(root, query["model"][0])
+                else:
+                    data = catalog(root, lineage=query.get("lineage", [""])[0],
+                                   family=query.get("family", [""])[0], scope=query.get("scope", [""])[0])
+            except FileNotFoundError as error:
+                self.respond({"error": str(error)}, 404)
+            except json.JSONDecodeError:
+                self.respond({"error": "Policy & value data is unavailable"}, 503)
+            except ValueError as error:
+                self.respond({"error": str(error)}, 400)
+            else:
+                self.respond(data)
         elif route == "/api/empty-board":
             from .empty_board import dashboard_data
 

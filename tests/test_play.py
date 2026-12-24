@@ -136,6 +136,55 @@ class PlayTests(unittest.TestCase):
             self.assertEqual(get("?lineage=../A&scope=recent")[1], 400)
             self.assertEqual(get("?scope=recent")[1], 400)
 
+    def test_policy_value_index_is_filtered_and_panels_are_read_only_for_the_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory) / "artifacts"
+            report = artifacts / "empty-board"
+            cache = report / "policy-value-cache"
+            (cache / "A").mkdir(parents=True)
+            (cache / "B").mkdir()
+            (artifacts / "A").mkdir()
+            (artifacts / "A/timing.csv").write_text(
+                "family,iteration,global_iteration\ncg2,10,40\n"
+            )
+            (report / "policy-value-index.json").write_text(json.dumps({
+                "render_version": 3,
+                "models": [
+                    {"id": "A/cg1-r0005", "lineage": "A", "family": "cg1", "round": 5,
+                     "sizes": [9, 13], "sha256": "a"},
+                    {"id": "cg2-r0010", "lineage": "A", "family": "cg2", "round": 10, "sizes": []},
+                    {"id": "B/cg1-r0005", "lineage": "B", "family": "cg1", "round": 5,
+                     "sizes": [9], "sha256": "b"},
+                ],
+            }))
+            def panel(hash_value, image):
+                return json.dumps({"signature": {"version": 3, "identity": {"sha256": hash_value}},
+                                   "panel": {"policy_image": image}})
+
+            (cache / "A/cg1-r0005-size9.rendered.json").write_text(panel("a", "selected"))
+            (cache / "A/cg1-r0005-size13.rendered.json").write_text(panel("old", "stale"))
+            (cache / "B/cg1-r0005-size9.rendered.json").write_text("invalid JSON")
+            handler = Handler.__new__(Handler)
+            handler.directory = directory
+
+            def get(query):
+                handler.path = "/api/empty-board/policy-value?" + query
+                with patch.object(handler, "respond") as respond:
+                    handler.do_GET()
+                    return respond.call_args.args
+
+            a, = get("lineage=A&family=cg1")
+            self.assertEqual([model["id"] for model in a["models"]], ["A/cg1-r0005"])
+            self.assertEqual(a["families"], ["cg1", "cg2"])
+            self.assertNotIn("policy_image", json.dumps(a))
+            recent, = get("lineage=A&scope=recent")
+            self.assertEqual([model["id"] for model in recent["models"]], ["cg2-r0010"])
+            self.assertEqual(recent["recent_count"], 1)
+            self.assertEqual(get("model=A%2Fcg1-r0005"), ({"panels": {9: {"policy_image": "selected"}}},))
+            self.assertEqual(get("model=cg2-r0010"), ({"panels": {}},))
+            self.assertEqual(get("model=not-published")[1], 404)
+            self.assertEqual(get("model=../cg2-r0010")[1], 400)
+
     def test_training_routes_without_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

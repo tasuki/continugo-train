@@ -71,11 +71,11 @@ Do not expose it to an untrusted network.
   shared log-intensity scale, six boards per row (three on narrow screens).
   Uses the existing `artifacts/empty-board/data.json` images; no inference runs
   when viewing. Supports all lineages or a single lineage/family.
-- **Policy & value** (`?tab=policy-value`): the published
-  `artifacts/empty-board/policy-value.html` viewer, including all six board sizes,
-  policy/value/score maps and legends. Buttons and Left/Right arrow keys switch
-  only among networks in the selected lineage/family. Refresh preserves the
-  current network when it is still available.
+- **Policy & value** (`?tab=policy-value`): native dashboard maps and legends
+  for policy, one-ply value and one-ply score across all six board sizes. The tab
+  loads a small filtered checkpoint list, then fetches maps only for the chosen
+  checkpoint. Buttons and Left/Right arrow keys switch checkpoints. Live refresh
+  preserves the selection and only reloads its maps if more results are published.
 - Add `&family=cg14` to focus any tab on one family. From the global Iterations or
   Metrics tab, choose a lineage to view its data; unrelated lineages are not pooled.
 

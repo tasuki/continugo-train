@@ -254,7 +254,7 @@ assert.equal(location.searchParams.get('scope'),'recent');
         self.run_js(script)
 
     def test_breadcrumbs_and_direct_tab_links(self):
-        self.assertNotIn("<select", self.page)
+        self.assertNotIn("<select", self.page.split('<section id="policy-value-panel"', 1)[0])
         self.assertNotIn('id="boards"', self.page)
         self.assertNotIn('id="stats"', self.page)
         header = self.page.split("<header>", 1)[1].split("</header>", 1)[0]
@@ -588,34 +588,68 @@ assert.ok(nodes.slice(before).some(n=>n.tag==='a'&&n.href==='/?sgf=%2Fartifacts%
 """
         self.run_js(script)
 
-    def test_policy_value_filtering(self):
-        script = "import assert from 'node:assert/strict';\n"
-        script += self.functions("networkFilter", "policyValueModels")
+    def test_policy_value_loads_only_the_selected_checkpoint(self):
+        self.assertNotIn("<iframe", self.page)
+        script = "import assert from 'node:assert/strict';\nconst policyValueRoute="
+        script += self.page.split("const policyValueRoute=", 1)[1].split("function emptyBoardURL", 1)[0]
         script += """
-const models=['cg1-r0001','cg10-r0001','B/cg1-r0001','pending'];
-const records={
- 'cg1-r0001':{9:{checkpoint:'artifacts/A/models/cg1/r0001/checkpoint.pt'}},
- 'cg10-r0001':{19:{checkpoint:'artifacts/A/models/cg10/r0001/checkpoint.pt'}},
- 'B/cg1-r0001':{9:{checkpoint:'artifacts/B/models/cg1/r0001/checkpoint.pt'}},pending:{}
-};
-assert.deepEqual(policyValueModels(models,records,'',''),models);
-assert.deepEqual(policyValueModels(models,records,'A',''),models.slice(0,2));
-assert.deepEqual(policyValueModels(models,records,'A','cg1'),['cg1-r0001']);
-assert.deepEqual(policyValueModels(models,records,'B','cg1'),['B/cg1-r0001']);
-assert.deepEqual(policyValueModels(models,records,'','cg1'),['cg1-r0001','B/cg1-r0001']);
-assert.deepEqual(policyValueModels(models,records,'missing',''),[]);
-const selected='A',family='';
-const readTraining=async()=> 'const selector=0;';
-const panel={replaceChildren(frame){this.frame=frame;}},$=()=>panel;
-const document={createElement:()=>({style:{},setAttribute(){}}),getElementById:()=>({replaceChildren(){}})};
-class DOMParser {
-  parseFromString(source){return {querySelector(){},createElement(){return {};},head:{append(){}},documentElement:{outerHTML:source}};}
+function element(tag,text,parent){
+ const node={tag,textContent:text,style:{},children:[],replaceChildren(...children){this.children=children;},
+  decode(){return this.src.startsWith(models[2].id)?decodeThird:Promise.resolve();}};
+ parent?.children.push(node);return node;
 }
-await renderPolicyValue({networkIds:['cg1-r1']});
-const shown=models.slice();
-new Function('models','records','document',panel.frame.srcdoc.slice('<!doctype html>'.length))(shown,records,document);
-assert.deepEqual(shown,['cg1-r0001']);
-assert.deepEqual(policyValueModels(models,records,'A','',networkFilter([])),[]);
+const nodes=new Map(), $=id=>{if(!nodes.has(id))nodes.set(id,element('div'));return nodes.get(id);};
+const fmt=String;
+const models=[{id:'cg1-r0005',sizes:[9],sha256:'A'}, {id:'cg1-r0010',sizes:[]},
+ {id:'B/cg1-r0015',sizes:[13],sha256:'B'}];
+const data={models,render_version:3,scales:{policy:'p-scale',value:'v-scale',score:'s-scale',policy_max:.15,score_max:20}};
+const requested=[];let finishSlow, finishDecode, blockThirdResponse=true;
+const decodeThird=new Promise(resolve=>{finishDecode=resolve;});
+const panels=model=>({[model.sizes[0]]:{resolution:2,sha256:model.sha256,checkpoint:model.id,
+ policy_image:model.id+'-p',value_image:model.id+'-v',score_image:model.id+'-s',policy_pass:.1,root_black_value:.2}});
+async function readTraining(path,signal){
+ const id=new URL(path,'http://localhost').searchParams.get('model');requested.push({id,signal});
+ if(id===models[2].id&&blockThirdResponse)await new Promise(resolve=>{finishSlow=resolve;});
+ return {panels:panels(models.find(model=>model.id===id))};
+}
+const images=node=>node.children.flatMap(n=>n.tag==='img'?[n.src]:images(n));
+await renderPolicyValue(data);
+assert.equal($('pv-network').children.length,3);
+assert.equal($('pv-position').textContent,'1 of 3');
+assert.deepEqual(requested.map(r=>r.id),['cg1-r0005']);
+assert.deepEqual(images($('pv-boards')),['cg1-r0005-p','cg1-r0005-v','cg1-r0005-s']);
+assert.equal($('pv-boards').children.length,6);
+assert.deepEqual(images($('pv-legends')),['p-scale','v-scale','s-scale']);
+await renderPolicyValue(data);
+assert.equal(requested.length,1); // Refresh with no new boards leaves the maps in place.
+await selectPolicyValue(models[1].id);
+assert.equal($('pv-position').textContent,'2 of 3');
+assert.equal(requested.length,1); // A pending checkpoint has no images to fetch.
+assert.match($('pv-status').textContent,/0 of 6/);
+const previousGrid=$('pv-boards').children;
+const slow=selectPolicyValue(models[2].id);
+assert.equal($('pv-boards').children,previousGrid); // Keep the laid-out grid while fetching.
+assert.equal($('pv-position').textContent,'2 of 3');
+await selectPolicyValue(models[0].id);finishSlow();await slow;
+assert.deepEqual(requested.map(r=>r.id),['cg1-r0005','B/cg1-r0015','cg1-r0005']);
+assert.ok(requested[1].signal.aborted);
+assert.equal($('pv-network').value,models[0].id);
+assert.deepEqual(images($('pv-boards')),['cg1-r0005-p','cg1-r0005-v','cg1-r0005-s']);
+blockThirdResponse=false;
+const currentGrid=$('pv-boards').children;
+const decoding=selectPolicyValue(models[2].id);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal($('pv-boards').children,currentGrid); // Also keep it while images decode.
+assert.equal($('pv-position').textContent,'1 of 3');
+finishDecode();await decoding;
+assert.equal($('pv-position').textContent,'3 of 3');
+assert.deepEqual(images($('pv-boards')),['B/cg1-r0015-p','B/cg1-r0015-v','B/cg1-r0015-s']);
+await renderPolicyValue({...data,models:models.slice(0,2)});
+assert.equal($('pv-position').textContent,'1 of 2');
+await renderPolicyValue({...data,models:[]});
+assert.equal($('pv-network').disabled,true);
+assert.equal($('pv-position').textContent,'');
+assert.equal($('pv-boards').children.length,0);
 """
         self.run_js(script)
 

@@ -18,9 +18,9 @@ This repository-relative default is hardcoded in each generator. Newly frozen
 each completed iteration and policy/value at rating boundaries, before ratings.
 Existing frozen supervisors are unchanged. CLI refreshes take per-report locks
 to avoid concurrent writers to the shared output/cache directory.
-Generated reports/caches are not source files. Pages are self-contained and open
-without a server. Regeneration reuses unchanged evaluations; rendering changes
-alone do not require new neural inference.
+Generated reports/caches are not source files. The policy timeline HTML is
+self-contained and opens without a server; Policy & value is a dashboard tab.
+Regeneration reuses unchanged evaluations without new neural inference.
 
 ## Policy timeline
 
@@ -50,12 +50,14 @@ without family-specific exceptions. Ratings are discovered across each store's
 `networksNN.csv` files (and legacy `networks.csv`); ratings files are optional. Each model has policy and one-ply
 value maps for sizes 9, 11, 13, 15, 17 and 19, always komi 0.
 
-`policy-value.html` retains network selection, keyboard navigation, pass
-summaries and provenance. It embeds images and small summaries only, **not** raw
-cell arrays or hover statistics. All policy panels share a fixed 0.00%–15.00%
-logarithmic scale (higher probabilities saturate); values share a fixed −1 to +1
-scale. Each color bar appears once, above the board grids. Both
-reuse the NN viewer's exact color transfer functions.
+Open `/training?tab=policy-value` for checkpoint selection, keyboard navigation,
+pass summaries and provenance. `policy-value-index.json` lists checkpoints and
+completed board sizes. The dashboard reads images and summaries from the selected
+checkpoint’s rendered cache only; it does not fetch the history or raw cell
+arrays. No standalone Policy & value HTML is generated. All policy panels share a
+fixed 0.00%–15.00% logarithmic scale (higher probabilities saturate); values share a
+fixed −1 to +1 scale and scores use −20 to +20 points. Each legend appears once and
+uses the NN viewer's exact color transfer functions.
 
 Use `--include-model cg14-r0040` (repeatable) to include an explicitly saved
 checkpoint before it has rating results. Explicit models are deduplicated and
@@ -71,10 +73,15 @@ search results, cell averages or measured win rates.
 
 `policy-value.json` and `policy-value-cache/` retain full raw results. Cache keys
 include checkpoint SHA-256, size, komi and diagnostic version. Valid results are
-published before any missing evaluations start; pending panels are labeled.
-Reload the page after more evaluations finish. Each grid's raw cache is written
-immediately; the large aggregate JSON is written at startup and completion (also
-on ordinary exceptions/Ctrl-C), rather than after every grid.
+published before any missing evaluations start; pending panels update on the
+dashboard’s next live refresh. Each grid's raw cache is written immediately;
+the large aggregate JSON is written at startup and completion (also on ordinary
+exceptions/Ctrl-C), rather than after every grid.
+
+To populate the new dashboard index from an existing evaluation cache without
+running inference, run `PYTHONPATH=python .venv/bin/python -m
+continugo_train.empty_board.policy_value --publish-only` from the repository root.
+The dashboard uses the default output directory (`artifacts/empty-board/`).
 
 ### Performance and parallelism
 

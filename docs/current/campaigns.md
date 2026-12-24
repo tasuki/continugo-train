@@ -120,7 +120,8 @@ synchronously at saved iteration boundaries:
 
 - `policy-timeline.html` after each completed iteration/model save, including when
   `rating_every` is zero.
-- `policy-value.html` inside the existing `rating_every` boundary check,
+- Policy & value dashboard data (`policy-value-index.json` and rendered caches)
+  inside the existing `rating_every` boundary check,
   **before** `rate_saved` runs. The current saved checkpoint is
   explicitly included even though it has no ratings yet. Already completed
   evaluations are not rerun.

@@ -1,13 +1,12 @@
 """CPU-only empty-board policy/one-ply values on all six board sizes.
 
 Run with PYTHONPATH=python. Completed checkpoint/size results are cached;
-policy-value.html is published incrementally with pending panels labeled.
+the training dashboard index is published incrementally.
 """
 import argparse
 import csv
 import fcntl
 import hashlib
-import html
 import json
 import re
 import tempfile
@@ -20,19 +19,18 @@ import numpy as np
 import torch
 
 from continugo_train.empty_board import lineage_stores, model_metadata
+from continugo_train.empty_board.policy_value_data import BOARD_SIZES, INDEX, rendered_path
 from continugo_train.features import FeatureClient
 from continugo_train.nn_view import heatmap, load_checkpoint
 from continugo_train.paths import ROOT
 
 HERE = ROOT / "artifacts/empty-board"
-TEMPLATE = Path(__file__).with_name("policy-value-template.html")
 
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 VERSION = 1
 RENDER_VERSION = 3
 SCORE_MAX = 20
 POLICY_MAX = 0.15
-BOARD_SIZES = (9, 11, 13, 15, 17, 19)
 
 
 def coordinate(x, y):
@@ -203,7 +201,7 @@ def rendered_panel(raw, memo):
     key = (RENDER_VERSION, POLICY_MAX, raw["id"], size, json.dumps(raw["identity"], sort_keys=True), raw["checkpoint"])
     if key in memo:
         return memo[key]
-    path = cache_path(raw["id"], size).with_suffix(".rendered.json")
+    path = rendered_path(HERE, raw["id"], size)
     signature = {"version": RENDER_VERSION, "policy_max": POLICY_MAX, "identity": raw["identity"],
                  "checkpoint": raw["checkpoint"]}
     cached = json.loads(path.read_text()) if path.exists() else {}
@@ -214,7 +212,7 @@ def rendered_panel(raw, memo):
         policy = np.array(raw["policy"][:-1]).reshape(n, n)
         values = np.array([c["black_value"] if c else np.nan for c in raw["children"][:-1]]).reshape(n, n)
         scores = np.array([c["black_score_points"] if c else np.nan for c in raw["children"][:-1]]).reshape(n, n)
-        # Only rendering data goes into the page; full cell arrays stay in JSON/cache.
+        # The dashboard only needs images and summaries, not the full cell arrays.
         panel = {
             "resolution": n, "checkpoint": raw["checkpoint"],
             "sha256": raw["identity"]["sha256"],
@@ -232,14 +230,8 @@ def rendered_panel(raw, memo):
     return panel
 
 
-def build_html(records, names, *, rendered=None):
-    if rendered is None:
-        rendered = {}
-    grouped = {name: {} for name in names}
-    for raw in records:
-        grouped[raw["id"]][raw["identity"]["board_size"]] = rendered_panel(raw, rendered)
-    options = "".join(f'<option value="{i}">{html.escape(name)}</option>' for i, name in enumerate(names))
-    scales = {
+def dashboard_scales():
+    return {
         "policy_max": POLICY_MAX,
         "score_max": SCORE_MAX,
         "score": heatmap("Score scale", np.linspace(-SCORE_MAX, SCORE_MAX, 512)[None, :], signed=True, limits=(-SCORE_MAX, SCORE_MAX))["src"],
@@ -247,20 +239,24 @@ def build_html(records, names, *, rendered=None):
         "policy": heatmap("Policy scale", (np.expm1(np.linspace(0, np.log(1001), 512)) / 1000)[None, :], limits=(0, 1), log=True)["src"],
         "value": heatmap("Value scale", np.linspace(-1, 1, 512)[None, :], signed=True, limits=(-1, 1))["src"],
     }
-    page = TEMPLATE.read_text().replace("SCALES", json.dumps(scales))
-    page = page.replace("OPTIONS", options).replace("MODELS", json.dumps(names))
-    page = page.replace("DATA", json.dumps(grouped).replace("<", "\\u003c"))
-    atomic_text(HERE / "policy-value.html", page)
 
 
-def main(*, batch_size=16, feature_workers=2, threads=4, include_models=()):
-    if min(batch_size, feature_workers, threads) < 1:
-        raise ValueError("batch size, feature workers and threads must be positive")
-    torch.set_num_threads(threads)
-    models = list(selected_models(include_models))
-    names = [name for _, _, name, _ in models]
-    records, present = [], set()
-    # Publish every valid existing result before starting any expensive work.
+def publish_dashboard(records, models, *, rendered, scales):
+    entries = {
+        name: {"id": name, "lineage": checkpoint.relative_to(ROOT).parts[1],
+               "family": meta["family"], "round": meta["round"], "sizes": []}
+        for checkpoint, meta, name, _ in models
+    }
+    for raw in records:
+        panel = rendered_panel(raw, rendered)
+        entry = entries[raw["id"]]
+        entry["sizes"].append(raw["identity"]["board_size"])
+        entry["sha256"] = panel["sha256"]
+    index = {"models": list(entries.values()), "scales": scales, "render_version": RENDER_VERSION}
+    atomic_text(HERE / INDEX, json.dumps(index, separators=(",", ":")) + "\n")
+
+
+def cached_records(models):
     for checkpoint, _, name, rating in models:
         with checkpoint.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -270,17 +266,30 @@ def main(*, batch_size=16, feature_workers=2, threads=4, include_models=()):
                 result = json.loads(path.read_text())
                 if result["identity"] == identity(checksum, size):
                     result["rating"] = rating
-                    records.append(result)
-                    present.add((name, size))
+                    yield result
 
-    order = {name: i for i, name in enumerate(names)}
-    rendered = {}
+
+def main(*, batch_size=16, feature_workers=2, threads=4, include_models=(), publish_only=False):
+    if min(batch_size, feature_workers, threads) < 1:
+        raise ValueError("batch size, feature workers and threads must be positive")
+    models = list(selected_models(include_models))
+    rendered, scales = {}, dashboard_scales()
+    if publish_only:
+        publish_dashboard(cached_records(models), models, rendered=rendered, scales=scales)
+        print(f"Published dashboard index for {len(models)} checkpoints from existing caches", flush=True)
+        return
+
+    torch.set_num_threads(threads)
+    # Publish every valid existing result before starting any expensive work.
+    records = list(cached_records(models))
+    present = {(r["id"], r["identity"]["board_size"]) for r in records}
+    order = {name: i for i, (_, _, name, _) in enumerate(models)}
 
     def publish(*, raw_json=False):
         records.sort(key=lambda r: (order[r["id"]], r["identity"]["board_size"]))
         if raw_json:
             atomic_text(HERE / "policy-value.json", json.dumps(records) + "\n")
-        build_html(records, names, rendered=rendered)
+        publish_dashboard(records, models, rendered=rendered, scales=scales)
         print(f"Published {len(records)}/{len(models)*len(BOARD_SIZES)} checkpoint/size combinations", flush=True)
 
     publish(raw_json=True)
@@ -316,6 +325,7 @@ def cli():
     global HERE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=HERE, help="Report/cache directory")
+    parser.add_argument("--publish-only", action="store_true", help="Refresh dashboard data from existing caches without inference")
     parser.add_argument("--include-model", action="append", default=[], help="Also include this saved checkpoint before it has ratings (repeatable)")
     parser.add_argument("--batch-size", type=int, default=16, help="Positions per neural forward (default: 16)")
     parser.add_argument("--feature-workers", type=int, default=2, help="Parallel Rust feature servers (default: 2)")
@@ -328,7 +338,7 @@ def cli():
     with (HERE / ".policy-value.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         main(batch_size=args.batch_size, feature_workers=args.feature_workers,
-             threads=args.threads, include_models=args.include_model)
+             threads=args.threads, include_models=args.include_model, publish_only=args.publish_only)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from continugo_train.empty_board import policy_value, timeline
+from continugo_train.empty_board import policy_value, policy_value_data, timeline
 
 
 class EmptyBoardTests(unittest.TestCase):
@@ -34,43 +34,54 @@ class EmptyBoardTests(unittest.TestCase):
         self.assertNotIn("slider", page)
         self.assertIn("shared across all snapshots", page)
 
-    def test_policy_page_has_images_and_scales_but_no_cell_arrays(self):
+    def test_policy_publish_only_builds_a_small_index_and_preserves_images_and_scales(self):
         child = {"xy": [500, 500], "black_value": .25,
                  "black_win_probability": .625, "black_score_points": 2.5}
-        raw = {"id": "model", "identity": {"board_size": 9, "sha256": "hash"},
-               "resolution": 2, "checkpoint": "checkpoint.pt", "root_black_value": .2,
-               "policy": [.1, .2, .3, .3, .1],
-               "children": [child, None, child, child, child]}
-        original = json.dumps(raw)
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(policy_value, "HERE", Path(directory)):
-                with patch.object(policy_value, "heatmap", wraps=policy_value.heatmap) as render:
-                    policy_value.build_html([raw], ["model", "pending-model"])
-                policy_calls = [c for c in render.call_args_list if c.args[0] == "Raw coarse policy"]
-                self.assertEqual(len(policy_calls), 1)
-                self.assertEqual(policy_calls[0].kwargs["limits"], (0, .15))
-            page = (Path(directory) / "policy-value.html").read_text()
-        embedded, _ = json.JSONDecoder().raw_decode(page.split("records=", 1)[1])
-        record = embedded["model"]["9"]
-        self.assertNotIn("policy", record)
-        self.assertNotIn("children", record)
-        self.assertEqual(record["policy_max"], .3)
-        self.assertTrue(record["policy_image"].startswith("data:image/png;base64,"))
-        self.assertTrue(record["value_image"].startswith("data:image/png;base64,"))
-        self.assertTrue(record["score_image"].startswith("data:image/png;base64,"))
-        self.assertIn('id="score-row"', page)
+            root = Path(directory)
+            output = root / "artifacts/empty-board"
+            models = []
+            for round_number in (5, 10):
+                name = f"cg1-r{round_number:04d}"
+                path = root / f"artifacts/lineage/models/cg1/r{round_number:04d}/checkpoint.pt"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"checkpoint")
+                models.append((path, {"family": "cg1", "round": round_number}, name, None))
+            checkpoint, _, name, _ = models[0]
+            checksum = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+            raw = {"id": name, "identity": policy_value.identity(checksum, 9),
+                   "resolution": 2, "checkpoint": str(checkpoint.relative_to(root)), "root_black_value": .2,
+                   "policy": [.1, .2, .3, .3, .1],
+                   "children": [child, None, child, child, child]}
+            cache = output / f"policy-value-cache/{name}-size9.json"
+            cache.parent.mkdir(parents=True)
+            cache.write_text(json.dumps(raw))
+            with patch.multiple(policy_value, HERE=output, ROOT=root), \
+                 patch.object(policy_value, "selected_models", return_value=models), \
+                 patch.object(policy_value, "load_checkpoint", side_effect=AssertionError("loaded model")), \
+                 patch.object(policy_value, "FeaturePool", side_effect=AssertionError("started feature server")), \
+                 patch.object(policy_value, "heatmap", wraps=policy_value.heatmap) as render:
+                policy_value.main(publish_only=True)
+            index = policy_value_data.catalog(root, lineage="lineage", family="cg1")
+            self.assertEqual([model["sizes"] for model in index["models"]], [[9], []])
+            self.assertNotIn("_image", json.dumps(index))
+            record = policy_value_data.panels(root, name)["panels"][9]
+            self.assertEqual(policy_value_data.panels(root, "cg1-r0010"), {"panels": {}})
+            self.assertFalse((output / "policy-value.html").exists())
+            self.assertFalse((output / "policy-value.json").exists())
+            self.assertEqual(cache.read_text(), json.dumps(raw))
+        policy_calls = [c for c in render.call_args_list if c.args[0] == "Raw coarse policy"]
+        self.assertEqual(len(policy_calls), 1)
+        self.assertEqual(policy_calls[0].kwargs["limits"], (0, .15))
         score_call = next(c for c in render.call_args_list if c.args[0] == "Black child score")
         self.assertEqual(score_call.kwargs["limits"], (-20, 20))
         np.testing.assert_allclose(score_call.args[1], [[2.5, np.nan], [2.5, 2.5]])
-        self.assertEqual(embedded["pending-model"], {})
-        self.assertIn("Log probability color scale", page)
-        self.assertIn("Black value color scale", page)
-        self.assertIn('id="scale-hints"', page)
-        self.assertNotIn("section.append(scale", page)
-        self.assertNotIn("pointermove", page)
-        self.assertNotIn("Hover", page)
-        self.assertNotIn("SCALES", page)
-        scales, _ = json.JSONDecoder().raw_decode(page.split("scales=", 1)[1])
+        self.assertNotIn("policy", record)
+        self.assertNotIn("children", record)
+        self.assertEqual(record["policy_max"], .3)
+        for kind in ("policy", "value", "score"):
+            self.assertTrue(record[kind + "_image"].startswith("data:image/png;base64,"))
+        scales = index["scales"]
         self.assertEqual(scales["policy_max"], .15)
         image = np.asarray(Image.open(io.BytesIO(base64.b64decode(scales["policy"].split(",")[1]))))
         # A tick at log1p(1000*f)/log(1001) must have the map color for f*max.
@@ -79,7 +90,6 @@ class EmptyBoardTests(unittest.TestCase):
             expected = policy_value.heatmap("tick", [[fraction]], limits=(0, 1), log=True)["src"]
             pixel = np.asarray(Image.open(io.BytesIO(base64.b64decode(expected.split(",")[1]))))[0, 0]
             np.testing.assert_allclose(image[0, column], pixel, atol=1)
-        self.assertEqual(json.dumps(raw), original)
 
     def test_timeline_reuses_unchanged_checkpoint(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -125,7 +135,7 @@ class EmptyBoardTests(unittest.TestCase):
                  patch.object(policy_value, "evaluate", side_effect=AssertionError("reevaluated")), \
                  patch.object(policy_value, "FeaturePool", side_effect=AssertionError("started server")), \
                  patch.object(policy_value, "load_checkpoint", side_effect=AssertionError("loaded model")), \
-                 patch.object(policy_value, "build_html") as build:
+                 patch.object(policy_value, "publish_dashboard") as build:
                 policy_value.main()
             build.assert_called_once()
             self.assertEqual(cache.read_text(), json.dumps(result))
@@ -239,7 +249,7 @@ class EmptyBoardTests(unittest.TestCase):
                  patch.object(policy_value, "FeaturePool"), \
                  patch.object(policy_value, "load_checkpoint", return_value="bundle") as load, \
                  patch.object(policy_value, "evaluate", side_effect=evaluate) as infer, \
-                 patch.object(policy_value, "build_html") as build, \
+                 patch.object(policy_value, "publish_dashboard") as build, \
                  patch.object(policy_value, "atomic_text", wraps=policy_value.atomic_text) as write:
                 policy_value.main()
             load.assert_called_once_with(checkpoint)
@@ -311,7 +321,7 @@ class EmptyBoardTests(unittest.TestCase):
                  patch.object(policy_value, "FeaturePool"), \
                  patch.object(policy_value, "load_checkpoint"), \
                  patch.object(policy_value, "evaluate", side_effect=[record, KeyboardInterrupt]), \
-                 patch.object(policy_value, "build_html"), \
+                 patch.object(policy_value, "publish_dashboard"), \
                  self.assertRaises(KeyboardInterrupt):
                 policy_value.main()
             self.assertEqual(json.loads((root / "policy-value.json").read_text()), [record | {"rating": None}])

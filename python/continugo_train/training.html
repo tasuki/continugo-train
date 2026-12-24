@@ -35,6 +35,27 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .policy-legend { width:400px; max-width:100%; margin:12px 0 24px; font-size:12px; color:var(--muted) } .policy-legend canvas { display:block; width:100%; height:16px } .policy-legend-ticks { display:flex; justify-content:space-between }
 .policy-sheet { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; margin:12px 0 24px } .policy-sheet figure { margin:0; background:var(--card); padding:8px; border-radius:6px } .policy-sheet img { display:block; width:100%; image-rendering:pixelated } .policy-sheet figcaption { font-size:10px; overflow-wrap:anywhere; margin-top:5px } .policy-sheet small { color:var(--muted) }
 @media(max-width:750px) { .policy-sheet { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+.pv-controls,.pv-legends { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0 }
+.pv-controls select { max-width:100%; min-height:40px; background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px; font:inherit }
+.pv-controls button:disabled { opacity:.4; cursor:default }
+#pv-position { color:var(--muted); font-variant-numeric:tabular-nums }
+.pv-legends { gap:8px 24px }
+.pv-scale { width:240px; max-width:100%; font-size:12px; color:var(--muted) }
+.pv-scale img { display:block; width:100%; height:12px }
+.pv-ticks { position:relative; height:18px; font-size:11px }
+.pv-ticks span { position:absolute; transform:translateX(-50%); white-space:nowrap }
+.pv-ticks span:first-child { transform:none } .pv-ticks span:last-child { transform:translateX(-100%) }
+.pv-boards { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; margin:12px 0 }
+.pv-board { min-width:0; background:var(--card); border-radius:6px; padding:8px }
+.pv-board h3 { margin:0 0 6px; font-size:14px }
+.pv-board figure { margin:0 0 8px }
+.pv-map { display:grid; place-items:center; aspect-ratio:1; background:var(--bg); color:var(--muted); text-align:center; font-size:12px }
+.pv-map img { display:block; width:100%; height:100%; image-rendering:pixelated }
+.pv-board figcaption { min-height:3em; font-size:11px; color:var(--muted) }
+#pv-status { min-height:1.5em }
+#pv-provenance { overflow-wrap:anywhere; font-size:12px }
+@media(max-width:1000px) { .pv-boards { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+@media(max-width:520px) { .pv-boards { grid-template-columns:repeat(2,minmax(0,1fr)) } }
 #games-panel { display:grid; grid-template-columns:280px minmax(0,1fr); gap:24px }
 .games-list { display:flex; flex-direction:column; gap:5px; max-height:calc(100dvh - 110px); overflow:auto }
 .games-list button,.games-list a { height:auto; min-height:40px; flex-shrink:0; justify-content:flex-start; text-align:left; font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace }
@@ -184,7 +205,21 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 <div id="metrics-panel" class="grid" hidden>
 </div>
 <div id="policies-panel" hidden></div>
-<div id="policy-value-panel" hidden></div>
+<section id="policy-value-panel" hidden>
+<h2>Empty-board policy and values after Black’s first move</h2>
+<p>Black to move, komi 0, no history or search. Pass is included in the policy. Each child move is sampled at the midpoint of the legal part of its coarse cell. Blank cells have no legal sample.</p>
+<p>Value and score are shown from Black’s perspective; positive favors Black. These are network predictions, not measured win rates. Use the buttons or Left/Right to switch checkpoints.</p>
+<div class="pv-controls">
+<button id="pv-previous" type="button" aria-label="Previous checkpoint">←</button>
+<label for="pv-network">Checkpoint</label><select id="pv-network"></select>
+<button id="pv-next" type="button" aria-label="Next checkpoint">→</button>
+<output id="pv-position" for="pv-network" aria-label="Checkpoint position"></output>
+</div>
+<div id="pv-legends" class="pv-legends" aria-label="Shared map color scales"></div>
+<p id="pv-status" role="status"></p>
+<div id="pv-boards" class="pv-boards"></div>
+<p id="pv-provenance"></p>
+</section>
 <div id="games-panel" hidden></div>
 <div class="downloads" id="downloads"></div>
 <!-- Kept outside refreshable matchup panels so the viewer and move survive refresh. -->
@@ -285,22 +320,20 @@ function loadScript(path) {
   }));
   return scripts.get(path);
 }
-async function readTraining(path,signal,{format='json',optional=false,reuse=true}={}) {
+async function readTraining(path,signal,{format='json',reuse=true}={}) {
   signal?.throwIfAborted();
   const saved=snapshots.get(path), time=Date.now();
   if(reuse&&saved&&time-saved.time<refreshMs)return saved.data;
   const response=await fetch(path,{cache:'no-store',signal});
-  if(optional&&response.status===404)return null;
   if(!response.ok)throw new Error(`${path}: HTTP ${response.status}`);
-  const data=format==='json'?await response.json():await response.text();
+  const data=format==='csv'?parseCSV(await response.text()):await response.json();
   signal?.throwIfAborted();
-  const value=format==='csv'?parseCSV(data):data;
   if(reuse){
     // Bound the in-page cache; live refresh bypasses it and HTTP still uses no-store.
-    snapshots.delete(path);snapshots.set(path,{time,data:value});
+    snapshots.delete(path);snapshots.set(path,{time,data});
     if(snapshots.size>32)snapshots.delete(snapshots.keys().next().value);
   }
-  return value;
+  return data;
 }
 async function csv(path,files,signal) {
   const name=path.split('/').pop();if(files&&!files.includes(name))return [];
@@ -1053,61 +1086,102 @@ function renderChampionWinTable(data,catalog,panel,includesNetwork) {
       }
     }
 }
-function policyValueModels(models,records,lineage,family,includesNetwork=()=>true) {
-  return models.filter(name=>{
-    const identity=name.split('/').pop();
-    if(!includesNetwork(identity)||(family&&!identity.startsWith(family+'-r')))return false;
-    if(!lineage)return true;
-    return Object.values(records[name]||{}).some(r=>r.checkpoint?.startsWith(`artifacts/${lineage}/models/`));
+const policyValueRoute='/api/empty-board/policy-value';
+const policyValueSizes=[9,11,13,15,17,19];
+let policyValueView=null;
+function policyValueLegends(scales,parent) {
+  parent.replaceChildren();
+  if(!scales)return;
+  for(const [kind,title,maximum] of [['policy','Policy (log)',scales.policy_max],['value','Black value',1],['score','Black score (points)',scales.score_max]]){
+    const box=element('div',null,parent);box.className='pv-scale';
+    element('div',title,box);
+    const img=element('img',null,box);img.src=scales[kind];img.alt=title+' color scale';
+    const ticks=element('div',null,box);ticks.className='pv-ticks';
+    for(const v of kind==='policy'?[0,.01,.1,1]:[-1,0,1]){
+      const label=kind==='policy'?(100*v*maximum).toFixed(2)+'%':(v>0?'+':'')+(v*maximum);
+      const tick=element('span',label,ticks);
+      tick.style.left=100*(kind==='policy'?Math.log1p(v*1000)/Math.log(1001):(v+1)/2)+'%';
+    }
+  }
+}
+async function renderPolicyValueBoards(model,panels,signal) {
+  const decoded=[], signed=x=>(x>=0?'+':'')+fmt(x);
+  const sections=policyValueSizes.map(size=>{
+    const p=panels[size], board=element('section');board.className='pv-board';
+    element('h3',`${size}×${size}${p?' · '+p.resolution+'×'+p.resolution+' cells':''}`,board);
+    for(const [kind,label] of [['policy','Policy'],['value','Value after move'],['score','Score after move']]){
+      const figure=element('figure',null,board), map=element('div',null,figure);map.className='pv-map';
+      if(p?.[kind+'_image']){
+        const img=element('img',null,map);img.src=p[kind+'_image'];img.alt=`${model.id} · ${size}×${size} · ${label}`;
+        decoded.push(img.decode());
+      }else map.textContent='Pending';
+      let summary=label;
+      if(kind==='policy'&&p)summary+=` · P(pass) ${(100*p.policy_pass).toFixed(2)}% · root value ${signed(p.root_black_value)}`;
+      if(kind==='score'&&p?.pass_child)summary+=` · after pass: ${(100*p.pass_child.black_win_probability).toFixed(0)}% · ${signed(p.pass_child.black_score_points)} pts`;
+      element('figcaption',summary,figure);
+    }
+    return board;
   });
+  // Prepare the replacement offscreen so the current grid keeps its height until the images are ready.
+  await Promise.allSettled(decoded);
+  if(signal.aborted)return;
+  $('pv-boards').replaceChildren(...sections);
+  const first=Object.values(panels)[0];
+  $('pv-provenance').textContent=first?`${first.checkpoint} · SHA256 ${first.sha256}`:'';
+  const count=Object.keys(panels).length;
+  $('pv-status').textContent=count===policyValueSizes.length?'':`${count} of ${policyValueSizes.length} board sizes available; remaining evaluations are pending.`;
 }
-let policyValueFrame=null;
-async function renderPolicyValue(recentScope,signal) {
-  const page=await readTraining('/artifacts/empty-board/policy-value.html',signal,{format:'text',optional:true});
-  signal?.throwIfAborted();
-  const panel=$('policy-value-panel');
-  if(page==null){policyValueFrame=null;panel.textContent='No policy/value report yet.';return;}
-  // Reuse the published viewer (including its legends and keyboard controls).
-  // Filter before it creates its selector or renders any networks.
-  const previous=policyValueFrame?.contentDocument?.getElementById('network')?.selectedOptions[0]?.textContent;
-  const selection=JSON.stringify([selected,family]).replaceAll('<','\\u003c');
-  const networkIds=JSON.stringify(recentScope?.networkIds??null).replaceAll('<','\\u003c');
-  const viewKey=selection+networkIds;
-  if(policyValueFrame?.report===page&&policyValueFrame.viewKey===viewKey)return;
-  const previousName=JSON.stringify(previous||'').replaceAll('<','\\u003c');
-  const filter=`
-const filtered=(${policyValueModels.toString()})(models,records,...${selection},(${networkFilter.toString()})(${networkIds}));
-models.splice(0,models.length,...filtered);
-const networkSelect=document.getElementById('network');
-networkSelect.replaceChildren(...models.map((name,i)=>{const option=document.createElement('option');option.value=i;option.textContent=name;return option;}));
-if(models.includes(${previousName}))networkSelect.value=models.indexOf(${previousName});
-if(!models.length){document.getElementById('title').textContent='No policy/value snapshots for this selection.';for(const id of ['previous','network','next'])document.getElementById(id).disabled=true;}
-`;
-  if(!page.includes('const selector='))throw new Error('Unsupported policy/value report format');
-  const filteredPage=page.replace('const selector=',filter+'const selector=')
-    .replace('function render(){','function render(){if(!models.length)return;')
-    .replace('function step(d){','function step(d){if(!models.length)return;');
-  const doc=new DOMParser().parseFromString(filteredPage,'text/html');
-  doc.querySelector('h1')?.remove();
-  doc.querySelector('a[href="policy-timeline.html"]')?.parentElement.remove();
-  const style=doc.createElement('style');style.textContent='body{margin:0;padding:0;max-width:none;background:#10151e}.scroll{overflow:visible}.grid{grid-template-columns:repeat(6,minmax(0,1fr))}';doc.head.append(style);
-  const frame=document.createElement('iframe');frame.title='Empty-board policy and one-ply values';
-  frame.style.cssText='width:100%;border:0;display:block;min-height:1000px';
-  frame.setAttribute('scrolling','no');
-  frame.onload=()=>{
-    const resize=()=>{frame.style.height=frame.contentDocument.documentElement.scrollHeight+'px';};
-    resize();new frame.contentWindow.ResizeObserver(resize).observe(frame.contentDocument.body);
+async function selectPolicyValue(modelId) {
+  const view=policyValueView, index=view.models.findIndex(model=>model.id===modelId), model=view.models[index];
+  view.modelId=model?.id;
+  $('pv-network').value=modelId||'';$('pv-network').disabled=!model;
+  $('pv-previous').disabled=index<=0;$('pv-next').disabled=!model||index===view.models.length-1;
+  const showPosition=()=>{
+    const index=view.models.findIndex(model=>model.id===modelId);
+    $('pv-position').textContent=index<0?'':`${index+1} of ${view.models.length}`;
   };
-  frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;
-  frame.report=page;frame.viewKey=viewKey;
-  panel.replaceChildren(frame);policyValueFrame=frame;
+  const key=model?JSON.stringify([model.id,model.sha256,model.sizes,view.renderVersion,view.scales]):null;
+  if(model&&view.key===key){if(!view.request)showPosition();return;}
+  view.request?.abort();view.key=key;
+  const status=$('pv-status');
+  if(!model){
+    $('pv-boards').replaceChildren();$('pv-provenance').textContent='';showPosition();
+    status.textContent='No policy/value snapshots for this selection yet.';return;
+  }
+  const request=view.request=new AbortController(), {signal}=request;
+  try {
+    if(model.sizes.length)status.textContent='Loading selected checkpoint…';
+    const result=model.sizes.length?await readTraining(policyValueRoute+'?'+new URLSearchParams({model:modelId}),signal):{panels:{}};
+    if(signal.aborted)return;
+    await renderPolicyValueBoards(model,result.panels,signal);
+    if(!signal.aborted)showPosition();
+  }catch(error){
+    if(!request.signal.aborted){view.key=null;status.textContent=`Could not load checkpoint: ${error.message}`;}
+  }finally{if(view.request===request)view.request=null;}
 }
-function emptyBoardURL(lineage,family,recent) {
+function stepPolicyValue(delta) {
+  const view=policyValueView;
+  if(!view?.models.length)return;
+  const index=view.models.findIndex(model=>model.id===view.modelId)+delta;
+  if(index>=0&&index<view.models.length)selectPolicyValue(view.models[index].id);
+}
+function renderPolicyValue(data) {
+  const view=policyValueView??={}, selector=$('pv-network');
+  if(view.models?.map(m=>m.id).join(',')!==data.models.map(m=>m.id).join(',')){
+    selector.replaceChildren();
+    for(const model of data.models)element('option',model.id,selector).value=model.id;
+  }
+  const scales=JSON.stringify(data.scales);
+  if(view.scales!==scales)policyValueLegends(data.scales,$('pv-legends'));
+  view.models=data.models;view.scales=scales;view.renderVersion=data.render_version;
+  return selectPolicyValue(data.models.some(model=>model.id===view.modelId)?view.modelId:data.models[0]?.id);
+}
+function emptyBoardURL(lineage,family,recent,route='/api/empty-board') {
   const query=new URLSearchParams();
   if(lineage)query.set('lineage',lineage);
   if(family)query.set('family',family);
   else if(lineage&&recent)query.set('scope','recent');
-  return '/api/empty-board'+(query.size?'?'+query:'');
+  return route+(query.size?'?'+query:'');
 }
 function policyRows(data, lineage, family, includesNetwork=()=>true) {
   return Object.entries(data.lineages||{}).filter(([id])=>!lineage||id===lineage)
@@ -1174,8 +1248,8 @@ function resetView() {
   const host=$('rated-replay-panel'),replay=host.activeList?.replay;
   if(replay){replay.serial++;replay.viewer?.destroy();}
   host.replaceChildren();host.activeList=null;host.hidden=true;
-  $('policy-value-panel').replaceChildren();policyValueFrame=null;
-  $('policies-panel').replaceChildren();
+  policyValueView?.request?.abort();policyValueView=null;
+  for(const id of ['pv-network','pv-position','pv-legends','pv-status','pv-boards','pv-provenance','policies-panel'])$(id).replaceChildren();
 }
 function followTrainingLink(event) {
   if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
@@ -1206,18 +1280,19 @@ async function render(navigation=false) {
     const iterationFiles=['volume','timing','draws','window-frontiers','behavior'];
     const reads=name=>selected&&((tab==='games'&&!recent&&!family&&name==='volume')||
       (tab==='metrics'&&name==='metrics')||(tab==='iterations'&&iterationFiles.includes(name)));
-    const [allTables,volume,timing,draws,allFrontiers,behavior,metrics,rounds,policies]=await Promise.all([
+    const policyTab=tab==='policies'||tab==='policy-value';
+    const [allTables,volume,timing,draws,allFrontiers,behavior,metrics,rounds,policyData]=await Promise.all([
       Promise.all(sizes.map(async size=>[size,await csv(base+`networks${size}.csv`,files,signal)])),
       ...[...iterationFiles,'metrics'].map(name=>reads(name)?csv(base+name+'.csv',files,signal):[]),
-      recent&&tab!=='policies'?readTraining('/api/training-recent?'+new URLSearchParams({lineage:selected}),signal):[],
-      // Policy thumbnails can contain many MB of image data. Keep only the rendered view.
-      tab==='policies'?readTraining(emptyBoardURL(selected,family,recent),signal,{reuse:false}):null,
+      recent&&!policyTab?readTraining('/api/training-recent?'+new URLSearchParams({lineage:selected}),signal):[],
+      // Cache the small policy/value index, not the policy timeline's inline thumbnails.
+      policyTab?readTraining(emptyBoardURL(selected,family,recent,tab==='policy-value'?policyValueRoute:undefined),signal,{reuse:tab==='policy-value'}):null,
     ]);
     signal.throwIfAborted();
-    const policyFamilies=policies?.families??[];
+    const policyFamilies=policyData?.families??[];
     const families=[...new Set([...volume,...metrics,...timing,...behavior,...rounds,...Object.values(current?.progress||{})].map(r=>r.family).concat(current?.families||[],policyFamilies,allTables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
     // The compact recent index keeps the lineage-wide window even when this tab has sparse rows.
-    const recentScope=!recent?null:policies?{count:policies.recent_count??0}:recentIterations(rounds);
+    const recentScope=!recent?null:policyTab?{count:policyData.recent_count??0}:recentIterations(rounds);
     if(family&&!families.includes(family))family='';
     const filtered=rows=>recentScope?.includes?rows.filter(recentScope.includes):family?rows.filter(r=>r.family===family):rows;
     const v=filtered(volume),m=filtered(metrics),t=filtered(timing),d=filtered(draws),b=filtered(behavior),frontiers=filtered(allFrontiers);
@@ -1243,9 +1318,9 @@ async function render(navigation=false) {
       }
       await gamesBrowser.refresh(selected,family,acrossFamilies,signal);
     }
-    if(tab==='policy-value')await renderPolicyValue(recentScope,signal);
+    if(tab==='policy-value')await renderPolicyValue(policyData);
     signal.throwIfAborted();
-    if(tab==='policies')renderPolicies(policies,recentScope);
+    if(tab==='policies')renderPolicies(policyData,recentScope);
     $('lineage-prompt-text').textContent=`Choose a lineage above to view its ${tab==='games'?'recorded self-play games':tab==='metrics'?'learning metrics':'self-play volume, timing and outcomes'}.`;
     if(tab==='ratings'){
       if(!selected)renderChampions(catalog,tables);
@@ -1292,10 +1367,13 @@ window.addEventListener('keydown',event=>{
   if(tab==='games'&&gamesBrowser?.viewer&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.target.matches('input,textarea,select,button')&&!event.target.isContentEditable&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){
     event.preventDefault();gamesBrowser.move(gamesBrowser.ply+(event.key==='ArrowLeft'?-1:1));
   }
-  if(tab==='policy-value'&&policyValueFrame&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.target.matches('input,textarea,select')&&!event.target.isContentEditable&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){
-    event.preventDefault();policyValueFrame.contentWindow.step?.(event.key==='ArrowLeft'?-1:1);
+  if(tab==='policy-value'&&policyValueView?.models.length&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.target.matches('input,textarea,select')&&!event.target.isContentEditable&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){
+    event.preventDefault();stepPolicyValue(event.key==='ArrowLeft'?-1:1);
   }
 });
+$('pv-network').onchange=event=>selectPolicyValue(event.target.value);
+$('pv-previous').onclick=()=>stepPolicyValue(-1);
+$('pv-next').onclick=()=>stepPolicyValue(1);
 document.addEventListener('click',followTrainingLink);
 window.addEventListener('popstate',()=>render(true));
 setInterval(()=>{if(!document.hidden)render();},refreshMs);render(true);
