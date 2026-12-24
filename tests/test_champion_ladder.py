@@ -93,15 +93,6 @@ class ChampionTests(helpers.LoopHarness):
         }))
         self.stack.enter_context(patch.object(loop, "run_process", self.jobs))
 
-        def report(_sgf, output, *_args, **_kwargs):
-            Path(output).write_text("neural report")
-
-        self.stack.enter_context(
-            patch.object(rating_store.viewer_jobs, "worker_count", return_value=1)
-        )
-        self.stack.enter_context(
-            patch.object(rating_store.viewer_jobs.nn_view, "generate_rated", report)
-        )
         self.stack.enter_context(patch.object(rate_saved.plot_ratings, "update"))
         self.stack.enter_context(redirect_stdout(io.StringIO()))
 
@@ -125,19 +116,14 @@ class ChampionTests(helpers.LoopHarness):
         self.assertEqual(state["config"]["size_weights"], "uniform")
         self.assertEqual(state["rating_protocol"]["board_mix"], {"9": 1})
 
-    def test_extra_match_can_skip_neural_reports(self):
+    def test_extra_match_does_not_render_neural_reports(self):
         self.evaluate()
         state = self.saved_state()
         registry = rate_saved.load_champions(self.store)
         history = copy.deepcopy(registry["history"])
         with rate_saved.champion_lock(self.store) as lock_fd:
             runner = rate_saved.ArtifactRunner(self.store, state, lock_fd)
-            with patch.object(rating_store.viewer_jobs, "generate") as generate:
-                report = rate_saved.play_match(
-                    runner, registry, self.ids[0], "random", "extra-test", 2,
-                    visualize=False,
-                )
-            generate.assert_not_called()
+            report = rate_saved.play_match(runner, registry, self.ids[0], "random", "extra-test", 2)
         self.assertEqual(report["games"], 2)
         self.assertEqual(registry["history"], history)
         job = state["matches"][f"{self.ids[0]}:extra-test:random"]["reference"]
@@ -156,7 +142,6 @@ class ChampionTests(helpers.LoopHarness):
             with patch.object(rating_store, "refresh", return_value=({}, {})):
                 rate_saved.play_match(
                     runner, registry, self.ids[0], "random", "mixed-layout", 6,
-                    visualize=False,
                 )
             job = state["matches"][f"{self.ids[0]}:mixed-layout:random"]
             records = job["reference"]["games"]
@@ -167,7 +152,6 @@ class ChampionTests(helpers.LoopHarness):
             before = {r["path"]: runner.check(r).read_bytes() for r in records}
             rate_saved.play_match(
                 runner, registry, self.ids[0], "random", "mixed-layout", 6,
-                visualize=False,
             )
             self.assertEqual(before, {r["path"]: runner.check(r).read_bytes() for r in records})
 
@@ -202,7 +186,7 @@ class ChampionTests(helpers.LoopHarness):
         )
         self.assertTrue((Path(state["runtime_changes"][-1]["backup"]) / "evaluator.pt").is_file())
         self.assertEqual(len(state["runtime_changes"]), 1)
-        cache, _ = rating_store.refresh(self.store, runner.config, visualize=False)
+        cache, _ = rating_store.refresh(self.store)
         self.assertEqual(set(cache), {"states"})
         self.assertEqual(cache["states"], before_state["rating_cache"]["states"])
         sgf = next((self.store / "sgfs").glob("*/*/*.sgf"))
@@ -210,7 +194,7 @@ class ChampionTests(helpers.LoopHarness):
         old_hash = before_state["rating_protocol"]["arena_sha256"]
         self.assertIn(old_hash, original)
         sgf.write_text(original.replace(old_hash, "0" * 64))
-        changed, _ = rating_store.refresh(self.store, runner.config, visualize=False)
+        changed, _ = rating_store.refresh(self.store)
         self.assertEqual(changed, cache)
         sgf.write_text(original)
         rate_saved.upgrade_runtime(runner, registry, directory)
@@ -228,15 +212,15 @@ class ChampionTests(helpers.LoopHarness):
         from continugo_train import joint_ratings
 
         with patch.object(joint_ratings, "fit", wraps=joint_ratings.fit) as fit:
-            cache, expected = rating_store.refresh(self.store, config, visualize=False)
+            cache, expected = rating_store.refresh(self.store, config)
         self.assertEqual(fit.call_count, 1)
         # Cached states are presentation only, never the input to the joint fit.
         cache["states"][self.ids[0]]["rating"] = -99999
-        _, cached = rating_store.refresh(self.store, config, cache, visualize=False)
+        _, cached = rating_store.refresh(self.store, config, cache)
         self.assertEqual(cached, expected)
         legacy = {"protocol": {"obsolete": True}, "groups": [], "records": [],
                   "states": cache["states"]}
-        _, rebuilt = rating_store.refresh(self.store, config, legacy, visualize=False)
+        _, rebuilt = rating_store.refresh(self.store, config, legacy)
         self.assertEqual(rebuilt, expected)
 
     def test_only_every_fifth_round_gets_any_evaluation(self):
@@ -259,11 +243,7 @@ class ChampionTests(helpers.LoopHarness):
                 self.assertEqual(job["candidate_name"], "test1-r0005")
         self.assertEqual(
             len(
-                rate_saved.rating_store.refresh(
-                    self.store,
-                    EvaluationConfig.from_config(self.saved_state()["config"]),
-                    visualize=False,
-                )[1]
+                rate_saved.rating_store.refresh(self.store)[1]
             ),
             2,
         )
@@ -396,13 +376,12 @@ class ChampionTests(helpers.LoopHarness):
         # An existing order is durable, even when it differs from lexical order.
         reordered = [rows[0], rows[2], rows[1]]
         rate_saved.ratings._atomic_csv(path, rating_store.COLUMNS, reordered)
-        config = EvaluationConfig.from_config(self.saved_state()["config"])
-        rating_store.refresh(self.store, config, visualize=False)
+        rating_store.refresh(self.store)
         with path.open(newline="") as stream:
             names = [row["network"] for row in csv.DictReader(stream)]
         self.assertEqual(names, [row["network"] for row in reordered] + [self.ids[-1]])
         path.unlink()
-        rating_store.refresh(self.store, config, visualize=False)
+        rating_store.refresh(self.store)
         with path.open(newline="") as stream:
             self.assertEqual(
                 [row["network"] for row in csv.DictReader(stream)], ["random", *self.ids]
@@ -480,15 +459,14 @@ class ChampionTests(helpers.LoopHarness):
         sgfs = list((self.store / "sgfs").glob("*/*/*.sgf"))
         self.assertEqual(len(sgfs), 78)
         self.assertTrue(all(rating_store.GAME_NAME.fullmatch(path.name) for path in sgfs))
-        self.assertEqual(len(list((self.store / "sgfs").glob("*/*/*.nn.html"))), 54)
+        self.assertFalse(any((self.store / "sgfs").rglob("*.nn.html")))
         for size in (13, 19):
             with (self.store / f"networks{size}.csv").open() as stream:
                 games = {row["network"]: int(row["games"]) for row in csv.DictReader(stream)}
             self.assertEqual(games, {"random": 4, self.ids[0]: 8, self.ids[1]: 8, self.ids[2]: 4})
         summary = (self.store / "networks09.csv").read_bytes()
-        rating_store.refresh(
-            self.store, EvaluationConfig.from_config(state["config"]), visualize=False
-        )
+        rating_store.refresh(self.store)
+        self.assertFalse(any((self.store / "sgfs").rglob("*.nn.html")))
         self.assertEqual((self.store / "networks09.csv").read_bytes(), summary)
         self.assertFalse((self.store / "ratings/matches.csv").exists())
         self.assertEqual((self.campaign / "loop.pt").read_bytes(), before)

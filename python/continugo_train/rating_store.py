@@ -5,10 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from . import ratings, viewer_jobs
-from .evaluation import EvaluationConfig
-from .features import inspect_game
-from .rated_paths import game_paths
+from . import ratings
 
 COLUMNS = ["network", "rating", "deviation", "games", "wins", "losses", "draws", "truncated"]
 GAME_NAME = re.compile(
@@ -23,10 +20,10 @@ def network_sort_key(name):
     return parts, name
 
 
-def refresh(store, config, cache=None, *, visualize=True):
-    """Fit header-recorded outcomes; native inspection is only for HTML rendering.
+def refresh(store, config=None, cache=None):
+    """Fit recorded outcomes without replaying games or generating viewers.
 
-    The optional legacy cache argument is ignored. The returned state contains
+    Legacy config and cache arguments are ignored. The returned state contains
     fitted ratings for champion opponent selection, not validated game records.
     """
     from . import lineage_ratings
@@ -44,49 +41,6 @@ def refresh(store, config, cache=None, *, visualize=True):
         if name == ratings.REFERENCE_ID or name in by_name
     }
     update(store)
-    pending_reports = [path for path in game_paths(store, size=9)
-                       if GAME_NAME.fullmatch(path.name) and not path.with_suffix(".nn.html").is_file()]
-    if visualize and pending_reports:
-        import torch
-
-        registry_path = store / "champions.json"
-        registry = json.loads(registry_path.read_text()) if registry_path.exists() else {}
-        evaluator_path = store / "ratings/evaluator.pt"
-        evaluator = torch.load(evaluator_path, map_location="cpu", weights_only=True) if evaluator_path.exists() else {}
-        skipped = set(registry.get("skipped", {}))
-
-        def abandoned(name):
-            if name in skipped:
-                return True
-            if name == "random" or registry.get("evaluated", {}).get(name, {}).get("complete"):
-                return False
-            family, round_text = name.rsplit("-r", 1)
-            cadence = evaluator.get("family_evaluation_every", {}).get(
-                family, registry.get("policy", {}).get("evaluation_every", 1)
-            )
-            return int(round_text) % cadence != 0
-
-        jobs = []
-        for path in pending_reports:
-            game = GAME_NAME.fullmatch(path.name)
-            if game is None:
-                continue
-            players = (game["black"], game["white"])
-            output = path.with_suffix(".nn.html")
-            if output.is_file() or any(abandoned(name) for name in players):
-                continue
-            if any(name != "random" and (name not in by_name or by_name[name].get("pruned"))
-                   for name in players):
-                continue
-            # Rendering needs positions, unlike the rating fit. Never use this
-            # information to approve, reject or rescore a rated game.
-            info = inspect_game(path, binary=config.feature_binary)
-            metadata = info["root_comment"]
-            checkpoints = {metadata[key]: Path(by_name[name]["checkpoint"]["path"])
-                           for key, name in zip(("model", "opponent"), players, strict=True)
-                           if name != "random"}
-            jobs.append((path, output, info, checkpoints, config.feature_binary))
-        viewer_jobs.generate(jobs)
     return {"states": states}, summary
 
 
@@ -125,9 +79,7 @@ def main(argv=None):
             state = torch.load(state_path, map_location="cpu", weights_only=True)
             for size in (13, 19):
                 refresh_board(store, size)
-            state["rating_cache"], summary = refresh(
-                store, EvaluationConfig.from_config(state["config"])
-            )
+            state["rating_cache"], summary = refresh(store)
             atomic_checkpoint(state_path, state)
     print(json.dumps(summary, indent=2))
 

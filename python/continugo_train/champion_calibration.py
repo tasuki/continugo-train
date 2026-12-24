@@ -198,7 +198,7 @@ def run(runner):
         try:
             gate.evaluate(runner, job, reference=job["opponent_name"] == "random")
         finally:
-            estimates, _ = rating_store.refresh(runner.root, runner.config, visualize=False)
+            estimates, _ = rating_store.refresh(runner.root)
             state["latest_estimates"] = target_estimates(estimates["states"], state["targets"])
             runner.save()
         job["ratings_refreshed"] = True

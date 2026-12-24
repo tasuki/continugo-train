@@ -44,6 +44,9 @@ Small hidden store/lock files provide process safety; they are not extra model s
 
 `evaluator.log` is retained and gitignored along with the local artifact store.
 The evaluator never removes dated PNGs when refreshing `ratings.png`.
+The saved-model evaluator never generates neural HTML viewers. Render one
+archived game on demand with `mise run nn-view -- PATH/TO/GAME.sgf`; see the
+[neural game microscope](nn-viewer.md).
 
 ## Champion policy
 

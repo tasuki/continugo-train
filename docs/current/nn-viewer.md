@@ -14,7 +14,20 @@ view it. Use **← / →**, Home/End, the slider, or the navigation buttons. Cli
 image to enlarge it. The dashboard targets a large desktop screen (1920×1080 or
 larger); smaller screens reflow and scroll.
 
-## Existing training or rated game
+## Existing rated game
+
+```sh
+mise run nn-view -- PATH/TO/Black-vs-White-seedN.sgf
+```
+
+This renders only the requested game. The command finds saved checkpoints by the
+player names in the filename and checks their hashes against the SGF. It looks
+in the game's archive and the repository's artifact stores; use `--model-store`
+to point it at another store. Random turns and turns whose checkpoint is missing
+or unsupported are omitted with reasons. The saved-model evaluator never renders
+reports automatically.
+
+## Training game or explicit checkpoints
 
 ```sh
 mise run nn-view -- --sgf GAME.sgf --checkpoint MODEL/checkpoint.pt
@@ -51,23 +64,15 @@ It runs an additional CPU diagnostic replay **after** saving each SGF, without
 changing search, RNG streams, training targets, or ratings. It is deliberately
 off by default: complete-cell rule extraction, extra neural evaluation and image
 encoding add work and potentially large output files. Failures preserve the SGF.
-Training self-play remains opt-in. **All newly committed rated games always get
-`.nn.html` sidecars in `models/ratings/games/`**, including supervisor/manual imports,
-without requiring an arena flag. A rated ledger commit waits for atomic report
+Training self-play remains opt-in. The separate legacy ratings import ledger
+still generates `.nn.html` sidecars in `models/ratings/games/` on commit, including
+supervisor/manual imports, without requiring an arena flag. A rated ledger commit waits for atomic report
 publication. Re-importing a game repairs a missing/stale sidecar without re-rating.
 Reports use each mover's own hash-matched checkpoint. Random, unavailable, and
 unsupported-architecture turns are omitted and listed with reasons. If no turns
 are supported, the sidecar says so and still embeds the original SGF; it does not
 invent heads or borrow the opponent's network. Historic policy/value-only
 checkpoints remain unsupported by this viewer, not migrated into new networks.
-
-Saved-model rating refreshes generate missing reports across games in a spawned
-process pool sized to the smaller of the number of games and the CPUs available
-to the process (respecting CPU affinity). Each worker uses one PyTorch thread and
-its own feature subprocess; reports are published atomically. A single available
-CPU or game uses the serial path. Evaluation logs include the worker count and
-total report generation time. Existing frozen campaign runtimes retain their
-original behavior.
 
 Generation needs the normal Python environment and an up-to-date Rust feature
 binary: `mise run setup` / `mise run build-features`. The checkpoint is necessary

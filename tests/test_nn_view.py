@@ -23,6 +23,7 @@ from continugo_train.nn_view import (
     heatmap,
     json_safe,
     load_checkpoint,
+    main,
     raster,
     viewer_script,
 )
@@ -263,6 +264,31 @@ class NnViewerTests(unittest.TestCase):
                 client.load(self.sgf, 2, cells=[], view=True)
             client.load(self.sgf, 1, cells=[], view=True)
             self.assertEqual(client.last_view["action"], 1000000)
+
+    def test_cli_finds_saved_checkpoint_and_writes_only_requested_sidecar(self):
+        sgf = self.root / "sgfs/09/2026-01-01/example-r0001-vs-random-seed1.sgf"
+        sgf.parent.mkdir(parents=True)
+        saved = self.root / "models/example/r0001/checkpoint.pt"
+        saved.parent.mkdir(parents=True)
+        saved.write_bytes(self.checkpoint.read_bytes())
+        identity = hashlib.sha256(saved.read_bytes()).hexdigest()
+        sgf.write_text(
+            '(;FF[9071]GM[9071]SZ[9]C[{"model":"' + identity
+            + '","opponent":"random-no-eye-fill-v1"}];B[];W[])'
+        )
+        other = sgf.with_name(sgf.name.replace("seed1", "seed2"))
+        other.write_bytes(sgf.read_bytes())
+        main([str(sgf)])
+        sidecar = sgf.with_suffix(".nn.html")
+        _, data = report_data(sidecar)
+        self.assertEqual(data["mode"], RATED_MODE)
+        self.assertEqual([f["model"] for f in data["frames"]], [identity])
+        self.assertFalse(other.with_suffix(".nn.html").exists())
+        original = sidecar.read_bytes()
+        with self.assertRaises(SystemExit) as error:
+            main(["--sgf", str(sgf)])
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(sidecar.read_bytes(), original)
 
     def test_rated_partial_and_empty_reports_and_identity_failures(self):
         identity = hashlib.sha256(self.checkpoint.read_bytes()).hexdigest()

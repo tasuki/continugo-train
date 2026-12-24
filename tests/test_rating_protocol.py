@@ -31,7 +31,7 @@ class RatingProtocolTests(unittest.TestCase):
                 patch("subprocess.Popen", side_effect=AssertionError("no native replay")),
             ):
                 state, summary = rating_store.refresh(store, EvaluationConfig(),
-                                                     {"protocol": "obsolete"}, visualize=False)
+                                                     {"protocol": "obsolete"})
             self.assertEqual(state, {"states": {}})
             self.assertEqual(summary, {})
 

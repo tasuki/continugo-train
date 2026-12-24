@@ -14,6 +14,7 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import zlib
 from contextlib import nullcontext
 from pathlib import Path
@@ -590,7 +591,7 @@ def _write_report(
     return output
 
 
-def generate_rated(sgf, output, info, checkpoints, *, binary=None):
+def generate_rated(sgf, output, info, checkpoints, *, binary=None, viewer_bundle=None):
     """Best-effort visualizable turns, strict identity, explicit omissions otherwise.
 
     `info` must already be validated with the game's matching frozen rules runtime.
@@ -616,7 +617,10 @@ def generate_rated(sgf, output, info, checkpoints, *, binary=None):
                 reason = f"Unsupported checkpoint architecture/features: {error}"
         players.append(loaded)
         reasons.append(reason)
-    return _write_report(Path(sgf), Path(output), info, players, reasons, binary=binary, rated=True)
+    return _write_report(
+        Path(sgf), Path(output), info, players, reasons, binary=binary, rated=True,
+        viewer_bundle=viewer_bundle,
+    )
 
 
 def generate(sgf, checkpoint, output, *, white_checkpoint=None, binary=None, viewer_bundle=None):
@@ -648,12 +652,58 @@ def generate(sgf, checkpoint, output, *, white_checkpoint=None, binary=None, vie
     )
 
 
+def generate_saved(sgf, output, *, model_store=None, binary=None, viewer_bundle=None):
+    """Render one archived rated SGF using its recorded checkpoint identities."""
+    from . import archive
+    from .rating_store import GAME_NAME
+
+    sgf, output = Path(sgf).resolve(), Path(output)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"output already exists: {output}")
+    match = GAME_NAME.fullmatch(sgf.name)
+    if match is None:
+        raise ValueError("expected a rated Black-vs-White-seedN.sgf, or supply --checkpoint")
+    archive_root = Path(__file__).resolve().parents[2] / "artifacts"
+    stores = [Path(model_store).resolve()] if model_store else [
+        *(p.parent for p in sgf.parents if p.name == "sgfs"),
+        archive_root,
+        *(p.parent for p in sorted(archive_root.glob("*/models"))),
+    ]
+    info = inspect_game(sgf, binary=binary)
+    root = info.get("root_comment") or {}
+    checkpoints = {}
+    for color, key in (("black", "model"), ("white", "opponent")):
+        identity = root.get(key)
+        if identity == "random-no-eye-fill-v1":
+            continue
+        player = re.fullmatch(r"([A-Za-z0-9_-]+)-(r\d+)", match[color])
+        if not player or not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{64}", identity):
+            raise ValueError(f"missing saved checkpoint identity for {match[color]}")
+        for store in dict.fromkeys(stores):
+            path = store / "models" / player[1] / player[2] / "checkpoint.pt"
+            if path.is_file() and archive.digest(path) == identity:
+                checkpoints[identity] = path
+                break
+    if not checkpoints:
+        raise ValueError("no matching saved checkpoints; try --model-store or --checkpoint")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".nn-", dir=output.parent) as tmp:
+        draft = Path(tmp) / "report.html"
+        generate_rated(sgf, draft, info, checkpoints, binary=binary, viewer_bundle=viewer_bundle)
+        archive.seal_file(draft)
+        os.link(draft, output)  # Atomic publication without overwriting an existing report.
+        archive.sync_directory(output.parent)
+    return output
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sgf", type=Path, required=True)
-    parser.add_argument(
-        "--checkpoint", type=Path, required=True, help="Black checkpoint; both colors by default"
-    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("game", type=Path, nargs="?", metavar="SGF")
+    source.add_argument("--sgf", type=Path, help="alternative to positional SGF")
+    parser.add_argument("--checkpoint", type=Path, help="Black checkpoint; both colors by default")
+    parser.add_argument("--model-store", type=Path, help="search this saved-model store only")
     parser.add_argument("--white-checkpoint", type=Path)
     parser.add_argument("--output", type=Path, help="default: SGF path with .nn.html suffix")
     parser.add_argument("--feature-binary", type=Path)
@@ -662,16 +712,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.threads < 1:
         parser.error("--threads must be positive")
+    if args.white_checkpoint is not None and args.checkpoint is None:
+        parser.error("--white-checkpoint requires --checkpoint")
+    if args.model_store is not None and args.checkpoint is not None:
+        parser.error("--model-store cannot be used with --checkpoint")
     torch.set_num_threads(args.threads)
+    sgf = args.game or args.sgf
+    output = args.output or sgf.with_suffix(".nn.html")
+    options = dict(binary=args.feature_binary, viewer_bundle=args.viewer_bundle)
     try:
-        path = generate(
-            args.sgf,
-            args.checkpoint,
-            args.output or args.sgf.with_suffix(".nn.html"),
-            white_checkpoint=args.white_checkpoint,
-            binary=args.feature_binary,
-            viewer_bundle=args.viewer_bundle,
-        )
+        if args.checkpoint is None:
+            path = generate_saved(sgf, output, model_store=args.model_store, **options)
+        else:
+            path = generate(sgf, args.checkpoint, output,
+                            white_checkpoint=args.white_checkpoint, **options)
     except (ValueError, OSError, RuntimeError) as error:
         parser.exit(1, f"NN viewer: {error}\n")
     print(path)

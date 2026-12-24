@@ -221,7 +221,7 @@ def initialize(store, args):
     return state
 
 
-def play_match(runner, registry, candidate, opponent, kind, games, *, size=None, visualize=True):
+def play_match(runner, registry, candidate, opponent, kind, games, *, size=None):
     state = runner.state
     key = f"{candidate}:{kind}:{opponent}"
     if size is not None:
@@ -280,9 +280,7 @@ def play_match(runner, registry, candidate, opponent, kind, games, *, size=None,
             if size in (13, 19):
                 rating_store.refresh_board(runner.root, size)
             else:
-                state["rating_cache"], _summary = rating_store.refresh(
-                    runner.root, runner.config, state.get("rating_cache"), visualize=visualize
-                )
+                state["rating_cache"], _summary = rating_store.refresh(runner.root)
             match["rated"] = True
             runner.save()
         return match["report"]
