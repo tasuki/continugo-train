@@ -1,7 +1,8 @@
-"""Read-only self-play browsing, using loop provenance rather than directory guesses."""
+"""Read-only browsing from launch receipts, volume exports and recorded SGFs."""
 import csv
 import json
 import math
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -13,12 +14,7 @@ def identifier(value):
     return value
 
 
-@lru_cache(maxsize=8)
-def snapshot(path, signature):
-    import torch
-
-    state = torch.load(path, map_location="cpu", weights_only=True)
-    return state["iterations"]
+GAME_FILE = re.compile(r"game-(?P<local>\d+)-size(?P<size>\d+)-seed(?P<seed>\d+)\.sgf")
 
 
 def campaign_runs(root, lineage):
@@ -37,8 +33,26 @@ def campaign_runs(root, lineage):
             identifier(receipt.parent.name)
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if (receipt.parent / "loop/loop.pt").is_file():
+        if (receipt.parent / "loop").is_dir():
             yield receipt.parent.name, family
+
+
+def loop_running(directory):
+    """Check the runner's open lock descriptor without acquiring its lock."""
+    lock = directory.resolve() / ".loop.lock"
+    try:
+        pid = int(lock.read_text())
+        if pid <= 0:
+            return False
+        for fd in (Path("/proc") / str(pid) / "fd").iterdir():
+            try:
+                if fd.readlink() == lock:
+                    return True
+            except OSError:
+                continue
+    except (OSError, ValueError):
+        pass
+    return False
 
 
 @lru_cache(maxsize=1024)
@@ -53,50 +67,97 @@ def live_game(path, signature):
     return {key: info[key] for key in ("board_size", "moves", "result")}
 
 
-def iteration_games(directory, item):
-    """Merge adopted records with finished output from recorded attempt jobs."""
-    games = {index: {key: game[key] for key in ("path", "board_size", "moves")}
-             for index, game in enumerate(item.get("games", [])) if game is not None}
-    for attempt in item.get("selfplay_attempts", []):
-        folder = (directory / attempt["path"]).resolve()
-        if not folder.is_relative_to(directory.resolve()):
-            continue
-        indices = attempt["indices"]
-        for path in sorted(folder.glob("game-*-size*-seed*.sgf")):
-            match = re.fullmatch(r"game-(\d+)-size\d+-seed\d+\.sgf", path.name)
-            if not match or not path.resolve().is_relative_to(directory.resolve()):
-                continue
-            local = int(match[1]) - 1
-            if not 0 <= local < len(indices) or indices[local] in games:
-                continue
-            try:
-                stat = path.stat()
-                info = live_game(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
-            except (OSError, ValueError, KeyError, IndexError):
-                continue
-            if info is not None:
-                games[indices[local]] = {"path": str(path.relative_to(directory)), **info}
-    return tuple(dict(record, game=index + 1) for index, record in sorted(games.items()))
-
-
-def family_runs(root, lineage, family):
+def family_run_directories(root, lineage, family, run=None):
     root = Path(root).resolve()
     lineage, family = identifier(lineage), identifier(family)
     volume = root / "artifacts" / lineage / "volume.csv"
     runs = {run for run, candidate in campaign_runs(root, lineage) if candidate == family}
+    completed = {}
     if volume.is_file():
         with volume.open(newline="") as stream:
-            runs.update(row["run"] for row in csv.DictReader(stream) if row["family"] == family)
+            for row in csv.DictReader(stream):
+                if row["family"] != family:
+                    continue
+                name = row["run"]
+                runs.add(name)
+                if (number := row.get("iteration")) and number.isdecimal():
+                    completed[name] = max(completed.get(name, 0), int(number))
     if not runs:
         raise FileNotFoundError("Family has no self-play history")
-    for run in sorted(runs):
-        directory = root / "runs" / identifier(run) / "loop"
-        path = directory / "loop.pt"
-        if path.is_file():
+    if run is not None:
+        runs.intersection_update({identifier(run)})
+    for name in sorted(runs):
+        directory = root / "runs" / identifier(name) / "loop"
+        if directory.is_dir() and directory.resolve().is_relative_to(root / "runs"):
+            yield directory, completed.get(name, 0)
+
+
+def matching_entries(directory, pattern, *, folders=False):
+    try:
+        entries = os.scandir(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    with entries:
+        for entry in entries:
+            match = re.fullmatch(pattern, entry.name)
+            if match and (entry.is_dir if folders else entry.is_file)(follow_symlinks=False):
+                yield entry, match
+
+
+def game_files(iteration):
+    selfplay = iteration / "selfplay"
+    if iteration.is_symlink() or selfplay.is_symlink():
+        return
+    attempts = sorted(matching_entries(selfplay, r"attempt-(\d+)", folders=True),
+                      key=lambda pair: int(pair[1][1]))
+    for attempt, _ in attempts:
+        yield from matching_entries(attempt.path, GAME_FILE)
+
+
+def iteration_summaries(directory, completed):
+    """Count on-disk self-play SGFs and board sizes from their names."""
+    rows = []
+    for entry, iteration in matching_entries(directory, r"iteration-(\d+)", folders=True):
+        games, sizes = 0, set()
+        for _, game in game_files(Path(entry.path)):
+            games += 1
+            sizes.add(int(game["size"]))
+        if games:
+            rows.append({"run": directory.parent.name, "iteration": int(iteration[1]),
+                         "games": games, "board_sizes": sorted(sizes)})
+    rows.sort(key=lambda row: row["iteration"])
+    if rows and rows[-1]["iteration"] > completed and loop_running(directory):
+        rows[-1]["in_progress"] = True
+    return rows
+
+
+def iteration_sources(iteration):
+    """Recover iteration-wide slots from local numbers and consecutive seeds."""
+    sources, first_seed = {}, None
+    for entry, match in game_files(iteration):
+        local, seed = int(match["local"]), int(match["seed"])
+        if local < 1:
+            continue
+        if first_seed is None:
+            # The first attempt with output starts at slot 1. Its local number
+            # anchors the seed even if it hasn't written file 000001 yet.
+            first_seed = seed - local + 1
+        number = seed - first_seed + 1
+        if number > 0:
+            sources.setdefault(number, []).append(Path(entry.path))
+    return sources
+
+
+def read_game(sources):
+    for path in sources:
+        try:
             stat = path.stat()
-            items = snapshot(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
-            rows = [(item["number"], iteration_games(directory, item)) for item in items]
-            yield directory, [(number, games) for number, games in rows if games]
+            info = live_game(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+        if info is not None:
+            return path, info
+    return None
 
 
 def recorded_number(value):
@@ -168,53 +229,32 @@ def rated_game(root, source):
             "evaluations": evaluations(sgf)}
 
 
-def browse(root, lineage, family, iteration=None, game=None):
-    runs = list(family_runs(root, lineage, family))
+def browse(root, lineage, family, iteration=None, game=None, *, run=None):
+    directories = family_run_directories(root, lineage, family, run)
     if iteration is None:
-        return {"iterations": [
-            {"run": directory.parent.name, "iteration": number, "games": len(games),
-             "board_sizes": sorted({g["board_size"] for g in games})}
-            for directory, rows in runs for number, games in rows
-        ]}
-    matches = [(directory, games) for directory, rows in runs for number, games in rows
-               if number == int(iteration)]
+        return {"iterations": [row for directory, completed in directories
+                               for row in iteration_summaries(directory, completed)]}
+    number = int(iteration)
+    matches = [sources for directory, _ in directories
+               if (sources := iteration_sources(directory / f"iteration-{number:04d}"))]
     if len(matches) != 1:
         raise FileNotFoundError("Iteration is unavailable or ambiguous")
-    directory, games = matches[0]
-
-    def source(record):
-        path = (directory / record["path"]).resolve()
-        if not path.is_relative_to(Path(root).resolve()):
-            raise ValueError("Game source outside repository")
-        return path
-
+    sources = matches[0]
     if game is None:
         rows = []
-        for record in games:
-            path = source(record)
-            available = path.is_file()
-            result = None
-            if available:
-                try:
-                    stat = path.stat()
-                    info = live_game(str(path), (stat.st_ino, stat.st_mtime_ns, stat.st_size))
-                    result = info.get("result") if info else None
-                except (OSError, ValueError, KeyError, IndexError):
-                    pass
-            rows.append({"game": record["game"], "board_size": record["board_size"],
-                         "moves": record["moves"], "result": result, "available": available})
+        for index, paths in sorted(sources.items()):
+            if record := read_game(paths):
+                _, info = record
+                rows.append({"game": index, **info, "available": True})
         return {"games": rows}
-    index = int(game)
-    record = next((record for record in games if record["game"] == index), None)
+    record = read_game(sources.get(int(game), ()))
     if record is None:
-        raise FileNotFoundError("Unknown game")
-    path = source(record)
-    if not path.is_file():
-        raise FileNotFoundError("SGF is archived or unavailable")
+        raise FileNotFoundError("Game is unavailable")
+    path, info = record
     from .rated_sgf import properties
 
     sgf = path.read_text()
     komi = properties(path).get("KM", [None])[0]
-    return {"sgf": sgf, "moves": record["moves"], "board_size": record["board_size"],
+    return {"sgf": sgf, "moves": info["moves"], "board_size": info["board_size"],
             "komi": float(komi) if komi is not None else None,
             "evaluations": evaluations(sgf)}

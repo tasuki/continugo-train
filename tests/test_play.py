@@ -43,7 +43,7 @@ class PlayTests(unittest.TestCase):
     def test_training_game_viewer_redirect(self):
         handler = Handler.__new__(Handler)
         handler.directory = "/tmp"
-        handler.path = "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&viewer=1"
+        handler.path = "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&run=run1&viewer=1"
         with (
             patch("continugo_train.training_games.browse", return_value={"sgf": "(;SZ[9];B[])"}) as browse,
             patch.object(handler, "send_response") as status,
@@ -54,9 +54,9 @@ class PlayTests(unittest.TestCase):
             status.assert_called_once_with(302)
             location = header.call_args.args[1]
             source = parse_qs(urlsplit(location).query)["sgf"][0]
-            self.assertEqual(source, "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&format=sgf")
+            self.assertEqual(source, "/api/training-games?lineage=lineage&family=cg1&iteration=2&game=3&run=run1&format=sgf")
             self.assertNotIn("record=", location)
-            browse.assert_called_once_with(Path("/tmp"), "lineage", "cg1", "2", "3")
+            browse.assert_called_once_with(Path("/tmp"), "lineage", "cg1", "2", "3", run="run1")
 
     def test_dashboard_serves_viewer_for_sgf_urls(self):
         handler = Handler.__new__(Handler)
@@ -82,6 +82,58 @@ class PlayTests(unittest.TestCase):
             status.assert_called_once_with(200)
             self.assertEqual(handler.wfile.getvalue(), sgf.encode())
             self.assertFalse(any(call.args[0] == "Location" for call in header.call_args_list))
+
+    def test_empty_board_api_filters_snapshot_payload(self):
+        def snapshot(name, size=9):
+            return {"id": name, "board_size": size, "pass": 0.1,
+                    "shared_src": f"image-{name}-{size}", "probabilities": [1]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory) / "artifacts"
+            (artifacts / "empty-board").mkdir(parents=True)
+            (artifacts / "A").mkdir()
+            (artifacts / "empty-board/data.json").write_text(json.dumps({
+                "global_max": 0.5,
+                "lineages": {
+                    "A": [snapshot("cg1-r0001"), snapshot("cg1-r0002"),
+                          snapshot("cg2-r0011"), snapshot("cg2-r0011", 13),
+                          snapshot("cg2-r0012"), snapshot("cg2-r0013")],
+                    "B": [snapshot("cg1-r0002")],
+                },
+            }))
+            header = "family,iteration,global_iteration\n"
+            (artifacts / "A/volume.csv").write_text(header + "".join(
+                f"cg1,{i},{i}\n" for i in range(1, 100)
+            ))
+            (artifacts / "A/timing.csv").write_text(header + "cg2,11,101\n")
+            (artifacts / "A/metrics.csv").write_text(header + "cg2,12,102\ncg2,12,102\ncg2,13,103")
+            handler = Handler.__new__(Handler)
+            handler.directory = directory
+
+            def get(query):
+                handler.path = "/api/empty-board" + query
+                with patch.object(handler, "respond") as respond:
+                    handler.do_GET()
+                    return respond.call_args.args
+
+            all_data, = get("")
+            self.assertEqual(list(all_data["lineages"]), ["A", "B"])
+            lineage, = get("?lineage=A")
+            self.assertEqual(list(lineage["lineages"]), ["A"])
+            self.assertEqual(len(lineage["lineages"]["A"]), 6)
+            family, = get("?lineage=A&family=cg1")
+            self.assertEqual([row["id"] for row in family["lineages"]["A"]], ["cg1-r0001", "cg1-r0002"])
+            self.assertEqual(family["families"], ["cg1", "cg2"])
+            recent, = get("?lineage=A&scope=recent")
+            self.assertEqual(recent["global_max"], 0.5)
+            self.assertEqual(list(recent["lineages"]), ["A"])
+            self.assertEqual([(row["id"], row["board_size"]) for row in recent["lineages"]["A"]],
+                             [("cg1-r0002", 9), ("cg2-r0011", 9), ("cg2-r0011", 13), ("cg2-r0012", 9)])
+            self.assertNotIn("probabilities", recent["lineages"]["A"][0])
+            missing, = get("?lineage=A&family=missing")
+            self.assertEqual(missing["lineages"], {})
+            self.assertEqual(get("?lineage=../A&scope=recent")[1], 400)
+            self.assertEqual(get("?scope=recent")[1], 400)
 
     def test_training_routes_without_worker(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -82,7 +82,7 @@ class Handler(SimpleHTTPRequestHandler):
                 result = browse(
                     Path(self.directory), query.get("lineage", [""])[0],
                     query.get("family", [""])[0], query.get("iteration", [None])[0],
-                    query.get("game", [None])[0],
+                    query.get("game", [None])[0], run=query.get("run", [None])[0],
                 )
                 if query.get("viewer") == ["1"]:
                     self.send_response(302)
@@ -118,20 +118,20 @@ class Handler(SimpleHTTPRequestHandler):
                 sizes=(int(query["size"][0]),) if query.get("size", [""])[0].isdigit() else (9, 13, 19),
             ))
         elif route == "/api/empty-board":
-            path = Path(self.directory) / "artifacts/empty-board/data.json"
-            if not path.exists():
-                self.respond({"lineages": {}})
+            from .empty_board import dashboard_data
+
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                data = dashboard_data(
+                    self.directory, lineage=query.get("lineage", [""])[0],
+                    family=query.get("family", [""])[0], scope=query.get("scope", [""])[0],
+                )
+            except json.JSONDecodeError:
+                self.respond({"error": "Empty-board report is unavailable"}, 503)
+            except ValueError as error:
+                self.respond({"error": str(error)}, 400)
             else:
-                data = json.loads(path.read_text())
-                self.respond({
-                    "global_max": data.get("global_max"),
-                    "lineages": {
-                        lineage: [{key: row[key] for key in
-                                   ("id", "board_size", "pass", "shared_src")}
-                                  for row in rows]
-                        for lineage, rows in data["lineages"].items()
-                    },
-                })
+                self.respond(data)
         elif route == "/api/bot":
             self.respond(
                 {

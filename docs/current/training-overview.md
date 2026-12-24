@@ -30,20 +30,24 @@ Do not expose it to an untrusted network.
   training-window frontiers, small-eye-fill rates, game lengths, stacked timing,
   moves/s and outcomes.
 - **Metrics** (`?lineage=20261122&tab=metrics`): train/validation losses and score calibration.
-- **Games** (`?lineage=20261122&family=cg15&tab=games`, single-family views):
-  browse generated self-play by iteration and board size, then choose an SGF.
+- **Games** (`?lineage=20261122&tab=games`): browse generated self-play by
+  iteration and board size, then choose an SGF. The iteration list counts
+  on-disk self-play SGFs and reads board sizes from their filenames, without
+  loading training checkpoints. **Recent 100** also shows an active run's
+  current iteration once it has SGFs, even before the volume export includes it.
   The `..` entry returns to the iteration list. The embedded ContinuGo viewer
   provides move buttons, a slider, recorded policy overlays and Left/Right
-  keyboard replay. Refresh preserves the selected game and move. Unavailable
-  archived SGFs are disabled rather than guessed. This reads loop provenance
-  via `/api/training-games` and never starts inference. Prepared campaigns are
-  discovered from their launch receipts as soon as their loop state exists, without
-  waiting for a first completed-iteration volume row. Finished SGFs from recorded
-  active self-play attempts are visible before adoption; partial files are omitted.
-  Iteration and original game number are linkable as `&iteration=1&game=17`;
-  reloading restores that game. Game numbers preserve the planned job indices,
-  including gaps while games are still running, rather than numbering completed
-  files consecutively. Changing family clears the game selection in the URL.
+  keyboard replay. Refresh preserves the selected game and move. The
+  `/api/training-games` endpoint reads SGFs directly, without opening `loop.pt`
+  or starting inference. Prepared campaigns are discovered from their launch
+  receipts as soon as their loop directory exists, without waiting for a
+  completed-iteration volume row. Finished SGFs from active attempts are
+  playable before adoption.
+  Iteration and game number are linkable as `&iteration=1&game=17`; reloading
+  restores that game. The first attempt's local file numbers anchor the
+  iteration's starting seed. Later attempts use their seed offsets to recover
+  the same iteration-wide game numbers, leaving gaps while games are still
+  running. Changing family clears the game selection in the URL.
   The game list aligns game numbers, move counts and recorded results (no repeated
   board-size column). Wide layouts use a taller scrolling sidebar. Two slim
   black/white bars beside the board show recorded post-move win probability and

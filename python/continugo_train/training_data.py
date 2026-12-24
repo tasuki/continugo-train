@@ -519,7 +519,7 @@ def rating_progress(store):
 
 def manifest(root=ROOT):
     """Small live catalog; charts fetch CSVs directly from the same HTTP server."""
-    from .training_games import campaign_runs
+    from .training_games import campaign_runs, loop_running
 
     root = Path(root)
     lineages = []
@@ -528,13 +528,16 @@ def manifest(root=ROOT):
             continue
         registry = store / "champions.json"
         champions = json.loads(registry.read_text()) if registry.exists() else {}
+        campaigns = list(campaign_runs(root, store.name))
         lineages.append(
             {
                 "id": store.name,
                 "champion": champions.get("champion"),
                 "history": [r["model"] for r in champions.get("history", [])],
                 "progress": rating_progress(store),
-                "families": sorted({family for _, family in campaign_runs(root, store.name)}),
+                "families": sorted({family for _, family in campaigns}),
+                "active_game_families": sorted({family for run, family in campaigns
+                                                if loop_running(root / "runs" / run / "loop")}),
                 "files": [p.name for p in store.glob("*.csv")],
             }
         )

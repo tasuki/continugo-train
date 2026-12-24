@@ -13,6 +13,7 @@ function scoreStripe(mean, sigma) {
     textColor:grayAt(mean<0?96:4)<118?'#fff':'#171717',
   };
 }
+function gameIterationKey({family,run,iteration}) { return `${family}/${run}/${iteration}`; }
 // Recorded SGFs only: browsing never starts an inference worker.
 class TrainingGames {
   constructor(panel) {
@@ -38,9 +39,26 @@ class TrainingGames {
       this.move(this.ply+Number(button.dataset.step));
     };
   }
+  query(extra={}) {
+    const query=new URLSearchParams({lineage:this.lineage,family:this.iterationFamily||this.family,...extra});
+    if(this.iterationRun)query.set('run',this.iterationRun);
+    return query;
+  }
   async request(extra={}) {
-    const response=await fetch('/api/training-games?'+new URLSearchParams({lineage:this.lineage,family:this.family,...extra}),{cache:'no-store'});
+    const response=await fetch('/api/training-games?'+this.query(extra),{cache:'no-store'});
     const result=await response.json();if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);return result;
+  }
+  async iterationList() {
+    if(!this.acrossFamilies)return (await this.request()).iterations.sort((a,b)=>b.iteration-a.iteration);
+    const {families,ranks,recent}=this.acrossFamilies;
+    const groups=await Promise.all(families.map(async family=>{
+      const {iterations}=await this.request({family});
+      return iterations.map(row=>({...row,family}));
+    }));
+    const rank=row=>ranks.get(gameIterationKey(row));
+    const order=row=>row.in_progress?Infinity:rank(row)??Infinity;
+    return groups.flat().filter(row=>!recent||row.in_progress||rank(row)!=null)
+      .sort((a,b)=>order(b)-order(a)||b.run.localeCompare(a.run,undefined,{numeric:true})||b.iteration-a.iteration);
   }
   button(label,action,disabled=false,current=false) {
     const button=document.createElement('button');button.textContent=label;button.disabled=disabled;
@@ -48,22 +66,30 @@ class TrainingGames {
   }
   updateURL() {
     const url=new URL(location.href);
-    if(this.iteration!=null)url.searchParams.set('iteration',this.iteration);else url.searchParams.delete('iteration');
-    if(this.game&&this.iteration!=null)url.searchParams.set('game',this.game.split('/')[1]);else url.searchParams.delete('game');
+    for(const [key,value] of [['iteration',this.iteration],['game',this.game?.split('/')[1]],
+      ['game-family',!this.family&&this.iterationFamily],['run',this.iterationRun]]){
+      if(value)url.searchParams.set(key,value);else url.searchParams.delete(key);
+    }
     history.replaceState(null,'',url.pathname+url.search+url.hash);
   }
-  async refresh(lineage,family) {
+  clearIteration() {
+    this.serial++;this.viewer?.destroy();this.viewer=null;this.iteration=null;this.game=null;
+    this.iterationFamily=null;this.iterationRun=null;this.sgf=null;
+    this.panel.classList.remove('viewing-game');
+    this.controls.hidden=true;this.panel.querySelector('.games-info').hidden=true;this.message.textContent='Choose an iteration.';
+  }
+  async refresh(lineage,family,acrossFamilies=null) {
     let restoreGame=null;
-    if(this.lineage!==lineage||this.family!==family){
-      this.serial++;this.viewer?.destroy();this.viewer=null;this.iteration=null;this.game=null;
-      this.panel.classList.remove('viewing-game');
-      this.sgf=null;this.controls.hidden=true;this.panel.querySelector('.games-info').hidden=true;this.message.textContent='Choose an iteration.';
+    if(this.lineage!==lineage||this.family!==family||this.acrossFamilies?.recent!==acrossFamilies?.recent){
+      this.clearIteration();
       const params=new URLSearchParams(location.search);
       const positive=name=>/^[1-9]\d*$/.test(params.get(name)||'')&&Number.isSafeInteger(Number(params.get(name)))?Number(params.get(name)):null;
-      this.iteration=positive('iteration');
-      if(this.iteration!=null)restoreGame=positive('game');
+      const sourceFamily=family||params.get('game-family');
+      if(sourceFamily&&(this.iteration=positive('iteration'))!=null){
+        this.iterationFamily=sourceFamily;this.iterationRun=params.get('run');restoreGame=positive('game');
+      }
     }
-    this.lineage=lineage;this.family=family;
+    this.lineage=lineage;this.family=family;this.acrossFamilies=acrossFamilies;
     await this.showList();
     if(restoreGame!=null&&this.lineage===lineage&&this.family===family)await this.selectGame(restoreGame);
   }
@@ -71,17 +97,21 @@ class TrainingGames {
     if(!this.game)this.panel.classList.remove('viewing-game');
     const serial=++this.serial;
     try {
-      const result=await this.request(this.iteration==null?{}:{iteration:this.iteration});
+      const rows=this.iteration==null?await this.iterationList():(await this.request({iteration:this.iteration})).games;
       if(serial!==this.serial)return;
       this.list.replaceChildren();
       if(this.iteration==null){
-        for(const row of [...result.iterations].sort((a,b)=>b.iteration-a.iteration)){
+        for(const row of rows){
           const button=this.button('',()=>{
-            this.iteration=row.iteration;this.game=null;this.updateURL();this.showList();
+            this.iteration=row.iteration;this.iterationFamily=row.family||this.family;this.iterationRun=row.run;
+            this.updateURL();this.showList();
           });
           button.classList.add('games-iteration-row');
+          button.title=row.in_progress?`${row.run} · In progress`:row.run;
           const iteration=document.createElement('span');iteration.className='games-iteration-label';
-          iteration.textContent=`r${String(row.iteration).padStart(4,' ')}`;
+          const round=`r${String(row.iteration).padStart(4,' ')}`;
+          if(this.acrossFamilies)button.classList.add('games-cross-family');
+          iteration.textContent=this.acrossFamilies?`${row.family} ${round}`:round;
           const sizes=document.createElement('span');sizes.className='games-sizes';
           for(const size of row.board_sizes){
             const board=document.createElement('span');
@@ -93,20 +123,21 @@ class TrainingGames {
           const games=document.createElement('span');games.className='games-total-group';games.append(count,label);
           button.append(iteration,sizes,games);
         }
-        if(!result.iterations.length)this.list.textContent='No recorded self-play games available.';
+        if(!rows.length)this.list.textContent='No recorded self-play games available.';
       } else {
-        this.button('..',()=>{this.iteration=null;this.game=null;this.updateURL();this.showList();});
-        const moveCounts=result.games.map(row=>row.moves).filter(Number.isFinite);
+        const back=this.button('..',()=>{this.clearIteration();this.updateURL();this.showList();});
+        back.setAttribute('aria-label','Back to iterations');
+        const moveCounts=rows.map(row=>row.moves).filter(Number.isFinite);
         const minMoves=Math.min(...moveCounts),maxMoves=Math.max(...moveCounts);
-        const maxMargin=Math.max(0,...result.games.map(row=>{
+        const maxMargin=Math.max(0,...rows.map(row=>{
           const match=/^[BW]\+(\d+(?:\.\d+)?)$/.exec(row.result||'');
           return match?Number(match[1]):0;
         }));
-        for(const row of result.games){
+        for(const row of rows){
           let button;
           if(row.available){
             button=document.createElement('a');button.className='choice';
-            const source='/api/training-games?'+new URLSearchParams({lineage:this.lineage,family:this.family,iteration:this.iteration,game:row.game,format:'sgf'});
+            const source='/api/training-games?'+this.query({iteration:this.iteration,game:row.game,format:'sgf'});
             button.href='/?sgf='+encodeURIComponent(source)+'#move=0';
             button.target='_blank';button.rel='noopener';
             button.onclick=event=>{
@@ -169,7 +200,7 @@ class TrainingGames {
       this.panel.querySelector('.games-komi').textContent=`komi ${result.komi??'—'}`;
       this.moves=result.moves;this.ply=0;this.slider.max=this.moves;this.controls.hidden=false;
       if(!artifact){this.game=`${iteration}/${index}`;this.updateURL();}
-      this.message.textContent=(artifact?`${artifact.black} vs ${artifact.white} · ${artifact.result||'unfinished'}`:`r${iteration}g${index}`)+` · ${result.board_size}×${result.board_size}`;
+      this.message.textContent=(artifact?`${artifact.black} vs ${artifact.white} · ${artifact.result||'unfinished'}`:`${this.acrossFamilies?this.iterationFamily+' ':''}r${iteration}g${index}`)+` · ${result.board_size}×${result.board_size}`;
       this.move(0);
       if(artifact)this.panel.focus({preventScroll:true});
       for(const button of this.list.querySelectorAll('button,a'))button.removeAttribute('aria-current');

@@ -44,6 +44,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 .games-replay { min-width:0 }
 .games-list .games-iteration-row { display:grid; grid-template-columns:5ch 5ch auto; justify-content:space-between; gap:1ch; font-variant-numeric:tabular-nums }
 .games-iteration-label,.games-sizes { white-space:pre }
+.games-list .games-iteration-row.games-cross-family { grid-template-columns:minmax(0,1fr) 5ch auto }
+.games-cross-family .games-iteration-label { overflow:hidden; text-overflow:ellipsis }
 .games-sizes { text-align:center }
 .games-sizes > span { display:block }
 .games-total-group { display:grid; grid-template-columns:minmax(3ch,max-content) auto; column-gap:1ch; justify-self:end; white-space:nowrap }
@@ -160,8 +162,8 @@ table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums 
 <main>
 <div class="controls">
 <div class="control-group"><span class="control-label">Lineage</span><div id="lineages" class="choices" role="group" aria-label="Lineage"></div></div>
-<div class="control-group" id="family-control" hidden><span class="control-label">Family</span><div id="families" class="choices" role="group" aria-label="Family"></div></div>
-<button id="refresh">Refresh</button><p id="status" role="status">Loading…</p>
+<div class="control-group" id="family-control" hidden><span class="control-label">Iterations</span><div id="families" class="choices" role="group" aria-label="Iterations"></div></div>
+<p id="status" role="status">Loading…</p>
 </div>
 <nav id="tabs" class="tabs choices" aria-label="Training data"></nav>
 <section id="lineage-prompt" class="card" hidden><h2>Choose a lineage</h2><p id="lineage-prompt-text"></p></section>
@@ -199,7 +201,10 @@ const hoverCleanup=[];
 let hideHover=()=>{};
 const params = new URLSearchParams(location.search);
 let selected = params.get('lineage') || '', family = params.get('family') || '';
-const tab = ['ratings','iterations','metrics','policies','policy-value','games'].includes(params.get('tab')) ? params.get('tab') : 'ratings';
+const trainingTabs = [['ratings','Ratings'],['iterations','Iterations'],['metrics','Metrics'],['games','Games'],['policies','Empty-board policies'],['policy-value','Policy & value']];
+const tab = trainingTabs.some(([value])=>value===params.get('tab')) ? params.get('tab') : 'ratings';
+// Scope belongs to the lineage selection, not to an individual tab.
+const recent = !!selected && !family && params.get('scope')==='recent';
 let loading = false, gamesBrowser=null;
 const natural = (a,b) => a.localeCompare(b,undefined,{numeric:true});
 const number = v => v === '' || v == null ? null : Number(v);
@@ -207,22 +212,24 @@ const fmt = v => v == null ? '—' : Number(v).toLocaleString(undefined,{maximum
 const net = name => /^(.*)-r(\d+)$/.exec(name);
 function element(tag,text,parent) { const e=document.createElement(tag); if(text!=null)e.textContent=text; if(parent)parent.append(e); return e; }
 function link(text,url,parent) { const a=element('a',text,parent); a.href=url; return a; }
-function trainingURL(lineage, family, tab='ratings') {
+function trainingURL(lineage, family, tab='ratings', recent=false) {
   const query=new URLSearchParams();
   if(lineage)query.set('lineage',lineage);
   if(lineage&&family)query.set('family',family);
+  else if(lineage&&recent)query.set('scope','recent');
   if(tab!=='ratings')query.set('tab',tab);
   return '/training'+(query.size?'?'+query:'');
 }
-function breadcrumbItems(lineage, family, tab) {
+function breadcrumbItems(lineage, family, tab, recent=false) {
   const levels=[{label:'Training overview',lineage:''}];
   if(lineage)levels.push({label:`Lineage ${lineage}`,lineage});
   if(lineage&&family)levels.push({label:family,lineage,family});
+  else if(lineage&&recent)levels.push({label:'Recent 100',lineage});
   return levels.map((level,i)=>({label:level.label,href:i===levels.length-1?null:trainingURL(level.lineage,level.family,tab)}));
 }
 function updateBreadcrumbs() {
   const list=$('breadcrumbs');list.replaceChildren();
-  for(const item of breadcrumbItems(selected,family,tab)){
+  for(const item of breadcrumbItems(selected,family,tab,recent)){
     const crumb=element('span',null,list);crumb.className='crumb';
     if(item.href)link(item.label,item.href,crumb);
     else {crumb.textContent=item.label;crumb.setAttribute('aria-current','page');}
@@ -235,10 +242,23 @@ function choiceLinks(id, choices, current) {
     if(choice.value===current)a.setAttribute('aria-current','page');
   }
 }
-function updateNavigation(catalog, families) {
-  choiceLinks('lineages',[{label:'All lineages',value:'',href:trainingURL('','',tab)},...catalog.lineages.map(l=>({label:l.id,value:l.id,href:trainingURL(l.id,'',tab)}))],selected);
-  choiceLinks('families',[{label:'All families',value:'',href:trainingURL(selected,'',tab)},...families.map(f=>({label:f,value:f,href:trainingURL(selected,f,tab)}))],family);
-  choiceLinks('tabs',[['ratings','Ratings'],['iterations','Iterations'],['metrics','Metrics'],...(selected&&family?[['games','Games']]:[]),['policies','Empty-board policies'],['policy-value','Policy & value']].map(([value,label])=>({label,value,href:trainingURL(selected,family,value)})),tab);
+function updateNavigation(catalog, families, recent=false) {
+  choiceLinks('lineages',[{label:'All lineages',value:'',href:trainingURL('','',tab)},...catalog.lineages.map(l=>({label:l.id,value:l.id,href:trainingURL(l.id,'',tab,recent)}))],selected);
+  const recentChoice=selected?[{label:'Recent 100',value:null,href:trainingURL(selected,'',tab,true)}]:[];
+  choiceLinks('families',[{label:'All',value:'',href:trainingURL(selected,'',tab)},...recentChoice,...families.map(f=>({label:f,value:f,href:trainingURL(selected,f,tab)}))],recent?null:family);
+  choiceLinks('tabs',trainingTabs.filter(([value])=>selected||value!=='games').map(([value,label])=>({label,value,href:trainingURL(selected,family,value,recent)})),tab);
+}
+function networkFilter(networkIds) {
+  const ids=networkIds==null?null:new Set(networkIds);
+  return name=>!ids||ids.has(name.replace(/-r(\d+)$/,(_,round)=>'-r'+Number(round)));
+}
+function recentIterations(...groups) {
+  const round=r=>r.global_iteration==null||r.global_iteration===''?NaN:Number(r.global_iteration);
+  const rows=groups.flat();
+  const rounds=new Set([...new Set(rows.map(round).filter(Number.isInteger))].sort((a,b)=>b-a).slice(0,100));
+  const includes=r=>rounds.has(round(r));
+  const networkIds=[...new Set(rows.filter(includes).map(r=>`${r.family}-r${Number(r.iteration)}`))];
+  return {count:rounds.size,includes,networkIds,includesNetwork:networkFilter(networkIds)};
 }
 function parseCSV(text) {
   // Quoted fields, escaped quotes and embedded newlines; ignore an unfinished live tail.
@@ -515,16 +535,17 @@ function familyBoundaryGrid(options,series,rows,last,first=false) {
   }
   if(starts.size<2)return;
   options.xAxis.splitLine={show:false};
-  options.xAxis.axisLabel={show:false};
-  options.xAxis.axisTick={show:false};
-  // Mark-line labels provide exact boundary ticks, rather than rounded axis ticks.
+  // Keep the numeric ticks if the selected window starts partway through a family.
+  const clipped=Math.min(...starts.values())<options.xAxis.min;
+  if(!clipped){options.xAxis.axisLabel={show:false};options.xAxis.axisTick={show:false};}
+  // Otherwise mark-line labels provide exact boundary ticks.
   for(const s of series)delete s.markLine;
   if(series.length)series[0].markLine={...boundary(rows,'global_iteration'),
     data:[...starts].sort((a,b)=>a[1]-b[1]).flatMap(([name,x],index,groups)=>{
       const [family,start]=groups[Math.max(0,index-1)];
       const tick={name,xAxis:x};
       return [
-        {...tick,label:{show:last,position:'start',rotate:0,distance:8,formatter:String(x),color:'#a2b1c6',opacity:1}},
+        {...tick,label:{show:last&&!clipped,position:'start',rotate:0,distance:8,formatter:String(x),color:'#a2b1c6',opacity:1}},
         {...tick,lineStyle:{opacity:0},label:{show:first,position:'end',rotate:0,distance:8,formatter:`${family} ${x-start}`,color:'#a2b1c6',opacity:1}}
       ];
     })};
@@ -652,8 +673,8 @@ function fittedRange(values,nonnegative=false) {
   const min=Math.floor((low-padding)/step)*step,max=Math.ceil((high+padding)/step)*step;
   return {min:nonnegative?Math.max(0,min):min,max};
 }
-function ratingRange(tables,catalog,selected,family) {
-  if(!family)return {min:0,max:ratingMaximum(tables,catalog,selected,family)};
+function ratingRange(tables,catalog,selected,family,zoom=!!family) {
+  if(!zoom)return {min:0,max:ratingMaximum(tables,catalog,selected,family)};
   const positions=[];
   for(const [,rows] of tables)for(const r of ratingRows(rows,catalog,selected,family)){
     const lineage=selected||r.lineage,value=catalog.lineages.find(l=>l.id===lineage)?.progress?.[r.network]?.data_positions;
@@ -892,10 +913,10 @@ function renderNetworkOpponentTable(data,network,panel,selection=null,restore=fa
     }
   }
 }
-function championWinIndices(data,catalog,lineage,family) {
+function championWinIndices(data,catalog,lineage,family,includesNetwork=()=>true) {
   const history=new Set(catalog.lineages.find(l=>l.id===lineage)?.history||[]);
   const visible=data.names.map((name,i)=>({name,i})).filter(({name})=>
-    name!=='random'&&(!lineage||family||history.has(name))&&(!family||net(name)?.[1]===family));
+    name!=='random'&&includesNetwork(name)&&(!lineage||family||history.has(name))&&(!family||net(name)?.[1]===family));
   const random=data.names.indexOf('random');
   if(random>=0&&visible.some(({i})=>{
     const a=data.wins[random]?.[i],b=data.wins[i]?.[random];
@@ -914,7 +935,7 @@ function championWinColor(fraction) {
   const rgb=palette[index].map((a,i)=>Math.round(a+(palette[index+1][i]-a)*weight));
   return {background:`rgb(${rgb.join(',')})`,color:rgb.reduce((sum,c,i)=>sum+c*[0.2126,0.7152,0.0722][i],0)>140?'#111':'#fff'};
 }
-async function renderChampionWins(catalog) {
+async function renderChampionWins(catalog,includesNetwork) {
   const panel=$('champion-wins-panel');panel.hidden=tab!=='ratings';
   if(tab!=='ratings')return;
   panel.replaceChildren();
@@ -926,12 +947,12 @@ async function renderChampionWins(catalog) {
     const data=await response.json();
     for(const board of data.boards){
       const section=element('section',null,panel);
-      renderChampionWinTable(board,catalog,section);
+      renderChampionWinTable(board,catalog,section,includesNetwork);
     }
   } catch(error){element('p',`Could not load champion wins: ${error.message}`,panel);}
 }
-function renderChampionWinTable(data,catalog,panel) {
-    const visible=championWinIndices(data,catalog,selected,family);
+function renderChampionWinTable(data,catalog,panel,includesNetwork) {
+    const visible=championWinIndices(data,catalog,selected,family,includesNetwork);
     element('h2',`${data.size}×${data.size} · ${family?'Network':'Champion'} head-to-head wins`,panel);
     if(!visible.length){element('p','No matchups for this selection yet.',panel);return;}
     const legend=element('div',null,panel);legend.className='champion-win-legend';
@@ -1002,16 +1023,16 @@ function renderChampionWinTable(data,catalog,panel) {
       }
     }
 }
-function policyValueModels(models,records,lineage,family) {
+function policyValueModels(models,records,lineage,family,includesNetwork=()=>true) {
   return models.filter(name=>{
     const identity=name.split('/').pop();
-    if(family&&!identity.startsWith(family+'-r'))return false;
+    if(!includesNetwork(identity)||(family&&!identity.startsWith(family+'-r')))return false;
     if(!lineage)return true;
     return Object.values(records[name]||{}).some(r=>r.checkpoint?.startsWith(`artifacts/${lineage}/models/`));
   });
 }
 let policyValueFrame=null;
-async function renderPolicyValue() {
+async function renderPolicyValue(recentScope) {
   const response=await fetch('/artifacts/empty-board/policy-value.html',{cache:'no-store'});
   const panel=$('policy-value-panel');
   if(response.status===404){panel.textContent='No policy/value report yet.';return;}
@@ -1021,9 +1042,10 @@ async function renderPolicyValue() {
   // Filter before it creates its selector or renders any networks.
   const previous=policyValueFrame?.contentDocument?.getElementById('network')?.selectedOptions[0]?.textContent;
   const selection=JSON.stringify([selected,family]).replaceAll('<','\\u003c');
+  const networkIds=JSON.stringify(recentScope?.networkIds??null).replaceAll('<','\\u003c');
   const previousName=JSON.stringify(previous||'').replaceAll('<','\\u003c');
   const filter=`
-const filtered=(${policyValueModels.toString()})(models,records,...${selection});
+const filtered=(${policyValueModels.toString()})(models,records,...${selection},(${networkFilter.toString()})(${networkIds}));
 models.splice(0,models.length,...filtered);
 const networkSelect=document.getElementById('network');
 networkSelect.replaceChildren(...models.map((name,i)=>{const option=document.createElement('option');option.value=i;option.textContent=name;return option;}));
@@ -1048,9 +1070,16 @@ if(!models.length){document.getElementById('title').textContent='No policy/value
   frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;
   panel.replaceChildren(frame);policyValueFrame=frame;
 }
-function policyRows(data, lineage, family) {
+function emptyBoardURL(lineage,family,recent) {
+  const query=new URLSearchParams();
+  if(lineage)query.set('lineage',lineage);
+  if(family)query.set('family',family);
+  else if(lineage&&recent)query.set('scope','recent');
+  return '/api/empty-board'+(query.size?'?'+query:'');
+}
+function policyRows(data, lineage, family, includesNetwork=()=>true) {
   return Object.entries(data.lineages||{}).filter(([id])=>!lineage||id===lineage)
-    .map(([id,rows])=>[id,rows.filter(r=>!family||net(r.id)?.[1]===family)])
+    .map(([id,rows])=>[id,rows.filter(r=>includesNetwork(r.id)&&(!family||net(r.id)?.[1]===family))])
     .filter(([,rows])=>rows.length);
 }
 function policyLegendColors(width) {
@@ -1071,13 +1100,13 @@ function renderPolicyLegend(parent,high) {
   const ticks=element('div',null,legend);ticks.className='policy-legend-ticks';
   for(const fraction of [0,0.25,0.5,0.75,1])element('span',Number((high*fraction).toPrecision(3)).toString(),ticks);
 }
-function renderPolicies(data) {
+function renderPolicies(data,recentScope) {
   const panel=$('policies-panel');panel.replaceChildren();
   element('p',`Empty board · Black · komi 0 · shared log intensity: P(cell) 0 → ${data.global_max==null?'—':Number(data.global_max).toPrecision(5)}`,panel);
   if(data.global_max!=null)renderPolicyLegend(panel,Number(data.global_max));
-  const groups=policyRows(data,selected,family);
+  const groups=policyRows(data,selected,family,recentScope?.includesNetwork);
   for(const [lineage,rows] of groups){
-    element('h2',`${lineage} · all retained snapshots`,panel);
+    element('h2',`${lineage} · ${recentScope?'recent':'retained'} snapshots`,panel);
     const sheet=element('div',null,panel);sheet.className='policy-sheet';
     for(const row of rows){
       const figure=element('figure',null,sheet),image=element('img',null,figure);
@@ -1085,21 +1114,20 @@ function renderPolicies(data) {
       element('figcaption',`${row.id} · ${row.board_size}x${row.board_size} · P(pass) ${Number(row.pass).toPrecision(3)}`,figure);
     }
   }
-  if(!groups.length)element('p','No empty-board policy snapshots yet.',panel);
+  if(!groups.length)element('p','No empty-board policy snapshots for this selection yet.',panel);
 }
-function setURL(){
-  const url=new URL(trainingURL(selected,family,tab),location.href),previous=new URL(location.href);
-  if(tab==='games'&&previous.searchParams.get('lineage')===selected&&previous.searchParams.get('family')===family){
-    for(const key of ['iteration','game'])if(previous.searchParams.has(key))url.searchParams.set(key,previous.searchParams.get(key));
+function setURL(recent=false){
+  const url=new URL(trainingURL(selected,family,tab,recent),location.href),previous=new URL(location.href);
+  if(tab==='games'&&previous.searchParams.get('lineage')===selected&&previous.searchParams.get('family')===(family||null)&&previous.searchParams.get('scope')===url.searchParams.get('scope')){
+    for(const key of ['iteration','game','game-family','run'])if(previous.searchParams.has(key))url.searchParams.set(key,previous.searchParams.get(key));
   }
-  if(tab==='ratings'&&previous.searchParams.get('lineage')===(selected||null)&&previous.searchParams.get('family')===(family||null)){
+  if(tab==='ratings'&&previous.searchParams.get('lineage')===(selected||null)&&previous.searchParams.get('family')===(family||null)&&previous.searchParams.get('scope')===url.searchParams.get('scope')){
     for(const key of ['network','network-lineage','opponent','board'])for(const value of previous.searchParams.getAll(key))url.searchParams.append(key,value);
   }
   history.replaceState(null,'',url.pathname+url.search);
 }
 async function render() {
   if(loading)return;loading=true;
-  $('refresh').disabled=true;
   $('status').textContent='Reading CSVs…';
   try {
     if(!window.echarts)throw new Error('Chart library did not load');
@@ -1112,20 +1140,26 @@ async function render() {
     const files=current?.files||catalog.files;
     const sizes=ratingBoards(files);
     const iterationFiles=['volume','timing','draws','window-frontiers','behavior'];
-    const [tables,volume,timing,draws,frontiers,behavior,metrics] = await Promise.all([
+    const reads=name=>selected&&((recent&&['volume','timing','metrics'].includes(name))||
+      (tab==='games'&&name==='volume')||(tab==='metrics'&&name==='metrics')||(tab==='iterations'&&iterationFiles.includes(name)));
+    const [allTables,volume,timing,draws,allFrontiers,behavior,metrics] = await Promise.all([
       tab==='ratings'?Promise.all(sizes.map(async size=>[size,await csv(base+`networks${size}.csv`,files)])):Promise.resolve([]),
-      ...[...iterationFiles,'metrics'].map(name=>selected&&(tab==='metrics'?name==='metrics':tab==='iterations'&&iterationFiles.includes(name))?csv(base+name+'.csv',files):Promise.resolve([]))]);
+      ...[...iterationFiles,'metrics'].map(name=>reads(name)?csv(base+name+'.csv',files):Promise.resolve([]))]);
     let policies={lineages:{}};
     if(tab==='policies'){
-      const response=await fetch('/api/empty-board',{cache:'no-store'});
+      const response=await fetch(emptyBoardURL(selected,family,recent),{cache:'no-store'});
       if(!response.ok)throw new Error(`Empty-board policies: HTTP ${response.status}`);
       policies=await response.json();
     }
-    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat(current?.families||[]).concat((policies.lineages[selected]||[]).map(r=>net(r.id)?.[1]).filter(Boolean)).concat(tables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
+    const policyFamilies=policies.families??(policies.lineages[selected]||[]).map(r=>net(r.id)?.[1]).filter(Boolean);
+    const families=[...new Set([...volume,...metrics,...timing,...behavior,...Object.values(current?.progress||{})].map(r=>r.family).concat(current?.families||[],policyFamilies,allTables.flatMap(([,rows])=>rows.map(r=>net(r.network)?.[1]).filter(Boolean))))].sort(natural);
     if(!families.includes(family)||!selected)family='';
-    setURL();updateBreadcrumbs();updateNavigation(catalog,families);
-    const filtered=rows=>family?rows.filter(r=>r.family===family):rows;
-    const v=filtered(volume),m=filtered(metrics),t=filtered(timing),d=filtered(draws),b=filtered(behavior);
+    setURL(recent);updateBreadcrumbs();updateNavigation(catalog,families,recent);
+    // Use the same lineage-wide window even when a tab has sparse or missing rows.
+    const recentScope=recent?recentIterations(volume,timing,metrics):null;
+    const filtered=rows=>recentScope?rows.filter(recentScope.includes):family?rows.filter(r=>r.family===family):rows;
+    const v=filtered(volume),m=filtered(metrics),t=filtered(timing),d=filtered(draws),b=filtered(behavior),frontiers=filtered(allFrontiers);
+    const tables=recentScope?allTables.map(([size,rows])=>[size,rows.filter(r=>recentScope.includesNetwork(r.network))]):allTables;
     clearHover();seriesColors.clear();
     for(const c of charts)c.dispose();charts.length=0;
     for(const node of document.querySelectorAll('.loss-card,.rating-card'))node.remove();
@@ -1136,23 +1170,31 @@ async function render() {
     $('policy-value-panel').hidden=tab!=='policy-value';
     $('games-panel').hidden=tab!=='games';
     if(tab==='games'){
-      if(selected&&family){
+      if(selected){
         gamesBrowser??=new TrainingGames($('games-panel'));
-        await gamesBrowser.refresh(selected,family);
-      } else $('games-panel').textContent='Choose a lineage and a single family above to browse games.';
+        let acrossFamilies=null;
+        if(!family){
+          const rounds=[...v,...t,...m];
+          const recentFamilies=new Set([...rounds.map(r=>r.family),...(current?.active_game_families||[])]);
+          const gameFamilies=[...new Set([...(current?.families||[]),...volume.map(r=>r.family)])];
+          acrossFamilies={recent,families:recent?gameFamilies.filter(f=>recentFamilies.has(f)):gameFamilies,
+            ranks:new Map(rounds.map(r=>[gameIterationKey(r),Number(r.global_iteration)]))};
+        }
+        await gamesBrowser.refresh(selected,family,acrossFamilies);
+      } else $('games-panel').textContent='Choose a lineage above to browse games.';
     }
-    if(tab==='policy-value')await renderPolicyValue();
+    if(tab==='policy-value')await renderPolicyValue(recentScope);
     $('lineage-prompt').hidden=!!selected||tab==='ratings'||tab==='policies'||tab==='policy-value'||tab==='games';
-    if(tab==='policies')renderPolicies(policies);
-    await renderChampionWins(catalog);
+    if(tab==='policies')renderPolicies(policies,recentScope);
+    await renderChampionWins(catalog,recentScope?.includesNetwork);
     $('lineage-prompt-text').textContent=`Choose a lineage above to view its ${tab==='metrics'?'learning metrics':'self-play volume, timing and outcomes'}.`;
     if(tab==='ratings'){
       if(!selected)renderChampions(catalog,tables);
-      const visible=family?tables.filter(([,rows])=>ratingRows(rows,catalog,selected,family).some(r=>current?.progress?.[r.network]?.data_positions!=null)):tables;
-      const range=ratingRange(visible,catalog,selected,family);
+      const visible=family||recent?tables.filter(([,rows])=>ratingRows(rows,catalog,selected,family).some(r=>current?.progress?.[r.network]?.data_positions!=null)):tables;
+      const range=ratingRange(visible,catalog,selected,family,!!family||recent);
       for(const [size,rows] of visible)renderRatings(size,rows,catalog,current,families,range.max,false,range.min);
       if(visible.length)renderRatingGames(visible,catalog,current,families,range);
-      if(!visible.length){const card=element('section',family?'No rated checkpoints for this family.':'No rating summaries yet.',$('ratings-panel'));card.className='card wide rating-card';}
+      if(!visible.length){const card=element('section',family?'No rated checkpoints for this family.':recent?'No rated checkpoints in the recent iterations.':'No rating summaries yet.',$('ratings-panel'));card.className='card wide rating-card';}
     }
     if(selected&&tab==='iterations')renderIterations(v,t,d,frontiers,families,b);
     if(selected&&tab==='metrics')renderMetrics(m);
@@ -1161,18 +1203,22 @@ async function render() {
     $('downloads').replaceChildren();$('downloads').hidden=!sources.length;
     if(sources.length)element('span','CSV sources:',$('downloads'));
     for(const name of sources)link(name,base+name,$('downloads'));
-    $('status').textContent=`Read ${new Date().toLocaleTimeString()} · ${tab==='games'?'recorded self-play games':tab==='policy-value'?'policy/value snapshots':tab==='policies'?'empty-board policy snapshots':selected?'lineage-wide CSVs':'shared rating summaries'}`;
+    $('status').textContent=`Read ${new Date().toLocaleTimeString()} · ${tab==='games'?'recorded self-play games':tab==='policy-value'?'policy/value snapshots':tab==='policies'?'empty-board policy snapshots':selected?'lineage-wide CSVs':'shared rating summaries'}${recentScope?` · ${recentScope.count} recent lineage iterations`:''}`;
     // Later panels/downloads can introduce the page scrollbar after the first
     // chart was sized. Re-measure the completed layout before linking columns.
     for(const c of charts){c.resize();placeChartLabel(c);}
     opponentRequest++;$('network-opponents-panel').hidden=true;
     setupHover(tab==='ratings'?ratingColumns(tables,catalog,selected,family):tab==='iterations'?iterationColumns(v,t,d,frontiers,b):metricColumns(m));
     const selection=tab==='ratings'?ratingSelection():null;
-    if(selection)await renderNetworkOpponents(selection,true);
+    if(selection&&recentScope){
+      selection.networks=selection.networks.filter(({network})=>recentScope.includesNetwork(network));
+      selection.title=selection.networks.map(({network})=>network).join(' · ');
+      saveRatingSelection(selection.networks.length?selection:null);
+    }
+    if(selection?.networks.length)await renderNetworkOpponents(selection,true);
   } catch(error){$('status').textContent=`Could not load overview: ${error.message}`;console.error(error);}
-  finally{loading=false;$('refresh').disabled=false;}
+  finally{loading=false;}
 }
-$('refresh').onclick=render;
 window.addEventListener('resize',()=>{hideHover();charts.forEach(c=>{c.resize();placeChartLabel(c);});});
 window.addEventListener('scroll',()=>hideHover(),{passive:true});
 window.addEventListener('keydown',event=>{

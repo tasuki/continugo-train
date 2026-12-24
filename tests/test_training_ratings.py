@@ -150,7 +150,7 @@ assert.equal(score.spread.hidden,true);
     def test_game_deep_links(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0]
-        script += "\nfunction setURL(){" + self.page.split("function setURL(){", 1)[1].split("\nasync function render", 1)[0]
+        script += self.functions("setURL").split("\nasync function render", 1)[0] + "\n"
         script += (Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js").read_text()
         script += """
 let selected='20261122',family='cg15',tab='games';
@@ -175,6 +175,18 @@ await browser.refresh(selected,family);assert.equal(browser.iteration,null);
 location.searchParams.set('iteration','-1');location.searchParams.set('game','NaN');
 browser.family=null;await browser.refresh(selected,family);
 assert.equal(browser.iteration,null);
+family='';location=new URL('http://localhost/training?lineage=20261122&scope=recent&tab=games&game-family=cg16&run=run16&iteration=2&game=17');
+setURL(true);
+const acrossFamilies={recent:true,families:['cg15','cg16'],ranks:new Map()};
+await browser.refresh(selected,family,acrossFamilies);
+assert.equal(browser.iteration,2);assert.equal(browser.game,'2/17');
+assert.deepEqual(Object.fromEntries(browser.query({iteration:2,game:17})),
+  {lineage:'20261122',family:'cg16',run:'run16',iteration:'2',game:'17'});
+assert.equal(location.searchParams.get('family'),null);
+assert.equal(location.searchParams.get('game-family'),'cg16');
+browser.clearIteration();browser.updateURL();
+for(const key of ['game-family','run','iteration','game'])assert.equal(location.searchParams.has(key),false);
+assert.equal(location.searchParams.get('scope'),'recent');
 """
         self.run_js(script)
 
@@ -192,7 +204,9 @@ assert.equal(browser.iteration,null);
         ):
             self.assertNotIn(obsolete, header)
         self.assertIn('<h1 id="breadcrumbs">', header)
+        self.assertIn('<span class="control-label">Iterations</span>', self.page)
         script = "import assert from 'node:assert/strict';\n"
+        script += "const trainingTabs = " + self.page.split("const trainingTabs = ", 1)[1].split(";\n", 1)[0] + ";\n"
         script += self.functions("trainingURL", "breadcrumbItems", "updateNavigation")
         script += """
 assert.equal(trainingURL('','','ratings'),'/training');
@@ -217,8 +231,10 @@ assert.deepEqual(choices.lineages.items.map(c=>c.href),[
   '/training?lineage=20261122&tab=metrics'
 ]);
 assert.equal(choices.families.current,'cg14');
+assert.deepEqual(choices.families.items.map(c=>c.label),['All','Recent 100','cg11','cg14']);
 assert.deepEqual(choices.families.items.map(c=>c.href),[
   '/training?lineage=20261122&tab=metrics',
+  '/training?lineage=20261122&scope=recent&tab=metrics',
   '/training?lineage=20261122&family=cg11&tab=metrics',
   '/training?lineage=20261122&family=cg14&tab=metrics'
 ]);
@@ -232,6 +248,73 @@ assert.deepEqual(choices.tabs.items.map(c=>c.href),[
   '/training?lineage=20261122&family=cg14&tab=policies',
   '/training?lineage=20261122&family=cg14&tab=policy-value'
 ]);
+family='';
+updateNavigation({lineages:[{id:selected}]},['cg11','cg14'],true);
+assert.equal(choices.families.items.find(c=>c.value===choices.families.current).label,'Recent 100');
+assert.deepEqual(choices.tabs.items.map(c=>c.href),[
+  '/training?lineage=20261122&scope=recent',
+  '/training?lineage=20261122&scope=recent&tab=iterations',
+  '/training?lineage=20261122&scope=recent&tab=metrics',
+  '/training?lineage=20261122&scope=recent&tab=games',
+  '/training?lineage=20261122&scope=recent&tab=policies',
+  '/training?lineage=20261122&scope=recent&tab=policy-value'
+]);
+assert.deepEqual(breadcrumbItems(selected,'','metrics',true).slice(1),[
+  {label:'Lineage 20261122',href:'/training?lineage=20261122&tab=metrics'},
+  {label:'Recent 100',href:null}
+]);
+tab='games';updateNavigation({lineages:[{id:selected}]},['cg11','cg14']);
+assert.equal(choices.tabs.items.find(c=>c.value==='games').href,'/training?lineage=20261122&tab=games');
+assert.equal(choices.families.items[1].href,'/training?lineage=20261122&scope=recent&tab=games');
+trainingTabs.push(['future','Future']);
+tab='future';updateNavigation({lineages:[{id:selected}]},['cg11','cg14'],true);
+assert.equal(choices.tabs.items.at(-1).href,'/training?lineage=20261122&scope=recent&tab=future');
+assert.equal(choices.families.items[1].href,choices.tabs.items.at(-1).href);
+assert.ok(choices.tabs.items.every(c=>new URL(c.href,'http://localhost').searchParams.get('scope')==='recent'));
+"""
+        self.run_js(script)
+
+    def test_recent_window_uses_distinct_lineage_iterations_across_families(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("networkFilter", "recentIterations")
+        script += """
+const row=i=>({global_iteration:String(i),family:i<=80?'cg1':'cg2',iteration:String(i<=80?i:i-80)});
+const volume=Array.from({length:110},(_,i)=>row(110-i));
+const metrics=[row(109),row(109),row(30)];
+const timing=[row(111),row(112)];
+const scope=recentIterations(volume,metrics,timing);
+assert.equal(scope.count,100);
+assert.equal(volume.filter(scope.includes).length,98);
+assert.deepEqual([row(12),row(13),row(79),row(81),row(112)].map(scope.includes),[false,true,true,true,true]);
+assert.deepEqual(['random','cg1-r0012','cg1-r0013','cg2-r0001','cg2-r0032'].map(scope.includesNetwork),[false,false,true,true,true]);
+assert.equal(recentIterations(rowsUntil(3),[row(3)]).count,3);
+assert.equal(recentIterations([]).count,0);
+function rowsUntil(n){return Array.from({length:n},(_,i)=>row(i+1));}
+"""
+        self.run_js(script)
+
+    def test_lineage_game_list_filters_and_sorts_by_run_and_iteration(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += (Path(__file__).resolve().parents[1] / "python/continugo_train/training-games.js").read_text()
+        script += """
+const browser=Object.create(TrainingGames.prototype);
+const data={cg1:[{run:'run1',iteration:1},{run:'run1',iteration:8},{run:'run2',iteration:8}],
+  cg16:[{run:'run3',iteration:11}],cg17:[{run:'run4',iteration:1,in_progress:true}]};
+browser.request=async({family})=>({iterations:data[family].map(row=>({...row,board_sizes:[9],games:10}))});
+browser.acrossFamilies={recent:true,families:['cg1','cg16','cg17'],ranks:new Map([
+  ['cg1/run2/8',16],['cg16/run3/11',17],['cg16/run3/12',18]
+])};
+const rows=await browser.iterationList();
+assert.deepEqual(rows.map(gameIterationKey),['cg17/run4/1','cg16/run3/11','cg1/run2/8']);
+const labels=[];
+const document={createElement:()=>({append(){}})};
+browser.panel={classList:{remove(){}}};browser.serial=0;
+browser.list={replaceChildren(){}};
+browser.button=()=>({classList:{add(){}},append(label){labels.push(label.textContent);}});
+await browser.showList();
+assert.deepEqual(labels,['cg17 r   1','cg16 r  11','cg1 r   8']);
+browser.acrossFamilies.recent=false;
+assert.equal((await browser.iterationList()).length,5);
 """
         self.run_js(script)
 
@@ -376,7 +459,7 @@ assert.equal(calls,1);
     def test_rating_selection_url(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions("ratingSelection", "saveRatingSelection").split("\nasync function renderNetworkOpponents", 1)[0]
-        script += "\nfunction setURL(){" + self.page.split("function setURL(){", 1)[1].split("\nasync function render", 1)[0]
+        script += self.functions("setURL").split("\nasync function render", 1)[0]
         script += """
 let location=new URL('http://localhost/training?lineage=A&family=cg1');
 const history={replaceState(_a,_b,url){location=new URL(url,location);}};
@@ -396,6 +479,10 @@ saveRatingSelection(selection);family='cg2';setURL();
 assert.equal(ratingSelection(),null); // A different family clears it.
 saveRatingSelection(selection);saveRatingSelection(null);
 assert.equal(ratingSelection(),null);
+family='';setURL(true);saveRatingSelection(selection);setURL(true);
+assert.equal(location.searchParams.get('scope'),'recent');
+assert.deepEqual(ratingSelection().networks,selection.networks);
+setURL();assert.equal(ratingSelection(),null); // Leaving Recent 100 clears the selection.
 """
         self.run_js(self.functions("trainingURL").split("\nfunction breadcrumbItems", 1)[0] + "\n" + script)
 
@@ -440,7 +527,7 @@ assert.ok(nodes.slice(before).some(n=>n.tag==='a'&&n.href==='/?sgf=%2Fartifacts%
 
     def test_policy_value_filtering(self):
         script = "import assert from 'node:assert/strict';\n"
-        script += self.functions("policyValueModels")
+        script += self.functions("networkFilter", "policyValueModels")
         script += """
 const models=['cg1-r0001','cg10-r0001','B/cg1-r0001','pending'];
 const records={
@@ -454,6 +541,18 @@ assert.deepEqual(policyValueModels(models,records,'A','cg1'),['cg1-r0001']);
 assert.deepEqual(policyValueModels(models,records,'B','cg1'),['B/cg1-r0001']);
 assert.deepEqual(policyValueModels(models,records,'','cg1'),['cg1-r0001','B/cg1-r0001']);
 assert.deepEqual(policyValueModels(models,records,'missing',''),[]);
+const selected='A',family='';
+const fetch=async()=>({ok:true,text:async()=> 'const selector=0;'});
+const panel={replaceChildren(frame){this.frame=frame;}},$=()=>panel;
+const document={createElement:()=>({style:{},setAttribute(){}}),getElementById:()=>({replaceChildren(){}})};
+class DOMParser {
+  parseFromString(source){return {querySelector(){},createElement(){return {};},head:{append(){}},documentElement:{outerHTML:source}};}
+}
+await renderPolicyValue({networkIds:['cg1-r1']});
+const shown=models.slice();
+new Function('models','records','document',panel.frame.srcdoc.slice('<!doctype html>'.length))(shown,records,document);
+assert.deepEqual(shown,['cg1-r0001']);
+assert.deepEqual(policyValueModels(models,records,'A','',networkFilter([])),[]);
 """
         self.run_js(script)
 
@@ -473,13 +572,19 @@ assert.deepEqual(colors[256],[Math.floor(30+220*scaled),Math.floor(25+180*scaled
     def test_policy_filtering(self):
         script = "import assert from 'node:assert/strict';\n"
         script += r"const net = name => /^(.*)-r(\d+)$/.exec(name);" + "\n"
-        script += self.functions("policyRows")
+        script += self.functions("networkFilter", "emptyBoardURL", "policyRows")
         script += """
-const data={lineages:{A:[{id:'cg1-r0001'},{id:'cg2-r0001'}],B:[{id:'cg3-r0001'}]}};
+assert.equal(emptyBoardURL('','',false),'/api/empty-board');
+assert.equal(emptyBoardURL('A','',false),'/api/empty-board?lineage=A');
+assert.equal(emptyBoardURL('A','cg2',false),'/api/empty-board?lineage=A&family=cg2');
+assert.equal(emptyBoardURL('A','',true),'/api/empty-board?lineage=A&scope=recent');
+const data={lineages:{A:[{id:'cg1-r0001'},{id:'cg2-r0001'},{id:'cg2-r0005'},{id:'cg2-r0005'}],B:[{id:'cg2-r0005'}]}};
 assert.equal(policyRows(data,'','').length,2);
-assert.deepEqual(policyRows(data,'A','cg2'),[['A',[{id:'cg2-r0001'}]]]);
+assert.equal(policyRows(data,'A','cg2')[0][1].length,3);
 assert.deepEqual(policyRows(data,'A','cg3'),[]);
 assert.deepEqual(policyRows({},'',''),[]);
+assert.deepEqual(policyRows(data,'A','',networkFilter(['cg2-r5'])),[['A',[{id:'cg2-r0005'},{id:'cg2-r0005'}]]]);
+assert.deepEqual(policyRows(data,'A','',networkFilter([])),[]);
 """
         self.run_js(script)
 
@@ -666,6 +771,10 @@ familyBoundaryGrid(options,series,rows.slice(0,2),true);
 assert.equal(options.xAxis.axisLabel.show,true);
 assert.equal(options.xAxis.splitLine,undefined);
 assert.equal(series[0].markLine,undefined);
+const clipped={xAxis:{min:20,axisLabel:{show:true}}};
+familyBoundaryGrid(clipped,series,rows.slice(1),true,true);
+assert.equal(clipped.xAxis.axisLabel.show,true);
+assert.equal(series[0].markLine.data.find(d=>d.xAxis===60&&d.label.position==='end').label.formatter,'cg11 60');
 """
         self.run_js(script)
 
