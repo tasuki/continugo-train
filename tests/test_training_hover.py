@@ -64,9 +64,9 @@ assert.notEqual(hoverNumber(0.000000001),'0');
 """
         self.run_js(script)
 
-    def test_iteration_tooltip_only_shows_identity_and_volume(self):
+    def test_iteration_tooltip_only_shows_details_for_the_hovered_chart(self):
         script = "import assert from 'node:assert/strict';\n"
-        script += self.functions("hoverNumber", "iterationColumns")
+        script += self.functions("hoverNumber", "iterationColumns", "iterationHover", "timingPhases")
         script += """
 const identity={family:'cg1',run:'run-cg1',iteration:'1',global_iteration:'1'};
 const empty=Object.fromEntries(['selfplay','window','training','arena','reporting','export','saving','other'].map(p=>[p,0]));
@@ -79,22 +79,37 @@ const columns=iterationColumns(volume,timing,draws,frontiers);
 assert.deepEqual(columns.map(c=>c.x),[1,2]);
 assert.equal(columns[0].title,'cg1 r1');
 assert.ok(columns[0].subtitle.includes('run-cg1'));
-assert.deepEqual(columns[0].sections,[{title:'Self-play volume',rows:[['Games','10 · eligible 8'],['Positions','100 · eligible 80']]}]);
+const sections=(id,index=0)=>iterationHover(columns[index],id).sections;
+const frontier={title:'Oldest training source',rows:[['9×9','Window cg2 r5']]};
+assert.deepEqual(sections('games'),[{title:'Games',rows:[['Generated','10'],['Eligible','8']]},frontier]);
+assert.deepEqual(sections('positions'),[{title:'Positions',rows:[['Generated','100'],['Eligible','80']]},frontier]);
+assert.deepEqual(sections('timing').map(s=>s.title),['Timing · measured']);
+assert.deepEqual(sections('timing')[0].rows.slice(0,3),[
+ ['Self-play + caches','0.5 min'],['Window preparation','0.0 min'],['Training','0.3 min']
+]);
+assert.deepEqual(sections('speed'),[{title:'Speed · measured',rows:[['Moves/s',hoverNumber(100/30)]]}]);
+assert.deepEqual(sections('draws'),[{title:'Outcomes',rows:[['Natural draws','1 / 10 (10%)'],['Truncated / unknown','2 / 10 (20%)']]}]);
 assert.equal(columns[1].title,'cg1 r2');
-assert.deepEqual(columns[1].sections,[]);
+assert.deepEqual(sections('games',1),[]);
+assert.deepEqual(sections('speed',1),[]);
+assert.equal(sections('timing',1)[0].title,'Timing · measured · partial');
 """
         self.run_js(script)
 
-    def test_behavior_only_iterations_keep_identity_without_audit_details(self):
+    def test_behavior_hover_separates_diagnostics_and_omits_partial_values(self):
         script = "import assert from 'node:assert/strict';\n"
-        script += self.functions("hoverNumber", "iterationColumns")
+        script += self.functions("hoverNumber", "iterationColumns", "iterationHover")
         script += """
-const row={family:'cg13',run:'run-cg13',iteration:'1',global_iteration:'121',board_sizes:'9,13',expected_games:'10',recorded_games:'10',available_games:'10',audited_games:'10',coverage_complete:'1',annotated_moves:'90',all_moves:'100',all_eye_fills:'10',all_passes:'20',losing_moves:'30',losing_eye_fills:'3',winning_moves:'0',winning_eye_fills:'0',mean_moves:'10',median_moves:'9'};
+const row={family:'cg13',run:'run-cg13',iteration:'1',global_iteration:'121',board_sizes:'9,13',expected_games:'10',recorded_games:'10',available_games:'10',audited_games:'10',coverage_complete:'1',annotated_moves:'90',all_moves:'100',all_eye_fills:'10',all_passes:'20',losing_moves:'30',losing_eye_fills:'3',losing_eye_rate:'0.1',winning_moves:'0',winning_eye_fills:'0',mean_moves:'10',median_moves:'9'};
 const columns=iterationColumns([],[],[],[],[row,{...row,global_iteration:'122',coverage_complete:'0',audited_games:'2'}]);
 assert.deepEqual(columns.map(c=>c.x),[121,122]);
-assert.equal(columns[0].title,'cg13 r1');
+assert.equal(columns[0].title,'cg13 r1 · 9×9 · 13×13');
+assert.equal(columns[1].title,'cg13 r1 · 9×9 · 13×13'); // Board sizes come from recorded games, not audit results.
 assert.ok(columns[0].subtitle.includes('run-cg13'));
-assert.ok(columns.every(c=>c.sections.length===0));
+assert.deepEqual(iterationHover(columns[0],'lengths').sections,[{title:'Game length',rows:[['Mean moves','10'],['Median moves','9']]}]);
+assert.deepEqual(iterationHover(columns[0],'eyes').sections,[{title:'Eye fills',rows:[['≤5% estimate','3 / 30 (10%)'],['≥95% estimate','—']]}]);
+assert.deepEqual(iterationHover(columns[1],'eyes').sections,[]);
+assert.deepEqual(iterationHover(columns[1],'lengths').sections,[]);
 """
         self.run_js(script)
 
@@ -102,10 +117,12 @@ assert.ok(columns.every(c=>c.sections.length===0));
         self.assertLess(self.page.index('id="eyes"'), self.page.index('id="benson"'))
         self.assertLess(self.page.index('id="benson"'), self.page.index('id="draws"'))
         script = "import assert from 'node:assert/strict';\n"
-        script += self.functions("hoverNumber", "iterationColumns", "renderIterations")
+        script += self.functions("hoverNumber", "iterationColumns", "iterationHover", "renderIterations")
         script += """
 const row={family:'cg15',run:'run-cg15',iteration:'15',global_iteration:'255',board_sizes:'13',coverage_complete:'1',audited_games:'104',expected_games:'104',recorded_games:'104',available_games:'104',benson_games:'104',benson_stones:'63',mean_benson_stones:String(63/104)};
-assert.deepEqual(iterationColumns([],[],[],[],[row])[0].sections,[]);
+const column=iterationColumns([],[],[],[],[row])[0];
+assert.deepEqual(iterationHover(column,'benson').sections,[{title:'Opposing stones in Benson-alive',rows:[['Mean per finished game',hoverNumber(63/104)],['Stones / finished games','63 / 104']]}]);
+assert.deepEqual(iterationHover(column,'timing').sections,[]);
 const iterationRange=()=>({}),groupLines=()=>[],star='',frontierPoints=()=>[],timingSeries=()=>[];
 const number=x=>x==null||x===''?null:Number(x);
 const line=(name,data,extra={})=>({name,data,...extra});
@@ -135,6 +152,34 @@ assert.equal(columns[0].sections[0].rows.length,5);
 assert.ok(columns[0].sections[1].rows.some(([label,value])=>label==='Score NLL'&&value==='-1.6'));
 assert.ok(columns[0].sections[1].rows.some(([label,value])=>label==='Within 1σ'&&value==='75%'));
 assert.notEqual(columns[0].sections[0].rows.at(-1)[1],'0');
+"""
+        self.run_js(script)
+
+    def test_switching_charts_at_the_same_iteration_refreshes_the_tooltip(self):
+        script = "import assert from 'node:assert/strict';\n"
+        script += self.functions("nearestColumn", "columnBand", "clearHover", "setupHover")
+        script += """
+const box={style:{},offsetWidth:40,offsetHeight:40},$=()=>box;
+const window={innerWidth:1000,innerHeight:1000},hoverCleanup=[],updates=[],bands=[];
+let hideHover=()=>{};
+const element=(_,__,parent)=>{
+  const node={style:{},dataset:{},setAttribute(){},remove(){}};
+  if(parent.id)bands.push(node);
+  return node;
+};
+const fillHoverTooltip=value=>updates.push(value);
+const grid={x:0,y:0,width:100,height:100};
+const charts=['games','timing'].map(id=>{
+  const dom={id,events:{},getBoundingClientRect:()=>({left:0,top:0}),
+    addEventListener(name,fn){this.events[name]=fn;}};
+  return {getDom:()=>dom,getModel:()=>({getComponent:()=>({coordinateSystem:{getRect:()=>grid}})}),
+    convertFromPixel:(_,x)=>x,convertToPixel:(_,x)=>x};
+});
+setupHover([{x:10}],(column,id)=>[column.x,id]);
+const move=chart=>chart.getDom().events.pointermove({clientX:10,clientY:20});
+move(charts[0]);move(charts[0]);move(charts[1]);
+assert.deepEqual(updates,[[10,'games'],[10,'timing']]);
+assert.ok(bands.every(band=>!band.hidden&&band.dataset.column==='10'));
 """
         self.run_js(script)
 

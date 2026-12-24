@@ -979,6 +979,7 @@ legendUpper=20;placeChartLabel(instance);assert.equal(top,true);
             "familyIterationAxis",
             "familyBoundaryGrid",
             "frontierPoints",
+            "timingPhases",
             "timingSeries",
             "renderIterations",
         )
@@ -1005,7 +1006,7 @@ assert.equal(captures[0].options.xAxis[0].max,captures[1].options.xAxis.max);
     def test_iteration_axes_frontiers_and_real_timing_stacks(self):
         script = "import assert from 'node:assert/strict';\n"
         script += self.functions(
-            "iterationRange", "iterationOptions", "frontierPoints", "timingSeries"
+            "iterationRange", "iterationOptions", "frontierPoints", "timingPhases", "timingSeries",
         )
         script += """
 const fmt=v=>String(v),tooltip=()=>'';

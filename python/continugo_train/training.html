@@ -368,14 +368,53 @@ function iterationColumns(volume,timing,draws,frontiers,behavior=[]) {
   const columns=new Map(),n=hoverNumber;
   for(const [key,rows] of [['volume',volume],['timing',timing],['draws',draws],['behavior',behavior]])for(const row of rows){
     const x=Number(row.global_iteration);
-    if(!columns.has(x))columns.set(x,{x,identity:row,sections:[]});
+    if(!columns.has(x))columns.set(x,{x,identity:row});
     columns.get(x)[key]=row;
   }
   for(const c of columns.values()){
-    const r=c.identity;c.title=`${r.family} r${r.iteration}`;c.subtitle=`Lineage iteration ${n(c.x)} · ${r.run}`;
-    if(c.volume){const v=c.volume;c.sections.push({title:'Self-play volume',rows:[['Games',`${n(v.games)} · eligible ${n(v.eligible_games)}`],['Positions',`${n(v.positions)} · eligible ${n(v.eligible_positions)}`]]});}
+    const r=c.identity,sizes=(c.behavior?.board_sizes??'').split(',').map(s=>s.trim()).filter(Boolean);
+    c.title=[`${r.family} r${r.iteration}`,...sizes.map(s=>`${s}×${s}`)].join(' · ');
+    c.subtitle=`Lineage iteration ${n(c.x)} · ${r.run}`;
+  }
+  for(const f of frontiers){
+    const c=columns.get(Number(f.global_iteration));
+    if(c?.volume)(c.frontiers??=[]).push(f);
   }
   return [...columns.values()].sort((a,b)=>a.x-b.x);
+}
+function iterationHover(column,id) {
+  const {volume:v,timing:t,draws:d,behavior:b,frontiers}=column,n=hoverNumber,sections=[];
+  const add=(title,rows)=>sections.push({title,rows});
+  const scaled=(value,factor,unit)=>n(value)==='—'?'—':`${n(Number(value)*factor)}${unit}`;
+  const ratio=(count,total,percent)=>Number(total)>0&&n(count)!=='—'?`${n(count)} / ${n(total)}${percent&&percent!=='—'?` (${percent})`:''}`:'—';
+  if(v&&(id==='games'||id==='positions')){
+    const title=id==='games'?'Games':'Positions';
+    add(title,[['Generated',n(v[id])],['Eligible',n(v['eligible_'+id])]]);
+    if(frontiers?.length)add('Oldest training source',frontiers.map(f=>[`${f.board_size}×${f.board_size}`,`Window ${f.target_family} r${f.target_iteration}`]));
+  }
+  if(t&&(id==='timing'||id==='speed')){
+    const status=`${t.estimated==='1'?'estimated':'measured'}${t.complete==='1'?'':' · partial'}`;
+    if(id==='timing'){
+      // Fixed precision and a common suffix align decimal separators in the right-aligned, tabular value column.
+      const minutes=value=>n(value)==='—'?'—':`${(Number(value)/60).toLocaleString(undefined,{minimumFractionDigits:1,maximumFractionDigits:1})} min`;
+      add(`Timing · ${status}`,timingPhases().map(([key,label])=>[label,minutes(t[key])]));
+    }else if(n(t.moves_per_second)!=='—')add(`Speed · ${status}`,[['Moves/s',n(t.moves_per_second)]]);
+  }
+  if(b&&b.coverage_complete==='1'){
+    if(id==='lengths')add('Game length',[['Mean moves',n(b.mean_moves)],['Median moves',n(b.median_moves)]]);
+    if(id==='eyes')add('Eye fills',[
+      ['≤5% estimate',ratio(b.losing_eye_fills,b.losing_moves,scaled(b.losing_eye_rate,100,'%'))],
+      ['≥95% estimate',ratio(b.winning_eye_fills,b.winning_moves,scaled(b.winning_eye_rate,100,'%'))]
+    ]);
+    if(id==='benson')add('Opposing stones in Benson-alive',[
+      ['Mean per finished game',n(b.mean_benson_stones)],['Stones / finished games',ratio(b.benson_stones,b.benson_games)]
+    ]);
+  }
+  if(id==='draws'&&Number(d?.games)>0){
+    const outcome=count=>ratio(count,d.games,scaled(Number(count)/Number(d.games),100,'%'));
+    add('Outcomes',[['Natural draws',outcome(d.draws)],['Truncated / unknown',outcome(d.truncated)]]);
+  }
+  return {...column,sections};
 }
 function metricColumns(metrics) {
   const columns=new Map(),labels={loss:'Total loss',policy_ce:'Policy cross-entropy',value_mse:'Value MSE',score_mse:'Score MSE',score_nll:'Score NLL',score_one_sigma_coverage:'Within 1σ',ownership_mse:'Ownership MSE'};
@@ -416,24 +455,28 @@ function clearHover() {
   hideHover();hideHover=()=>{};
   while(hoverCleanup.length)hoverCleanup.pop()();
 }
-function setupHover(columns) {
+function setupHover(columns,tooltipFor=column=>column) {
   clearHover();
   if(!columns.length||!charts.length)return;
-  const box=$('hover-tooltip');let active=-1;
+  const box=$('hover-tooltip');let active=-1,activeSource=null;
   const overlays=charts.map(instance=>{
     const dom=instance.getDom(),band=element('div',null,dom);band.className='hover-column';band.hidden=true;band.setAttribute('aria-hidden','true');
     const line=element('span',null,band);line.className='hover-column-line';
     hoverCleanup.push(()=>band.remove());return {instance,dom,band,line};
   });
-  hideHover=()=>{active=-1;box.hidden=true;for(const {band} of overlays)band.hidden=true;};
+  hideHover=()=>{active=-1;activeSource=null;box.hidden=true;for(const {band} of overlays)band.hidden=true;};
   const show=(event,source)=>{
     const bounds=source.dom.getBoundingClientRect(),grid=source.instance.getModel().getComponent('grid').coordinateSystem.getRect();
     const point=[event.clientX-bounds.left,event.clientY-bounds.top];
     if(point[0]<grid.x||point[0]>grid.x+grid.width||point[1]<grid.y||point[1]>grid.y+grid.height){hideHover();return;}
     const index=nearestColumn(columns,source.instance.convertFromPixel({xAxisIndex:0},point[0]));
     if(index<0){hideHover();return;}
+    const column=columns[index];
+    if(index!==active||source!==activeSource){
+      fillHoverTooltip(tooltipFor(column,source.dom.id));activeSource=source;
+    }
     if(index!==active){
-      active=index;const column=columns[index];fillHoverTooltip(column);
+      active=index;
       for(const {instance,band,line} of overlays){
         const rect=instance.getModel().getComponent('grid').coordinateSystem.getRect(),pixel=x=>instance.convertToPixel({xAxisIndex:0},x);
         const center=pixel(column.x);
@@ -633,11 +676,13 @@ function frontierPoints(rows,frontiers,key) {
   }
   return [...grouped.values()].map(({row:r,sizes,target})=>[Number(r.global_iteration),Number(r[key]),`SZ ${sizes.sort((a,b)=>Number(a)-Number(b)).join(', ')} · ${r.family} r${r.iteration} · training window: ${target}`]);
 }
+function timingPhases() {
+  return Object.entries({selfplay:'Self-play + caches',window:'Window preparation',training:'Training',arena:'Arena',reporting:'Evaluation/reporting',export:'Export',saving:'Model saving',other:'Other overhead'});
+}
 function timingSeries(rows) {
-  const phases={selfplay:'Self-play + caches',window:'Window preparation',training:'Training',arena:'Arena',reporting:'Evaluation/reporting',export:'Export',saving:'Model saving',other:'Other overhead'};
   // ECharts stacks the first numeric dimension: minutes must precede iteration
   // so bars stack vertically while sharing the other panels' numeric x axis.
-  return Object.entries(phases).map(([key,name])=>({name,type:'bar',stack:'time',barMaxWidth:16,dimensions:['minutes','iteration'],encode:{x:'iteration',y:'minutes'},data:rows.map(r=>({value:[Number(r[key])/60,Number(r.global_iteration)],itemStyle:{opacity:r.complete==='1'?1:.4,decal:r.estimated==='1'?{symbol:'rect',dashArrayX:[1,0],dashArrayY:[2,4],rotation:-Math.PI/4,color:'#0008'}:undefined}}))}));
+  return timingPhases().map(([key,name])=>({name,type:'bar',stack:'time',barMaxWidth:16,dimensions:['minutes','iteration'],encode:{x:'iteration',y:'minutes'},data:rows.map(r=>({value:[Number(r[key])/60,Number(r.global_iteration)],itemStyle:{opacity:r.complete==='1'?1:.4,decal:r.estimated==='1'?{symbol:'rect',dashArrayX:[1,0],dashArrayY:[2,4],rotation:-Math.PI/4,color:'#0008'}:undefined}}))}));
 }
 function renderIterations(v,t,d,frontiers,families,behavior=[]) {
   const range=iterationRange([v,t,d,behavior]),plots=[];
@@ -651,10 +696,7 @@ function renderIterations(v,t,d,frontiers,families,behavior=[]) {
     line('Mean game length',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'mean_moves'),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#e5edf8'}}),
     line('Median game length',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'median_moves'),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#a2b1c6'},lineStyle:{type:'dashed',width:1}})
   ]});
-  plots.push({id:'timing',series:timingSeries(t),extra:{tooltip:{trigger:'axis',renderMode:'richText',formatter:p=>{
-    if(!p.length)return '';const r=t[p[0].dataIndex];
-    return `${r.family} r${r.iteration} · ${r.estimated==='1'?'estimated':'measured'}${r.complete==='1'?'':' · partial'}\n`+p.map(s=>`${s.seriesName}: ${fmt(s.value[0])} min`).join('\n');
-  }}}});
+  plots.push({id:'timing',series:timingSeries(t)});
   plots.push({id:'speed',series:[line('Measured',t.map(r=>[Number(r.global_iteration),r.estimated==='0'?number(r.moves_per_second):null,`${r.family} r${r.iteration}`])),line('Historical estimate',t.map(r=>[Number(r.global_iteration),r.estimated==='1'?number(r.moves_per_second):null,`${r.family} r${r.iteration}`]),{lineStyle:{type:'dashed',width:2}})]});
   plots.push({id:'eyes',series:[
     line('Eye fills · ≤5% estimate',behavior.map(r=>[Number(r.global_iteration),diagnostic(r,'losing_eye_rate',100),`${r.family} r${r.iteration}`]),{itemStyle:{color:'#ef91ad'}}),
@@ -1340,7 +1382,10 @@ async function render(navigation=false) {
     // Later panels/downloads can introduce the page scrollbar after the first
     // chart was sized. Re-measure the completed layout before linking columns.
     for(const c of charts){c.resize();placeChartLabel(c);}
-    if(charts.length)setupHover(tab==='ratings'?ratingColumns(tables,catalog,selected,family):tab==='iterations'?iterationColumns(v,t,d,frontiers,b):metricColumns(m));
+    if(charts.length){
+      if(tab==='iterations')setupHover(iterationColumns(v,t,d,frontiers,b),iterationHover);
+      else setupHover(tab==='ratings'?ratingColumns(tables,catalog,selected,family):metricColumns(m));
+    }
     if(tab==='ratings'){
       const selection=ratingSelection();
       if(selection&&recentScope){

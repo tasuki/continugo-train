@@ -145,9 +145,12 @@ Iterations uses the same compact layout: full-width games, positions,
 game lengths, timing, moves/s, eye fills, opposing stones in Benson-alive and outcomes panels with faint corner labels, aligned vertical gridlines
 and one shared lineage-iteration axis at the bottom. Timing bars stack minutes
 vertically at their numeric global iteration; missing rounds remain gaps rather
-than shifting bars out of alignment. Estimated/partial styling and tooltip details
-are retained. Exact window-frontier stars combine board sizes at the same source;
-their details are in tooltips instead of repeated annotations. Empty panels are
+than shifting bars out of alignment. Hovering highlights the same iteration
+across all charts, but the tooltip shows only the hovered chart's details.
+Its title includes the iteration's recorded board sizes when available.
+Timing details indicate estimates and partial data. Exact window-frontier stars
+combine board sizes at the same source; their details appear on the games and
+positions charts. Empty panels are
 hidden and the axis label stays on the last panel with data. All in-chart labels
 default to the lower-left corner. After rendering, filtering or resizing, a label
 moves to the upper-left only if that corner overlaps less plotted data; ties keep
