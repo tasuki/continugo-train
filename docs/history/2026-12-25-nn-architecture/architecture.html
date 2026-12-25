@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ContinuGo · Two-resolution encoder</title>
+<style>
+:root{color-scheme:light;--ink:#172b44;--sub:#43576e;--line:#d6e0eb;--hi:#deedff;--lo:#d9f4e9;--quarter:#fff1cf;--pool:#eaddfa;--neutral:#eef2f7}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1060px;margin:auto;padding:35px 20px 55px}h1{font-size:clamp(28px,5vw,43px);line-height:1.1;margin:7px 0 12px;letter-spacing:-.03em}h2{font-size:21px;margin:0 0 4px}h3{font-size:16px;margin:0 0 4px}p{margin:0;color:var(--sub)}.eyebrow{font-size:13px;font-weight:750;letter-spacing:.11em;text-transform:uppercase;color:#275d8a}.card{background:white;border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:16px}.legend{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.chip,.node{display:inline-block;border:1px solid #aebccd;border-radius:8px;background:var(--neutral);padding:5px 9px;font-weight:650;font-size:14px;white-space:nowrap}.hi{background:var(--hi);border-color:#85abd5}.lo{background:var(--lo);border-color:#78af9c}.quarter{background:var(--quarter);border-color:#c4a058}.pool{box-shadow:inset 0 -4px #a386c7}.pool-key{background:var(--pool);border-color:#a386c7}.flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}.arrow{color:#5d7189;font-weight:700}.what{font-size:14px;margin-top:10px}.lanes{margin:10px 0 0 10px;padding-left:13px;border-left:3px solid #aebccd;display:grid;gap:7px}.lane{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.lane-title{font-size:13px;font-weight:700;min-width:105px}.join{margin-top:9px}.details{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));margin-top:12px}.detail{background:#f6f8fb;border-radius:10px;padding:13px}.detail p{font-size:14px}code{font-size:.92em}footer{margin-top:16px;font-size:13px;color:var(--sub)}a{color:#225b89}
+</style>
+</head>
+<body><main>
+<header><div class="eyebrow">ContinuGo · Encoder design notes</div><h1>Where should the eight blocks run?</h1><p>13×13 board · 54×54 input raster · current defaults vs. prototypes A–H, plus deferred X</p></header>
+<div class="legend" aria-label="Diagram legend"><span class="chip hi">54×54 · full raster</span><span class="chip lo">27×27 · half per side</span><span class="chip quarter">13×13 · N×N coarse grid</span><span class="chip pool-key">G · global-pooling residual block</span><span class="chip">R · regular residual block</span></div>
+
+<section class="card">
+<h2>Current · 8 full-resolution blocks</h2><p>All eight blocks use 64 channels at 54×54. G3 and G6 pool and broadcast whole-board context.</p>
+<div class="flow" aria-label="Stem then R1 R2 G3 R4 R5 G6 R7 R8, all at full resolution, then output heads">
+<span class="node hi">3×3 stem</span><span class="arrow">→</span><span class="node hi">R1</span><span class="node hi">R2</span><span class="node hi pool">G3</span><span class="node hi">R4</span><span class="node hi">R5</span><span class="node hi pool">G6</span><span class="node hi">R7</span><span class="node hi">R8</span><span class="arrow">→</span><span class="node">Heads</span>
+</div>
+</section>
+
+<section class="card">
+<h2>Prototype A · 2 full-res + 6 low-res</h2><p>Keep the early detail, do the deep work on the smaller grid, then fuse before the spatial heads.</p>
+<div class="flow"><span class="node hi">3×3 stem</span><span class="arrow">→</span><span class="node hi">R1</span><span class="node hi">R2</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 bypass</span><span class="arrow">→ to fusion</span></div>
+<div class="lane"><span class="lane-title">Deep path</span><span class="node">↓ to 27×27</span><span class="node lo pool">G3</span><span class="node lo">R4</span><span class="node lo">R5</span><span class="node lo pool">G6</span><span class="node lo">R7</span><span class="node lo">R8</span><span class="node">↑ to 54×54</span><span class="arrow">→ to fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Fuse both paths</span><span class="arrow">→</span><span class="node hi">Spatial heads</span></div>
+</section>
+
+<section class="card">
+<h2>Prototype B · 2 full-res + 5 low-res + 1 full-res</h2><p>Move R8 after fusion so it can mix detail and context across neighboring cells before the readout.</p>
+<div class="flow"><span class="node hi">3×3 stem</span><span class="arrow">→</span><span class="node hi">R1</span><span class="node hi">R2</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 bypass</span><span class="arrow">→ to fusion</span></div>
+<div class="lane"><span class="lane-title">Deep path</span><span class="node">↓ to 27×27</span><span class="node lo pool">G3</span><span class="node lo">R4</span><span class="node lo">R5</span><span class="node lo pool">G6</span><span class="node lo">R7</span><span class="node">↑ to 54×54</span><span class="arrow">→ to fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Fuse both paths</span><span class="arrow">→</span><span class="node hi">R8</span><span class="arrow">→</span><span class="node hi">Spatial heads</span></div>
+<p class="what">At equal width, R8’s convolutions do about 4× the arithmetic of low-res R8. That’s not a 4× increase for the encoder as a whole.</p>
+</section>
+
+<section class="card">
+<h2>Prototype C · nested bottlenecks (NBT)</h2><p>Start from B. Replace the three regular 27×27 blocks (R4, R5, R7) with nested bottlenecks. Keep G3/G6, the full-resolution blocks, and both paths’ shapes unchanged. C changes channel width <em>inside</em> a block rather than adding a spatial scale.</p>
+<div class="flow" aria-label="Prototype C deep path"><span class="node">↓ to 27×27</span><span class="node lo pool">G3</span><span class="node lo">NBT4</span><span class="node lo">NBT5</span><span class="node lo pool">G6</span><span class="node lo">NBT7</span><span class="arrow">→</span><span class="node">↑ to 54×54</span><span class="arrow">→</span><span class="node hi">Fuse → R8</span></div>
+<div class="lanes"><div class="lane"><span class="lane-title">Inside one NBT</span><span class="node lo">1×1 · 64 → 32</span><span class="arrow">→</span><span class="node lo">2 inner residual units · 32 channels</span><span class="arrow">→</span><span class="node lo">1×1 · 32 → 64</span><span class="arrow">→</span><span class="node">Add outer skip</span></div></div>
+<p class="what">Two inner units means four 3×3 convolutions. Each NBT has about 41k convolution weights vs. 74k in the regular block it replaces, before norms and biases. That’s about 0.39 MB of raw FP32 weights saved across the three replacements. More layers and kernel launches could still cancel the arithmetic savings.</p>
+</section>
+
+<section class="card">
+<h2>Prototype D · direct N×N trunk</h2><p>Use B’s layout, but run all five deep blocks at 13×13 instead of 27×27. Resize directly from R2’s learned 54×54 features. There’s no half-res stage and only one fusion.</p>
+<div class="flow"><span class="node hi">3×3 stem</span><span class="arrow">→</span><span class="node hi">R1</span><span class="node hi">R2</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 bypass</span><span class="arrow">→ to final fusion</span></div>
+<div class="lane"><span class="lane-title">N×N trunk</span><span class="node">↓ to 13×13</span><span class="node quarter pool">G3</span><span class="node quarter">R4</span><span class="node quarter">R5</span><span class="node quarter pool">G6</span><span class="node quarter">R7</span><span class="node">↑ to 54×54</span><span class="arrow">→ to final fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Fuse at 54×54</span><span class="arrow">→</span><span class="node hi">R8</span><span class="arrow">→</span><span class="node hi">Spatial heads</span></div>
+<p class="what">Same block types and widths as B, including G3/G6. At equal width, a 13×13 convolution uses about 23% of the arithmetic of a 27×27 one. Compare D against B to see whether the wider sampling steps lose too much geometry for the speed they buy.</p>
+</section>
+
+<section class="card">
+<h2>Prototype E · attention only on the N×N grid</h2><p>Start from D. Replace its last 13×13 residual block with one compact transformer block. Keep both global-pooling blocks at 13×13, the 54×54 detail bypass, and full-res R8 unchanged.</p>
+<div class="flow" aria-label="Prototype E change relative to D"><span class="node quarter pool">After G6 at 13×13</span><span class="arrow">→</span><span class="node quarter">Attention + FFN (replaces R7)</span><span class="arrow">→</span><span class="node">↑ to 54×54 fusion</span><span class="arrow">→</span><span class="node hi">R8</span></div>
+<p class="what">First pass: width 64, four heads, a width-128 two-layer feed-forward network, and 2D position information. At 13×13, dense attention has about 19× fewer position pairs per head than at 27×27. That’s not a latency prediction.</p>
+</section>
+
+<section class="card" id="prototype-f">
+<h2>Prototype F · 1 full-res + 7 low-res</h2><p>Start from A and move the split before R2. Keep the 3×3 stem and R1 at full resolution; run R2 through R8 at half resolution. No blocks are removed, and fusion and the heads stay the same.</p>
+<div class="flow"><span class="node hi">3×3 stem</span><span class="arrow">→</span><span class="node hi">R1</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 bypass</span><span class="arrow">→ to fusion</span></div>
+<div class="lane"><span class="lane-title">Deep path</span><span class="node">↓ to 27×27</span><span class="node lo">R2</span><span class="node lo pool">G3</span><span class="node lo">R4</span><span class="node lo">R5</span><span class="node lo pool">G6</span><span class="node lo">R7</span><span class="node lo">R8</span><span class="node">↑ to 54×54</span><span class="arrow">→ to fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Fuse both paths</span><span class="arrow">→</span><span class="node">Heads</span></div>
+<p class="what">Moving R2 cuts about 21% of A’s local residual convolution arithmetic, not 21% of total latency. The full-res bypass is shallower, while the deep branch sees slightly farther. Compare directly with A: check value and score over matched late checkpoints, and exact-policy CE and ownership by board size for lost detail.</p>
+</section>
+
+<section class="card" id="prototype-g">
+<h2>Prototype G · full-res stem + 8 low-res blocks</h2><p>Start from F and move R1 behind the split. Only the 3×3 stem runs before the full-resolution detail bypass. All eight residual blocks run at half resolution, with the same fusion and heads as F.</p>
+<div class="flow"><span class="node hi">3×3 stem</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 stem bypass</span><span class="arrow">→ to fusion</span></div>
+<div class="lane"><span class="lane-title">Deep path</span><span class="node">↓ to 27×27</span><span class="node lo">R1</span><span class="node lo">R2</span><span class="node lo pool">G3</span><span class="node lo">R4</span><span class="node lo">R5</span><span class="node lo pool">G6</span><span class="node lo">R7</span><span class="node lo">R8</span><span class="node">↑ to 54×54</span><span class="arrow">→ to fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Fuse both paths</span><span class="arrow">→</span><span class="node">Heads</span></div>
+<p class="what">Moving R1 cuts about 27% of F’s local residual convolution arithmetic, not 27% of total latency. The full-res bypass carries learned stem features but no nonlinear residual processing. Compare directly with F; check exact-policy CE and ownership by board size, alongside value and score.</p>
+</section>
+
+<section class="card" id="prototype-h">
+<h2>Prototype H · widen only F’s half-res trunk</h2><p>Keep F’s full-res stem, R1, detail bypass, fusion and heads at 64 channels. Widen R2–R8 to 96 channels without changing depth or spatial resolution. Both learned 1×1 projections run at half resolution.</p>
+<div class="flow"><span class="node hi">3×3 stem · 64</span><span class="arrow">→</span><span class="node hi">R1 · 64</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 · 64-channel bypass</span><span class="arrow">→ to fusion</span></div>
+<div class="lane"><span class="lane-title">Deep path</span><span class="node">↓ to 27×27</span><span class="node lo">1×1 · 64 → 96</span><span class="node lo">R2</span><span class="node lo pool">G3</span><span class="node lo">R4</span><span class="node lo">R5</span><span class="node lo pool">G6</span><span class="node lo">R7</span><span class="node lo">R8</span><span class="node lo">1×1 · 96 → 64</span><span class="node">↑ to 54×54</span><span class="arrow">→ to fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Add both paths · 64</span><span class="arrow">→</span><span class="node">Unchanged heads</span></div>
+<p class="what">Measured: 1.305M parameters, 5.25 MB for the FP32 encoder + scorer, and 20.0 ms median encoder latency at 13×13, batch 32. Compare directly with F to see whether wider features improve held-out value or score enough to justify the extra work.</p>
+</section>
+
+<section class="card" id="prototype-x">
+<h2>Prototype X · 10x128-half (deferred)</h2><p>Keep H’s full-res stem, R1, bypass, fusion and heads at 64 channels. Run R2–R10 at half resolution and 128 channels, with global pooling in G3, G6 and G9. Both learned 1×1 projections stay at half resolution.</p>
+<div class="flow"><span class="node hi">3×3 stem · 64</span><span class="arrow">→</span><span class="node hi">R1 · 64</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-title">Detail path</span><span class="node hi">54×54 · 64-channel bypass</span><span class="arrow">→ to fusion</span></div>
+<div class="lane"><span class="lane-title">Deep path</span><span class="node">↓ to 27×27</span><span class="node lo">1×1 · 64 → 128</span><span class="node lo">R2</span><span class="node lo pool">G3</span><span class="node lo">R4</span><span class="node lo">R5</span><span class="node lo pool">G6</span><span class="node lo">R7</span><span class="node lo">R8</span><span class="node lo pool">G9</span><span class="node lo">R10</span><span class="node lo">1×1 · 128 → 64</span><span class="node">↑ to 54×54</span><span class="arrow">→ to fusion</span></div>
+</div>
+<div class="flow join"><span class="node hi">Add both paths · 64</span><span class="arrow">→</span><span class="node">Unchanged heads</span></div>
+<p class="what">Estimated: 2.838M parameters, about 11.4 MB for the FP32 encoder + scorer, and roughly 30 ms median encoder latency at 13×13, batch 32. The latency is extrapolated from F and H, not measured. X is not part of the current screen.</p>
+</section>
+
+<section class="card">
+<h2>Suggested comparisons</h2>
+<p>Compare A against Current for the first spatial split, B against A for full-res R8, C against B for channel bottlenecks, D against B for a smaller deep grid, E against D for attention, F against A for moving R2, G against F for moving R1, and H against F for widening only the deep path. These are isolated comparisons, not a dependency chain.</p>
+</section>
+
+<section class="card">
+<h2>What stays the same, and what to test?</h2>
+<div class="details">
+<div class="detail"><h3>R · regular residual block</h3><p>BN → add size/komi bias → ReLU → 3×3 conv → BN → ReLU → 3×3 conv → add shortcut. Same block design on either grid; not shared weights.</p></div>
+<div class="detail"><h3>G · whole-board context broadcast</h3><p>Same as R, plus a side branch from the first ReLU: 3×3 conv to 16 channels → BN/ReLU → spatial mean and max → project to the block width (64, 96 in H, or 128 in X) → broadcast-add after the second BN.</p></div>
+<div class="detail"><h3>Keep pooling in the first comparison</h3><p>All prototypes keep G3 and G6 on the deep path: 27×27 in A–C, F–H and X, 13×13 in D–E for the example board. X adds G9 at 27×27. A smaller grid gives each convolution a wider view, but doesn’t replace whole-board pooling. Test one or zero trunk pooling blocks separately from pass/value head pooling.</p></div>
+<div class="detail"><h3>Other variants come later</h3><p>A narrower 54×54 path or a wider 27×27 path would be separate experiments. The TODO doesn’t fix the split, grid ratio, resize or fusion method. Benchmark real-position latency first, then compare strength at equal move time.</p></div>
+</div>
+<p class="what"><strong>Both paths meet at 64 channels.</strong> Resize the deep features to the detail grid before adding. A–G keep 64 channels at block boundaries; C’s bottlenecks and E’s feed-forward expansion only change width inside a block. H runs its seven half-res blocks at 96 channels and X runs its nine at 128; both project back to 64 before upsampling.</p>
+<p class="what">Only the shared trunk is being compared here. Exact-coordinate features still enter the later scorer; the detailed path is not a dedicated eye detector.</p>
+</section>
+
+<section class="card">
+<h2>One set of weights for 9×9 through 19×19</h2>
+<p>The 13×13 diagrams are examples, not fixed shapes. The input is a fine raster of continuous board geometry, not an N×N grid expanded to a larger one. D/E resize R2’s features directly to N×N with an area-aware resize over the whole board, so boundary samples contribute rather than being dropped. A–C, F–H and X use the half-res column instead; no prototype needs both lower resolutions.</p>
+<table style="border-collapse:collapse;margin:12px 0;text-align:right;font-size:14px" cellpadding="5">
+<thead><tr><th scope="col">Board</th><th scope="col">Full</th><th scope="col">Half</th><th scope="col">Coarse (N)</th></tr></thead>
+<tbody><tr><th scope="row">9×9</th><td>38</td><td>19</td><td>9</td></tr><tr><th scope="row">11×11</th><td>46</td><td>23</td><td>11</td></tr><tr><th scope="row">13×13</th><td>54</td><td>27</td><td>13</td></tr><tr><th scope="row">15×15</th><td>62</td><td>31</td><td>15</td></tr><tr><th scope="row">17×17</th><td>70</td><td>35</td><td>17</td></tr><tr><th scope="row">19×19</th><td>78</td><td>39</td><td>19</td></tr></tbody>
+</table>
+<p>Use dynamic spatial dimensions in the ONNX export. Upsample to the exact shape of the destination path, not by a fixed 2× factor. E should generate its 2D position information from the grid shape, not learn a fixed-size table. As today, batch positions with matching raster sizes, and verify PyTorch/ONNX parity on all six sizes with the same bundle.</p>
+</section>
+
+<section class="card">
+<h2>Track model size and speed separately</h2>
+<div class="details">
+<div class="detail"><h3>Size · parameters and deployed MB</h3><p>Count trainable parameters and report actual exported ONNX bundle size (encoder + scorer, same precision). FP32 weights alone take 4 bytes each; shrinking the raster doesn’t shrink the weights. Illustratively, E’s attention and FFN matrices total ~33k weights vs. ~74k for a pair of 64-channel 3×3 convolutions, before norms, biases, or position parameters.</p></div>
+<div class="detail"><h3>Speed · measure on the GTX 1080</h3><p>Benchmark warmed ONNX encoder latency on real 13×13 positions at batches 1, 8, 16, and 32. Check 19×19 too: the token count grows with the raster. Compare total move time and strength after the latency screen; don’t infer speed from parameter count or attention-pair count.</p></div>
+</div>
+</section>
+<footer><a href="../2026-12-25-nn-architecture.md">Screen findings</a> · <a href="architecture-others.html">Compare other engines’ architectures</a> · References: <a href="../../todo.md">TODO</a> · <a href="../../current/network.md">current network</a> · <a href="../2026-12-25-cg16-selfplay-encoder-profile.md">cg16 encoder profile</a></footer>
+</main></body></html>

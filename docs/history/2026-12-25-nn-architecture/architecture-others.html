@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Other board-game network architectures · ContinuGo notes</title>
+<style>
+:root{color-scheme:light;--ink:#172b44;--sub:#43576e;--line:#d6e0eb;--conv:#deedff;--coarse:#def4e9;--attn:#fff0cd;--gpool:#eaddfa;--neutral:#eef2f7}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1070px;margin:auto;padding:35px 20px 55px}h1{font-size:clamp(29px,5vw,43px);line-height:1.12;margin:7px 0 12px;letter-spacing:-.03em}h2{font-size:22px;margin:2px 0 6px}h3{font-size:16px;margin:0 0 5px}p{margin:0;color:var(--sub)}a{color:#215b8b}nav,.legend,.flow{display:flex;flex-wrap:wrap;align-items:center;gap:7px}nav{gap:12px;margin:15px 0}.legend{margin:17px 0}.card{background:white;border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:16px;scroll-margin-top:12px}.eyebrow,.tag{font-size:12px;font-weight:750;letter-spacing:.105em;text-transform:uppercase;color:#275d8a}.node{display:inline-block;border:1px solid #aebccd;border-radius:8px;background:var(--neutral);padding:5px 9px;font-weight:650;font-size:14px;max-width:100%}.conv{background:var(--conv);border-color:#85abd5}.coarse{background:var(--coarse);border-color:#78af9c}.attn{background:var(--attn);border-color:#c4a058}.gpool{background:var(--gpool);border-color:#ab8dc7}.arrow{color:#5d7189;font-weight:750}.flow{margin:12px 0 8px}.lanes{margin:10px 0 0 10px;padding-left:13px;border-left:3px solid #aebccd;display:grid;gap:7px}.lane{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.lane-label{font-size:13px;font-weight:750;min-width:76px}.note,.sources{font-size:14px;margin-top:10px}.sources{font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;margin-top:12px}.detail{padding:12px;background:#f4f7fb;border-radius:9px}.detail p{font-size:14px}.datum{font-variant-numeric:tabular-nums}footer{margin-top:16px;font-size:13px;color:var(--sub)}
+</style>
+</head>
+<body><main>
+<header><div class="eyebrow">ContinuGo · Architecture references</div><h1>How other game engines build their nets</h1><p>Read the diagrams left to right: position → shared trunk → prediction heads. These compare neural networks, not their search algorithms or playing strength.</p></header>
+<nav aria-label="Page sections"><a href="architecture.html">← Our prototypes</a><a href="#alphazero">AlphaZero</a><a href="#katago">KataGo</a><a href="#vgo">vgo</a><a href="#sigma">Sigma Quoridor</a><a href="#claustrophobia">Claustrophobia</a><a href="#takeaways">Size &amp; speed</a></nav>
+<div class="legend" aria-label="Diagram legend"><span class="node conv">Convolutions</span><span class="node coarse">Lower-resolution conv path</span><span class="node gpool">Pool &amp; broadcast</span><span class="node attn">Self-attention</span></div>
+
+<section class="card" id="alphazero">
+<div class="tag">Baseline · 2018</div><h2>AlphaZero · residual tower, two heads</h2>
+<p>The classic fixed-grid design: a convolutional residual trunk preserves the board grid. The input planes and move encoding differ by game; the example here is Go.</p>
+<div class="flow"><span class="node">17 input planes · 19×19</span><span class="arrow">→</span><span class="node conv">Conv stem</span><span class="arrow">→</span><span class="node conv">Residual CNN tower · 19×19 throughout</span><span class="arrow">→ split</span></div>
+<div class="lanes"><div class="lane"><span class="lane-label">Policy</span><span class="node">19×19 placements + pass</span></div><div class="lane"><span class="lane-label">Value</span><span class="node">One expected game outcome</span></div></div>
+<p class="note">No separate lower-resolution path or attention: stacked convolutions build spatial context. Chess and shogi use the same general design but different inputs and action spaces.</p>
+<p class="sources"><a href="https://arxiv.org/abs/1712.01815">Silver et al., AlphaZero paper, Methods and Table S1</a></p>
+</section>
+
+<section class="card" id="katago">
+<div class="tag">KataGo · 1 of 3</div><h2>Early KataGo · residual CNN with global pooling</h2>
+<p>Early paper architecture. The <code>b10c128</code> config illustrates this block family: ten blocks at width 128, with pool-and-broadcast in blocks 5 and 8.</p>
+<div class="flow"><span class="node">Board planes + global features</span><span class="arrow">→</span><span class="node conv">Stem</span><span class="arrow">→</span><span class="node conv">R1–R4</span><span class="node gpool">G5</span><span class="node conv">R6–R7</span><span class="node gpool">G8</span><span class="node conv">R9–R10</span><span class="arrow">→</span><span class="node">Policy/pass · outcome · score · ownership</span></div>
+<p class="note">The paper pools per-channel mean, board-width-scaled mean, and max, then projects and broadcasts the summary as a bias. Every intersection sees it in one step; the grid itself never shrinks.</p>
+<p class="sources"><a href="https://arxiv.org/abs/1902.10565">Wu (2019), §3.3 and Appendix A</a> · <a href="https://github.com/lightvector/KataGo/blob/ffe7a0aa54e315a8809bf729b621a3e1b2699b83/python/katago/train/modelconfigs.py">KataGo model configs</a></p>
+</section>
+
+<section class="card">
+<div class="tag">KataGo · 2 of 3</div><h2>Later CNN · <code>b28c512nbt</code></h2>
+<p>28 nested bottlenecks keep the full board grid, but narrow the channels where most of the convolution happens. Every third block has global pooling.</p>
+<div class="flow"><span class="node">Board inputs</span><span class="arrow">→</span><span class="node conv">Stem · 512 channels</span><span class="arrow">→</span><span class="node conv">28 × nested bottleneck</span><span class="arrow">→</span><span class="node">Policy / value-family heads</span></div>
+<div class="lanes"><div class="lane"><span class="lane-label">One block</span><span class="node conv">1×1 · 512 → 256</span><span class="arrow">→</span><span class="node conv">2 inner residual units</span><span class="arrow">→</span><span class="node conv">1×1 · 256 → 512</span><span class="arrow">→</span><span class="node">Add outer skip</span></div></div>
+<p class="note">This is channel compression, not spatial downsampling. At fixed grid size a same-width 3×3 convolution uses a quarter of the weights and arithmetic when both its input and output channel counts halve, before counting the projections.</p>
+<p class="sources"><a href="https://github.com/lightvector/KataGo/blob/ffe7a0aa54e315a8809bf729b621a3e1b2699b83/python/katago/train/modelconfigs.py">Config</a> · <a href="https://github.com/lightvector/KataGo/blob/ffe7a0aa54e315a8809bf729b621a3e1b2699b83/python/katago/train/model_pytorch.py">Block implementation</a></p>
+</section>
+
+<section class="card">
+<div class="tag">KataGo · 3 of 3</div><h2>Modern transformer · <code>tf3-b11c768</code></h2>
+<p>One official transformer model. Tokens stay on the Go intersection grid: 361 on 19×19. Attention runs at the bottleneck channel width, not on a smaller grid.</p>
+<div class="flow"><span class="node">Board inputs</span><span class="arrow">→</span><span class="node conv">Conv stem · 768 channels</span><span class="arrow">→</span><span class="node attn">11 × nested transformer bottleneck</span><span class="arrow">→</span><span class="node">Policy / value-family heads</span></div>
+<div class="lanes"><div class="lane"><span class="lane-label">One block</span><span class="node conv">768 → 384 channels</span><span class="arrow">→</span><span class="node attn">3 × (12-head attention + SwiGLU FFN)</span><span class="arrow">→</span><span class="node conv">384 → 768 channels</span><span class="arrow">→</span><span class="node">Add outer skip</span></div></div>
+<p class="note">Learnable rotary position encoding supplies position information. This is a whole attention trunk, not a CNN with one attention block. Its 361 tokens match our proposed N×N coarse grid on a 19×19 board. Our half-res grid already has 729 positions on 13×13.</p>
+<p class="sources"><a href="https://github.com/lightvector/KataGo/blob/ffe7a0aa54e315a8809bf729b621a3e1b2699b83/README.md">Backend and model notes</a> · <a href="https://github.com/lightvector/KataGo/blob/ffe7a0aa54e315a8809bf729b621a3e1b2699b83/python/katago/train/modelconfigs.py">Official transformer config</a></p>
+</section>
+
+<section class="card" id="vgo">
+<div class="tag">Voronoi Go · closest spatial analogue</div><h2>vgo · DDRNet with two-way fusion</h2>
+<p>Continuous placements are rasterized. The checked-in lightweight loop defaults to a 128×128 input and no attention. At the default stem stride, the detail path runs at 32×32 and exchanges features in both directions with two progressively coarser context stages.</p>
+<div class="flow"><span class="node">128×128 input</span><span class="arrow">→</span><span class="node conv">Two stride-2 stem convs</span><span class="arrow">→</span><span class="node conv">32×32 detail entry</span><span class="arrow">→ split</span></div>
+<div class="lanes">
+<div class="lane"><span class="lane-label">Detail</span><span class="node conv">32×32 × 64</span><span class="arrow">→</span><span class="node">Exchange 1 ↕</span><span class="arrow">→</span><span class="node conv">32×32 × 64</span><span class="arrow">→</span><span class="node">Exchange 2 ↕</span><span class="arrow">→</span><span class="node conv">Detail tail</span></div>
+<div class="lane"><span class="lane-label">Context</span><span class="node coarse">16×16 × 128</span><span class="arrow">→</span><span class="node">Exchange 1 ↕</span><span class="arrow">→</span><span class="node coarse">8×8 × 256</span><span class="arrow">→</span><span class="node">Exchange 2 ↕</span><span class="arrow">→</span><span class="node coarse">Multiscale pooling (DAPPM)</span></div>
+</div>
+<div class="flow"><span class="node conv">Fuse detail + upsampled context</span><span class="arrow">→</span><span class="node">Placement map resized to 128×128</span><span class="node">Ownership (training only)</span></div>
+<div class="flow"><span class="node coarse">Pool context path</span><span class="arrow">→</span><span class="node">Pass logit + win/loss value</span></div>
+<p class="note"><strong>Attention variant:</strong> the fuller reference configuration replaces the last conv block in each context stage with a transformer block. It uses raster-size-specific rotary tables, so it isn’t a drop-in solution for our dynamic ONNX shapes. The reference document’s ~8.2M parameters describe that fuller w64 model, not the lightweight loop default.</p>
+<p class="sources"><a href="https://github.com/tommyyliu/vgo/blob/3d3bd499ca1c40dec46e0eb017f13c6bbbecbcb3/docs/reference/MODEL_ARCHITECTURE.md">Architecture &amp; profiling notes</a> · <a href="https://github.com/tommyyliu/vgo/blob/3d3bd499ca1c40dec46e0eb017f13c6bbbecbcb3/training/loop/bulk-loop.sh">Current loop defaults</a> · <a href="https://github.com/tommyyliu/vgo/blob/3d3bd499ca1c40dec46e0eb017f13c6bbbecbcb3/training/vgo_training/model.py">Model</a></p>
+</section>
+
+<section class="card" id="sigma">
+<div class="tag">Quoridor · single-scale CNN</div><h2>Sigma Quoridor · local pawn readout, spatial wall readout</h2>
+<p>The documented 9×9 model keeps a 128-channel grid through ten residual blocks. Blocks 3, 6, and 9 use KataGo-style mean/max pooling to bias their conv branches.</p>
+<div class="flow"><span class="node">8 planes · 9×9</span><span class="arrow">→</span><span class="node conv">3×3 stem</span><span class="arrow">→</span><span class="node conv">10 residual blocks · 9×9</span><span class="node gpool">G3 / G6 / G9</span><span class="arrow">→ split</span></div>
+<div class="lanes"><div class="lane"><span class="lane-label">Policy</span><span class="node">Features at both pawns + global average → 8 pawn logits</span><span class="node">1×1 conv → 64 horizontal + 64 vertical wall logits</span></div><div class="lane"><span class="lane-label">Value</span><span class="node">1×1 conv → mean/max → MLP → scalar</span></div></div>
+<p class="note">136 policy logits. The published 9×9 browser ONNX is <span class="datum">11.66 MB</span> (decimal MB, actual file size, not a parameter estimate).</p>
+<p class="sources"><a href="https://github.com/bartolomeo3000/SigmaQuoridor/tree/751186344fc52ad0c29bc65922e62c6fa915f006">Run and network description</a> · <a href="https://github.com/bartolomeo3000/SigmaQuoridor/blob/751186344fc52ad0c29bc65922e62c6fa915f006/dual_network.py">Network code</a> · <a href="https://github.com/bartolomeo3000/SigmaQuoridor/blob/751186344fc52ad0c29bc65922e62c6fa915f006/docs/models_9x9/best.onnx">ONNX artifact</a></p>
+</section>
+
+<section class="card" id="claustrophobia">
+<div class="tag">Quoridor · CNN/transformer hybrid</div><h2>Claustrophobia · <code>production11</code> (6c6a-192)</h2>
+<p>The checked-in production example uses 20 input planes and a 192-channel trunk. It runs six conv blocks, then six transformer blocks over the same 81 board cells. No downsampling: the starting grid is already small.</p>
+<div class="flow"><span class="node">20 planes · 9×9</span><span class="arrow">→</span><span class="node conv">3×3 stem</span><span class="arrow">→</span><span class="node conv">6 conv blocks</span><span class="node gpool">Every third conv block</span><span class="arrow">→</span><span class="node attn">81 tokens + learned positions → 6 × (MHA + MLP)</span><span class="arrow">→</span><span class="node">Reshape to 9×9</span></div>
+<div class="lanes"><div class="lane"><span class="lane-label">Policy</span><span class="node">Spatial conv → 81 pawn destinations + 128 wall slots</span></div><div class="lane"><span class="lane-label">Value</span><span class="node">Conv → flatten → MLP → scalar</span></div><div class="lane"><span class="lane-label">Training</span><span class="node">Auxiliary moves-left and race-differential predictions</span></div></div>
+<p class="note">Unlike Sigma, the policy emits 209 logits by scoring pawn destinations rather than relative pawn moves. The fixed 81-cell learned position table is a sensible fit here but not for ContinuGo’s varying grids. The separate v1.3.1 release’s 20-plane TorchScript artifact is <span class="datum">28.69 MB</span>; that is not an ONNX size or a verified size for the production11 checkpoint.</p>
+<p class="sources"><a href="https://github.com/Plaaasma/Claustrophobia/blob/ae093653e62ad700e201706fa5ed767093d0d68e/configs/production11.kv">Production config</a> · <a href="https://github.com/Plaaasma/Claustrophobia/blob/ae093653e62ad700e201706fa5ed767093d0d68e/python/quoridor_az/network.py">Network code</a> · <a href="https://github.com/Plaaasma/Claustrophobia/releases/tag/v1.3.1">Release artifact</a></p>
+</section>
+
+<section class="card" id="takeaways">
+<h2>What carries over to ContinuGo?</h2>
+<div class="grid"><div class="detail"><h3>Where to spend compute</h3><p>vgo is the closest analogue to B and D: it separates local geometry from broad context. Its two-way, repeated fusion is more elaborate than our proposed final merge. Its profile also shows why the larger grid can dominate latency even when it holds fewer weights.</p></div><div class="detail"><h3>Where attention fits</h3><p>KataGo puts attention in a channel bottleneck; Claustrophobia appends attention to a CNN on just 81 cells. Our E instead limits spatial tokens to 81–361 across 9×9 through 19×19. Those are different ways to control cost.</p></div><div class="detail"><h3>What to actually measure</h3><p>Report trainable parameters, same-precision deployed bundle MB, and warmed latency separately. File formats are not directly comparable, and published timings from other hardware don’t predict GTX 1080 latency.</p></div></div>
+</section>
+<footer><a href="architecture.html">Back to ContinuGo’s architecture proposals</a></footer>
+</main></body>
+</html>
