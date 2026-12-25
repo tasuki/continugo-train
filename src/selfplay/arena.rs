@@ -62,13 +62,14 @@ pub fn generate_arena(
             None => (None, None),
         };
         let mut games = Vec::new();
+        let mut error = None;
         for _ in 0..concurrency {
             let mut candidate = candidate_client.clone();
             let mut incumbent = incumbent_client.clone();
             let sender = sender.clone();
             let next = &next;
             let cancelled = &cancelled;
-            games.push(scope.spawn(move || {
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
                 while !cancelled.load(Ordering::Relaxed) {
                     let ordinal = next.fetch_add(1, Ordering::Relaxed);
                     if ordinal >= end {
@@ -106,12 +107,19 @@ pub fn generate_arena(
                         break;
                     }
                 }
-            }));
+            });
+            match worker {
+                Ok(worker) => games.push(worker),
+                Err(err) => {
+                    cancelled.store(true, Ordering::Relaxed);
+                    error = Some(format!("could not start arena game worker: {err}"));
+                    break;
+                }
+            }
         }
         drop(candidate_client);
         drop(incumbent_client);
         drop(sender);
-        let mut error = None;
         for (ordinal, result, seconds) in receiver {
             let result = match result {
                 Ok(record) if error.is_none() => emit(ordinal, record, seconds),

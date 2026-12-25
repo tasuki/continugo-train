@@ -42,7 +42,7 @@ class SelfplayConfig:
     policy_chosen_move_temperature_early: float | None = 0.75
     policy_chosen_move_temperature: float | None = 0.15
     policy_chosen_move_temperature_halflife: float | None = 19.0
-    concurrent_games: int = 32
+    concurrent_games: int = 64
     inference_batch_size: int = 32
     inference_batch_wait_ms: int = 2
     inference_threads: int = 1

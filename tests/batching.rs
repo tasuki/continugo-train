@@ -8,6 +8,61 @@ use continugo_train::inference::{
 use std::{path::PathBuf, sync::Barrier, time::Duration};
 
 #[test]
+fn batch_size_validation_has_no_fixed_ceiling() {
+    for (max_batch, valid) in [(0, false), (1, true), (32, true), (128, true)] {
+        let config = BatchingConfig {
+            max_batch,
+            max_wait: Duration::from_millis(2),
+        };
+        assert_eq!(config.validate().is_ok(), valid);
+    }
+}
+
+#[test]
+#[ignore = "requires CONTINUGO_TEST_MODEL and ORT_DYLIB_PATH; run by Python inference tests"]
+fn native_batches_above_32_positions() {
+    let model = PathBuf::from(std::env::var_os("CONTINUGO_TEST_MODEL").unwrap());
+    let device = if std::env::var("CONTINUGO_TEST_DEVICE").as_deref() == Ok("cuda") {
+        InferenceDevice::Cuda
+    } else {
+        InferenceDevice::Cpu
+    };
+    let mut evaluator = OnnxEvaluator::load(&model, None, 1, device).unwrap();
+    evaluator.configure_features(4, 0).unwrap();
+    let root = Game::new(Board::new(9).unwrap());
+    let games: Vec<_> = (0..33)
+        .map(|i| {
+            root.play(Spot {
+                x: 100 + 20 * i,
+                y: 250,
+            })
+            .unwrap()
+        })
+        .collect();
+    let queries: Vec<_> = games.iter().map(|game| (game, true)).collect();
+    let batch = evaluator.evaluate_batch(&queries).unwrap();
+    assert_eq!(batch.len(), 33);
+    assert_eq!(evaluator.stats.encoder_positions, 33);
+    assert_eq!(evaluator.stats.encoder_max_batch, 33);
+    assert_eq!(evaluator.stats.scorer_max_batch, 33);
+    for i in [0, 32] {
+        let InferenceOutput::Policy(actual) = &batch[i] else {
+            panic!("policy expected");
+        };
+        let expected = evaluator.evaluate(&games[i]).unwrap();
+        close(actual.value, expected.value);
+        assert_eq!(actual.legal, expected.legal);
+        for (&a, &b) in actual.logits.iter().zip(&expected.logits) {
+            if a.is_finite() {
+                close(f64::from(a), f64::from(b));
+            } else {
+                assert_eq!(a, b);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires CONTINUGO_TEST_MODEL and ORT_DYLIB_PATH; run by Python inference tests"]
 fn arena_shares_models_and_drains_both_pipelines() {
     use continugo_train::selfplay::{

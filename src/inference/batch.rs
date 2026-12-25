@@ -10,7 +10,7 @@ use ort::value::Tensor;
 use rayon::prelude::*;
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc, time::Instant};
 
-pub const MAX_BATCH: usize = 32;
+const SCORER_ROW_BUDGET: usize = 262_144;
 const GEOMETRY_CELL_LIMIT: usize = 3;
 
 /// Drop lower-scoring coordinates before the within-cell softmax. Illegal
@@ -179,9 +179,6 @@ impl OnnxEvaluator {
         games: &[&Game],
         mut prepared: Option<&mut [Option<CoarseRaster>]>,
     ) -> Result<Vec<Arc<Context>>, Error> {
-        if games.len() > MAX_BATCH {
-            return Err("inference batch exceeds 32 positions".into());
-        }
         if games.iter().any(|g| g.is_finished()) {
             return Err("cannot evaluate a finished game".into());
         }
@@ -378,14 +375,19 @@ impl OnnxEvaluator {
         &mut self,
         queries: &[PolicyQuery<'_>],
     ) -> Result<Vec<Evaluation>, Error> {
-        if queries.len() > MAX_BATCH {
-            return Err("inference batch exceeds 32 positions".into());
-        }
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut result: Vec<Option<Evaluation>> = (0..queries.len()).map(|_| None).collect();
         for (i, (_, context, _, _, _, _)) in queries.iter().enumerate() {
             groups.entry(context.resolution).or_default().push(i);
         }
+        // Each position needs room for at least one candidate row per scorer
+        // call. Split oversized groups on the position axis before chunking
+        // candidates, without limiting the input batch or repeating encoding.
+        let groups = groups.iter().flat_map(|(&size, indices)| {
+            indices
+                .chunks(SCORER_ROW_BUDGET)
+                .map(move |chunk| (size, chunk))
+        });
         for (size, indices) in groups {
             let batch = indices.len();
             let tick = Instant::now();
@@ -512,7 +514,7 @@ impl OnnxEvaluator {
                 .config
                 .chunk_size
                 .min(65_536)
-                .min(262_144 / batch);
+                .min(SCORER_ROW_BUDGET / batch);
             for start in (0..count).step_by(chunk) {
                 let end = (start + chunk).min(count);
                 let width = end - start;

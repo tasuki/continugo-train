@@ -30,7 +30,7 @@ class PipelineProfileTests(unittest.TestCase):
     def test_batch_and_concurrency_defaults_allow_explicit_and_saved_settings(self):
         required = ["--positions", "unused", "--model", "unused", "--checkpoint", "unused"]
         defaults = LoopConfig()
-        self.assertEqual((defaults.concurrent_games, defaults.inference_batch_size), (32, 32))
+        self.assertEqual((defaults.concurrent_games, defaults.inference_batch_size), (64, 32))
         profile = parse_profile_args(required)
         for name in (
             "concurrent_games",
@@ -44,26 +44,30 @@ class PipelineProfileTests(unittest.TestCase):
             "--batch-size",
             "7",
             "--concurrent-games",
-            "6",
+            "128",
             "--inference-batch-size",
-            "8",
+            "64",
             "--inference-batch-wait-ms",
             "0",
         ]
         for args in (parse_profile_args([*required, *overrides]), parse_loop_args(overrides)):
             self.assertEqual(args.batch_size, 7)
-            self.assertEqual(args.concurrent_games, 6)
-            self.assertEqual(args.inference_batch_size, 8)
+            self.assertEqual(args.concurrent_games, 128)
+            self.assertEqual(args.inference_batch_size, 64)
             self.assertEqual(args.inference_batch_wait_ms, 0)
+        LoopConfig(concurrent_games=128, inference_batch_size=64).validate()
+        for batch in (0, -1):
+            with self.assertRaisesRegex(ValueError, "inference-batch-size must be positive"):
+                LoopConfig(inference_batch_size=batch).validate()
 
     def test_training_window_counts_are_validated_before_measurement(self):
         for invalid in (
             ["--positions-per-game", "-1"],
             ["--warmup-steps", "0"],
             ["--concurrent-games", "0"],
-            ["--concurrent-games", "65"],
+            ["--concurrent-games", "-1"],
             ["--inference-batch-size", "0"],
-            ["--inference-batch-size", "33"],
+            ["--inference-batch-size", "-1"],
             ["--inference-batch-wait-ms", "-1"],
             ["--inference-batch-wait-ms", "1001"],
         ):

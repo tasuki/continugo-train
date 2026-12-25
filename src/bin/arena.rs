@@ -78,10 +78,10 @@ struct Args {
     device: InferenceDevice,
     #[arg(long)]
     inference_threads: usize,
-    /// Independent games sharing one inference pipeline per model (1..=64).
+    /// Maximum active independent games sharing one inference pipeline per model; must be positive.
     #[arg(long)]
     concurrent_games: usize,
-    /// Maximum inference batch per model (1..=32), bucketed by resolution.
+    /// Configured inference batch cap per model, bucketed by resolution; must be positive.
     #[arg(long)]
     inference_batch_size: usize,
     /// Maximum collection delay; partial batches always run (0..=1000 ms).

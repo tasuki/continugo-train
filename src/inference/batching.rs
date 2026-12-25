@@ -2,7 +2,7 @@
 //! Each game still has at most one outstanding synchronous query.
 use super::{
     Evaluation, Evaluator, InferenceOutput, InferenceStats, LeafEstimate, OnnxEvaluator,
-    batch::{CoarsePreparer, CoarseRaster, MAX_BATCH},
+    batch::{CoarsePreparer, CoarseRaster},
 };
 use continugo_rules::Game;
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -15,8 +15,8 @@ pub struct BatchingConfig {
 }
 impl BatchingConfig {
     pub fn validate(self) -> Result<(), String> {
-        if !(1..=MAX_BATCH).contains(&self.max_batch) {
-            return Err("inference batch size must be in 1..=32".into());
+        if self.max_batch == 0 {
+            return Err("inference batch size must be positive".into());
         }
         if self.max_wait > Duration::from_secs(1) {
             return Err("inference batch wait must be at most 1000 ms".into());
@@ -214,8 +214,8 @@ impl BatchingWorker {
         capacity: usize,
     ) -> Result<(Self, BatchingClient), String> {
         config.validate()?;
-        if !(1..=64).contains(&capacity) {
-            return Err("inference queue capacity must be in 1..=64".into());
+        if capacity == 0 {
+            return Err("inference queue capacity must be positive".into());
         }
         let (sender, receiver) = mpsc::sync_channel(capacity);
         let client = BatchingClient {

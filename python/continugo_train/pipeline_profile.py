@@ -195,11 +195,11 @@ def parse_args(argv=None):
     ):
         parser.error("counts must be positive; seed/workers/positions-per-game must be nonnegative")
     if (
-        not 1 <= args.concurrent_games <= 64
-        or not 1 <= args.inference_batch_size <= 32
+        args.concurrent_games <= 0
+        or args.inference_batch_size <= 0
         or not 0 <= args.inference_batch_wait_ms <= 1000
     ):
-        parser.error("concurrent games must be 1..64, inference batch 1..32, wait 0..1000 ms")
+        parser.error("concurrent games and inference batch must be positive; wait 0..1000 ms")
     for binary in ("infer", "features", "continugo-train"):
         if not (ROOT / "target/release" / binary).is_file():
             parser.error("build first: cargo build --locked --release --bins")

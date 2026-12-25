@@ -420,13 +420,13 @@ Actual concurrency is capped by the number of games requested; request enough
 games to use all configured slots. For example:
 
 ```sh
-mise run neural-selfplay -- --model scratch/model-001 --games 64 --concurrent-games 32 --inference-batch-size 32 --inference-batch-wait-ms 2 --output scratch/batched-001
+mise run neural-selfplay -- --model scratch/model-001 --games 64 --concurrent-games 64 --inference-batch-size 32 --inference-batch-wait-ms 2 --output scratch/batched-001
 ```
 
-See the [concurrency measurements](../history/2026-11-04-concurrency.md) for the
-fixed workload, parity checks and memory costs. The later
-[cg10 pilot](../history/2026-11-18-cg10-concurrency.md) motivated the approved
-current concurrency and batch-limit defaults. These are hardware/model-specific, not a universal optimum;
+See the [early concurrency measurements](../history/2026-11-04-concurrency.md)
+for parity checks and memory costs. The [cg16 13×13 pilot](../history/2026-12-25-cg16-selfplay-encoder-profile.md)
+motivated raising the default to 64 active games while retaining the configured
+batch limit of 32 and 2 ms collection wait. These are hardware/model-specific;
 override them when appropriate.
 Training feature workers are separate and unchanged. Random/unguided self-play
 remains sequential. Existing loops restore their frozen configuration.
@@ -434,7 +434,9 @@ remains sequential. Existing loops restore their frozen configuration.
 See [resource defaults and bounds](constants.md#parallelism-and-memory-limits) for these options:
 
 - `--concurrent-games`: capped by games requested.
-- `--inference-batch-size`: capped by active game slots.
+- `--inference-batch-size`: positive configured cap, default 32. The pipeline also
+  caps batches at half the active game slots (rounded up). Larger settings can
+  increase memory use; they are not bounded by the default.
 - `--inference-batch-wait-ms`: zero drains immediately available
   requests; a single active game never waits to collect a batch. The bound covers
   collection, not queueing/execution latency. Batch-one concurrency is a control
@@ -462,8 +464,10 @@ extracted on demand). When every input is already prepared, execution gathers
 buffers directly rather than waiting on the shared feature pool; genuine fallback
 extraction remains parallel. Cached values return when dequeued; uncached values
 return after encoding, before exact policy work. Policies
-batch separately with per-position selected cells. Chunks stream at most 65,536
-coordinates/position and 262,144 aggregate rows, also respecting model chunk size.
+batch separately with per-position selected cells. Scorer calls stream at most
+65,536 coordinates per position and 262,144 aggregate rows, also respecting model
+chunk size. If needed, they split the position group to preserve the row budget
+without reducing the encoder's batch size.
 Ragged coordinate lists are padded only for scorer transport; padded rows receive
 no rules analysis and never enter a cell's probability normalizer. The pool parallelizes positions
 and rows. Each reply still contains a million logits and legality (~5 MB/position).

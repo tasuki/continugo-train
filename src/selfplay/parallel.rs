@@ -24,8 +24,8 @@ pub struct ParallelConfig {
 impl ParallelConfig {
     pub fn validate(self) -> Result<(), String> {
         self.batching.validate()?;
-        if self.games == 0 || !(1..=64).contains(&self.concurrent_games) {
-            return Err("positive game count and concurrent games in 1..=64 required".into());
+        if self.games == 0 || self.concurrent_games == 0 {
+            return Err("positive game count and concurrency required".into());
         }
         Ok(())
     }
@@ -73,13 +73,14 @@ pub fn generate_parallel_with_stop(
     std::thread::scope(|scope| {
         let inference = scope.spawn(move || worker.run());
         let mut games = Vec::new();
+        let mut error = None;
         for _ in 0..concurrency {
             let mut client = client.clone();
             let sender = sender.clone();
             let next = &next;
             let cancelled = &cancelled;
             let stop_requested = &stop_requested;
-            games.push(scope.spawn(move || {
+            let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
                 while !cancelled.load(Ordering::Relaxed) && !stop_requested() {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= options.games as usize {
@@ -102,11 +103,18 @@ pub fn generate_parallel_with_stop(
                         break;
                     }
                 }
-            }));
+            });
+            match worker {
+                Ok(worker) => games.push(worker),
+                Err(err) => {
+                    cancelled.store(true, Ordering::Relaxed);
+                    error = Some(format!("could not start self-play game worker: {err}"));
+                    break;
+                }
+            }
         }
         drop(client);
         drop(sender);
-        let mut error = None;
         for (index, result, seconds) in receiver {
             let result = match result {
                 Ok(record) if error.is_none() => emit(index, record, seconds),

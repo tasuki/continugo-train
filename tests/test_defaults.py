@@ -41,7 +41,9 @@ class LoopOptionTests(unittest.TestCase):
         fixed = LoopConfig(games_per_iteration=10)
         self.assertEqual([fixed.game_count(i) for i in range(1, 7)], [10] * 6)
         self.assertEqual(config.inference(), SelfplayConfig().inference())
-        self.assertEqual((config.concurrent_games, config.inference_batch_size), (32, 32))
+        self.assertEqual((config.concurrent_games, config.inference_batch_size), (64, 32))
+        self.assertEqual((config.inference_batch_wait_ms, config.feature_threads), (2, 6))
+        self.assertEqual(SelfplayConfig().native_settings(neural=False)["concurrent_games"], 1)
 
     def test_model_store_has_no_implicit_lineage(self):
         self.assertIsNone(LoopConfig().model_store)

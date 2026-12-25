@@ -103,10 +103,10 @@ struct Args {
     ort_library: Option<PathBuf>,
     #[arg(long)]
     inference_threads: usize,
-    /// Active independent games (1..=64).
+    /// Maximum active independent games; must be positive.
     #[arg(long)]
     concurrent_games: usize,
-    /// Maximum neural inference batch, bucketed by resolution (1..=32).
+    /// Configured neural inference batch cap, bucketed by resolution; must be positive.
     #[arg(long)]
     inference_batch_size: usize,
     /// Maximum collection delay; partial batches always run (0..=1000 ms).

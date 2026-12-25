@@ -154,8 +154,8 @@ class LoopConfig(SelfplayConfig):
         ]
         if any(getattr(self, name) < 0 for name in nonnegative):
             raise ValueError("seed, training caps, workers, buffer and cache must be nonnegative")
-        if not 1 <= self.concurrent_games <= 64 or not 1 <= self.inference_batch_size <= 32:
-            raise ValueError("concurrent-games must be in 1..64 and inference-batch-size in 1..32")
+        if self.concurrent_games <= 0 or self.inference_batch_size <= 0:
+            raise ValueError("concurrent-games and inference-batch-size must be positive")
         if not 0 <= self.inference_batch_wait_ms <= 1000:
             raise ValueError("inference-batch-wait-ms must be in 0..1000")
         if (
