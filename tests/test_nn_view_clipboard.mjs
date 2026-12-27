@@ -1,6 +1,6 @@
 // Usage: node tests/test_nn_view_clipboard.mjs GENERATED.nn.html
-// Real offline Chrome page; exercise all clipboard paths without touching the
-// user's system clipboard. Node 22+ and Chrome, or CHROME=/path/to/chrome.
+// Real offline Chrome page; test the image overlay and all clipboard paths
+// without touching the system clipboard. Node 22+ and Chrome (or CHROME=...).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -113,6 +113,38 @@ try {
   })()`);
   assert.deepEqual(errors, [], 'Browser runtime errors');
   console.log('NN microscope clipboard paths passed:', result);
+
+  if (await evaluate("!!document.querySelector('#coarse .image-zoom')")) {
+    await evaluate(`(async () => {
+      const check=(condition,message)=>{if(!condition)throw Error(message)};
+      const dialog=document.getElementById('image-preview'), preview=document.getElementById('preview-image');
+      const thumb=document.querySelector('#coarse .image-zoom img');
+      thumb.click();
+      await preview.decode();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      check(dialog.open&&preview.src===thumb.src,'Click did not open the correct image');
+      const {width,height}=preview.getBoundingClientRect();
+      const maxWidth=dialog.clientWidth-24,maxHeight=dialog.clientHeight-24;
+      check(width<=maxWidth+1&&height<=maxHeight+1,'Preview overflowed the viewport');
+      check(Math.min(maxWidth-width,maxHeight-height)<1,'Preview did not fill the limiting dimension');
+      const position=document.getElementById('position');
+      const previous=position.textContent;
+      preview.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+      check(position.textContent===previous,'Preview navigated the game');
+      preview.click();
+      check(dialog.open,'Clicking the image closed the preview');
+      dialog.click();
+      check(!dialog.open,'Clicking away did not close the preview');
+      document.getElementById('move-board').click();
+      check(dialog.open&&preview.src===document.getElementById('move-overlay').src,'Placement image did not open');
+    })()`);
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    assert.equal(await evaluate("document.getElementById('image-preview').open"), false, 'Escape did not close the preview');
+    assert.deepEqual(errors, [], 'Browser runtime errors');
+    console.log('NN microscope image overlay passed');
+  }
 } finally {
   if (call) { try { await call('Browser.close'); } catch {} }
   if (ws) ws.close();

@@ -74,9 +74,12 @@ class NnViewerTests(unittest.TestCase):
             load_checkpoint(stale)
 
     def test_self_contained_report_all_moves_inputs_images_and_navigation(self):
+        self.sgf.write_text(SGF.replace("SZ[13]", "SZ[13]PB[Black bot]PW[White bot]"))
         output = self.root / "game.html"
         generate(self.sgf, self.checkpoint, output)
         text, data = report_data(output)
+        self.assertIn('id="players"', text)
+        self.assertEqual(data["players"], {"Black": "Black bot", "White": "White bot"})
         self.assertEqual(len(data["frames"]), 3)
         self.assertEqual(data["features"], list(MOVE_FEATURES))
         self.assertEqual(data["sgf_sha256"], hashlib.sha256(self.sgf.read_bytes()).hexdigest())
@@ -88,8 +91,8 @@ class NnViewerTests(unittest.TestCase):
         self.assertNotIn('src="continugo-viewer.js"', text)
         self.assertIn("ArrowLeft", text)
         self.assertIn("ArrowRight", text)
-        self.assertIn("scoreSummary(f)", text)
-        self.assertIn("points (1σ)", text)
+        self.assertIn("[`Score ${signed(f.score)}`,signed(f.score_points,2)]", text)
+        self.assertIn("['Score σ',fmt(scoreSigma,2)]", text)
         self.assertNotIn('src="http', text)
         for ply, f in enumerate(data["frames"]):
             self.assertEqual(f["ply"], ply)

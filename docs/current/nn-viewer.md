@@ -11,7 +11,8 @@ manual Ctrl+C / ⌘C. On automatic-copy success the button briefly shows
 is displayed.
 Open it directly in a browser: no server, Internet, image directory or Python installation is needed to
 view it. Use **← / →**, Home/End, the slider, or the navigation buttons. Click any
-image to enlarge it. The dashboard targets a large desktop screen (1920×1080 or
+image to enlarge it in a viewport-sized overlay. Press **Esc**, click outside the
+image, or use the close button to dismiss it. The dashboard targets a large desktop screen (1920×1080 or
 larger); smaller screens reflow and scroll.
 
 ## Existing rated game

@@ -412,23 +412,28 @@ aside{grid-row:span 3}#turn,#stats{font-family:ui-monospace,SFMono-Regular,Menlo
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px}figure{margin:0;min-width:0;background:#101826;border-radius:4px;padding:5px}
 figure img{width:100%;max-height:155px;object-fit:contain;image-rendering:pixelated;background:repeating-conic-gradient(#243044 0% 25%,#172134 0% 50%) 50%/8px 8px}
 #policy{display:contents}#visits-board,#move-board{width:100%;aspect-ratio:1}.move-map-stack{position:relative;aspect-ratio:1}#policy-gallery #move-overlay{position:absolute;inset:0;width:100%;height:100%;max-height:none;background:none;pointer-events:none}#policy-gallery{grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}#policy img{max-height:none;aspect-ratio:1}
-#turn{margin-top:12px}aside small{overflow-wrap:anywhere}figcaption{font-size:11px;overflow-wrap:anywhere}figure small{font-size:10px}#stats{font-variant-numeric:tabular-nums;line-height:1.7}.stat-row{display:flex;justify-content:space-between;gap:1ch}.stat-number{white-space:nowrap;text-align:right}
+#players{margin:12px 0;line-height:1.4}.player-row+.player-row{margin-top:4px}.player-name{display:block;font-size:12px;overflow-wrap:anywhere}#turn{margin-top:12px}aside small{overflow-wrap:anywhere}figcaption{font-size:11px;overflow-wrap:anywhere}figure small{font-size:10px}#stats{font-variant-numeric:tabular-nums;line-height:1.7}.stat-row{display:flex;justify-content:space-between;gap:1ch}.stat-number{white-space:nowrap;text-align:right}
 #inputs{grid-column:2;display:grid;grid-template-columns:1fr 1fr;gap:12px}#inputs .gallery{grid-template-columns:repeat(6,minmax(0,1fr))}
 #inputs .global-inputs figcaption{margin-bottom:8px}#inputs .global-inputs small{display:block;overflow-wrap:anywhere;margin-bottom:8px}#inputs .global-inputs strong{display:block;color:#dbe4f3;font-size:14px;font-variant-numeric:tabular-nums}
 #inputs img{max-height:125px}details{grid-column:1/-1}table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:right;padding:5px;border-bottom:1px solid #304159}th:first-child,td:first-child{text-align:left}
 dialog{max-width:94vw;max-height:94vh;background:#172134;color:#fff;border:1px solid #62758d}dialog::backdrop{background:#000b}
+.image-zoom{display:block;width:100%;padding:0;border:0;background:none}.image-zoom img{display:block}.image-zoom,.move-map-stack{cursor:zoom-in}
+#image-preview{inset:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;padding:12px;border:0;background:none;overflow:hidden}
+#image-preview[open]{display:grid;place-items:center}#image-preview button{position:absolute;top:12px;right:12px}
+#image-preview img{width:min(100%,calc((100dvh - 24px) * var(--image-ratio,1)));height:auto;max-height:100%;object-fit:contain;image-rendering:pixelated;background:repeating-conic-gradient(#243044 0% 25%,#172134 0% 50%) 50%/8px 8px}
 @media(min-width:2100px){figure img{max-height:195px}#inputs img{max-height:160px}}@media(max-width:1200px){main{grid-template-columns:240px 1fr}#inputs{grid-template-columns:1fr}#inputs .gallery{grid-template-columns:repeat(6,1fr)}}@media(max-width:750px){main{display:block}aside,section,#inputs{margin-bottom:12px}#inputs{display:block}#inputs .gallery{grid-template-columns:repeat(3,1fr)}}
 </style>
 <header><strong>ContinuGo · NN microscope</strong><button id="prev">←</button><span id="position"></span><button id="next">→</button><input id="slider" type="range" min="0" value="0"><button id="sgf" type="button" aria-live="polite" title="Copy the complete original SGF, including all annotations">Copy SGF</button></header>
 <p id="notice" class="panel" style="margin:12px" role="status" hidden></p>
 <details id="skipped" class="panel" style="margin:12px" hidden><summary id="skippedtitle"></summary><ul id="skiplist"></ul></details>
-<main><aside class="panel"><div class="board-stack"><div id="board"></div><svg id="played-overlay" viewBox="0 0 1000 1000" aria-label="Move played"><path id="played" fill="none" stroke="#ff701f" stroke-width="5"/></svg></div><h2 id="turn"></h2><div id="stats"></div><p class="muted">Pre-move position. Orange cross = move played. All network quantities are side-to-move relative, not always Black.</p><p class="muted">Diagnostic checkpoint replay, not a live tree trace. Complete top-ranked cells + recorded visit/move cells; live search also uses seeded exploration and independent proposals.</p><p class="muted">Blue = negative, orange = positive for signed maps. Other maps: dark → bright. Transparent checkerboard = not evaluated. Probability/visit pixels sum; exact features/logits average.</p><small id="provenance"></small></aside>
-<section><h2>Hierarchical policy · coarse → exact → search</h2><div id="policy-gallery" class="gallery"><div id="policy"></div><figure><div class="move-map-stack"><div id="move-board"></div><img id="move-overlay" alt="Placement probability overlay"></div><figcaption>Redistributed P(move)</figcaption><small id="move-range"></small></figure><figure><div id="visits-board"></div><figcaption>MCTS visits (recorded)</figcaption></figure></div></section>
+<main><aside class="panel"><div class="board-stack"><div id="board"></div><svg id="played-overlay" viewBox="0 0 1000 1000" aria-label="Move played"><path id="played" fill="none" stroke="#ff701f" stroke-width="5"/></svg></div><h2 id="turn"></h2><div id="stats"></div><div id="players" class="muted" hidden></div><p class="muted">Pre-move position. Orange cross = move played. All network quantities are side-to-move relative, not always Black.</p><p class="muted">Diagnostic checkpoint replay, not a live tree trace. Complete top-ranked cells + recorded visit/move cells; live search also uses seeded exploration and independent proposals.</p><p class="muted">Blue = negative, orange = positive for signed maps. Other maps: dark → bright. Transparent checkerboard = not evaluated. Probability/visit pixels sum; exact features/logits average.</p><small id="provenance"></small></aside>
+<section><h2>Hierarchical policy · coarse → exact → search</h2><div id="policy-gallery" class="gallery"><div id="policy"></div><figure><div id="move-map-stack" class="move-map-stack" role="button" tabindex="0" aria-label="Enlarge placement probability image"><div id="move-board"></div><img id="move-overlay" alt="Redistributed P(move)"></div><figcaption>Redistributed P(move)</figcaption><small id="move-range"></small></figure><figure><div id="visits-board"></div><figcaption>MCTS visits (recorded)</figcaption></figure></div></section>
 <section><h2>Critics & ownership · shared trunk input, separate heads</h2><div id="heads" class="gallery"></div></section>
 <div id="inputs"><section><h2 id="coarsetitle">Every coarse input plane</h2><div id="coarse" class="gallery"></div></section><section><h2>Every exact move input feature</h2><div id="exact" class="gallery"></div></section></div>
 <details class="panel"><summary>All projected policy-context input channels</summary><p>These shared spatial channels feed the coarse cell head and are bilinearly sampled at each exact coordinate before adding the exact-feature projection. RMS above is only a summary; these are the individual channel values.</p><div id="context" class="gallery"></div></details>
 <details class="panel"><summary>Top diagnostic policy actions · exact feature values & methodology</summary><p>Local softmax uses all legal coordinates in each complete selected cell. Final policy redistributes placement mass over nonempty selected cells, preserving global coarse pass probability (or pass=1 if none). Input planes use fixed [0,1] scales except uncapped liberty areas; every map shows its range. Value is expected win/draw/loss outcome; “points” counts draws as half, not strict win probability. Score is the expected final margin. ±1σ is the predicted spread of final margins, not an error bar on win percentage. Stone units divide by stone-disc area. Ownership is auxiliary, not used in search. This report does not recompute ratings or change SGF training labels.</p><div style="overflow:auto"><table id="candidates"></table></div></details></main>
 <dialog id="sgfcopy"><button id="copyclose" type="button">Close</button><h2>Copy the complete annotated SGF</h2><p>Automatic clipboard access was blocked. Press Ctrl+C or ⌘C to copy the selected text.</p><textarea id="sgftext" readonly aria-label="Complete original SGF" style="width:75vw;height:45vh;box-sizing:border-box"></textarea></dialog>
+<dialog id="image-preview" aria-label="Enlarged image"><img id="preview-image" alt=""><button id="preview-close" type="button" aria-label="Close enlarged image" autofocus>✕</button></dialog>
 """
 
 SCRIPT = r"""
@@ -437,10 +442,6 @@ SCRIPT = r"""
 const data=JSON.parse(document.getElementById('data').textContent), frames=data.frames;
 const $=id=>document.getElementById(id), fmt=(v,n=3)=>v==null?'unk':Number(v).toFixed(n);
 const signed=(v,n=2)=>v==null?'unk':(Number(v)<0?'-':'+')+Math.abs(Number(v)).toFixed(n);
-function scoreSummary(f){
-  const mean=signed(f.score_points,1),sigma=f.score_stdev*f.board_size**2;
-  return sigma>0?`${mean} ± ${fmt(sigma,1)} points (1σ)`:`${mean} points`;
-}
 let index=0, viewer=null, visitsViewer=null, moveViewer=null, copyFeedbackTimer=null;
 const sgfText=new TextDecoder().decode(Uint8Array.from(atob(data.sgf.split(',')[1]),c=>c.charCodeAt(0)));
 function legacyCopySGF(){
@@ -461,7 +462,12 @@ if(copied){button.textContent='Copied ✓';copyFeedbackTimer=setTimeout(()=>{but
 else{$('sgftext').value=sgfText;$('sgfcopy').showModal();$('sgftext').focus();$('sgftext').select();$('sgftext').setSelectionRange(0,sgfText.length)}
 }finally{button.disabled=false}
 }
-function gallery(id,images){$(id).replaceChildren(...images.map(image=>{const f=document.createElement('figure'),img=document.createElement('img'),c=document.createElement('figcaption'),s=document.createElement('small');img.src=image.src;img.alt=image.name;c.textContent=image.name;const compact=id==='coarse'||id==='exact';s.textContent=compact?`${fmt(image.low,2)} … ${fmt(image.high,2)}`:`${fmt(image.low)} … ${fmt(image.high)} ${image.note}`;img.title=compact?`${s.textContent} ${image.note}`:s.textContent;f.append(img,c,s);return f}))}
+function enlargeImage(img){
+const dialog=$('image-preview'),preview=$('preview-image');
+preview.style.setProperty('--image-ratio',img.naturalHeight?img.naturalWidth/img.naturalHeight:1);
+preview.alt=img.alt;preview.src=img.src;dialog.showModal();
+}
+function gallery(id,images){$(id).replaceChildren(...images.map(image=>{const f=document.createElement('figure'),img=document.createElement('img'),c=document.createElement('figcaption'),s=document.createElement('small'),zoom=document.createElement('button');img.src=image.src;img.alt=image.name;c.textContent=image.name;const compact=id==='coarse'||id==='exact';s.textContent=compact?`${fmt(image.low,2)} … ${fmt(image.high,2)}`:`${fmt(image.low)} … ${fmt(image.high)} ${image.note}`;img.title=compact?`${s.textContent} ${image.note}`:s.textContent;zoom.type='button';zoom.className='image-zoom';zoom.setAttribute('aria-label',`Enlarge ${image.name}`);zoom.onclick=()=>enlargeImage(img);zoom.append(img);f.append(zoom,c,s);return f}))}
 function board(f){
 if(moveViewer)moveViewer.update({move:f.ply});
 else moveViewer=ContinugoViewer.mount($('move-board'),{sgf:sgfText,move:f.ply,showPolicy:false,hover:true,backgroundColor:'#1e1937',blackColor:'#000'});
@@ -481,7 +487,16 @@ return '['+alphabet[Math.floor(x/52)]+alphabet[x%52]+alphabet[Math.floor(y/52)]+
 }
 function show(i){if(!frames.length)return;index=Math.max(0,Math.min(frames.length-1,i));const f=frames[index];$('slider').value=index;$('prev').disabled=!index;$('next').disabled=index===frames.length-1;$('position').textContent=`Move ${f.ply+1} / ${data.moves||frames.length} · view ${index+1}/${frames.length}`;$('turn').textContent=`${f.player?'White':'Black'} to play ${moveCode(f.view.action)}${f.counterfactual?' · counterfactual NN':''}`;
 $('stats').replaceChildren();
-for(const [label,value] of [[`Value ${signed(f.value)}`,`${fmt(f.points_pct,1)}%`],[`Score ${signed(f.score)}`,scoreSummary(f)],['Head utility',signed(f.utility)],[`Final Score ${signed(f.score_target)}`,signed(f.score_target==null?null:f.score_target*f.board_size**2)],[`P(pass) ${fmt(f.coarse_pass,2)} / final ${fmt(f.pass,2)}`,null],[`Playouts ${f.visits}`,`${f.pass_visits} pass`]]){
+const scoreSigma=f.score_stdev*f.board_size**2;
+for(const [label,value] of [
+  [`Value ${signed(f.value)}`,`${fmt(f.points_pct,1)}%`],
+  [`Score ${signed(f.score)}`,signed(f.score_points,2)],
+  ...(scoreSigma>0?[['Score σ',fmt(scoreSigma,2)]]:[]),
+  ['Head utility',signed(f.utility)],
+  [`Final Score ${signed(f.score_target)}`,signed(f.score_target==null?null:f.score_target*f.board_size**2)],
+  [`P(pass) ${fmt(f.coarse_pass,2)} / final ${fmt(f.pass,2)}`,null],
+  [`Playouts ${f.visits}`,`${f.pass_visits} pass`],
+]){
 if(value===null){const row=document.createElement('div');row.textContent=label;$('stats').append(row);continue}
 const row=document.createElement('div'),left=document.createElement('span'),right=document.createElement('span');
 row.className='stat-row';right.className='stat-number';left.textContent=label;right.textContent=value;row.append(left,right);$('stats').append(row);
@@ -490,10 +505,21 @@ for(const text of [`${f.board_size}x${f.board_size} · ${f.resolution}² coarse 
 $('coarsetitle').textContent=`Every coarse input plane (${f.coarse.length})`;$('provenance').textContent=`Checkpoint SHA256 ${f.model} · SGF SHA256 ${data.sgf_sha256}`;board(f);for(const name of ['policy','heads','coarse','exact','context'])gallery(name,name==='policy'?f[name].filter(image=>image.name!=='Redistributed P(move)'):f[name]);
 if((f.globals||[]).length){const tile=document.createElement('figure'),caption=document.createElement('figcaption');tile.className='global-inputs';caption.textContent='Global scalar inputs';tile.append(caption);for(const g of f.globals){const row=document.createElement('small'),value=document.createElement('strong');row.textContent=g.name;value.textContent=fmt(g.value,2);row.append(value);tile.append(row)}$('coarse').prepend(tile)}
 const features=f.features||data.features,table=$('candidates');table.replaceChildren();let tr=document.createElement('tr');for(const name of ['Action','P(move)','Raw logit','P(move|cell)',...features]){const th=document.createElement('th');th.textContent=name;tr.append(th)}table.append(tr);for(const row of f.candidates){tr=document.createElement('tr');for(const value of [row.action,fmt(row.p,6),fmt(row.logit),fmt(row.local,6),...(row.features||features.map(()=>null)).map(v=>fmt(v))]){const td=document.createElement('td');td.textContent=value;tr.append(td)}table.append(tr)}}
+for(const [color,name] of Object.entries(data.players||{})){
+  if(!name)continue;
+  const row=document.createElement('div'),label=document.createElement('span'),player=document.createElement('span');
+  row.className='player-row';label.textContent=`${color}:`;player.className='player-name';player.textContent=name;
+  row.append(label,player);$('players').append(row);$('players').hidden=false;
+}
 const skipped=data.skipped||[];if(skipped.length){$('skipped').hidden=false;$('skippedtitle').textContent=`${skipped.length} moves skipped (random or unsupported network)`;for(const s of skipped){const li=document.createElement('li');li.textContent=`Move ${s.ply+1} · ${s.player?'White':'Black'}: ${s.reason}`;$('skiplist').append(li)}}
 if(!frames.length){document.querySelector('main').hidden=true;$('notice').hidden=false;$('notice').textContent='No moves can be visualized with the available supported checkpoints. See the skipped-move reasons below; the original annotated game is available through Copy SGF.';$('position').textContent=`0 visualizable / ${data.moves||0} moves`;for(const id of ['slider','prev','next'])$(id).disabled=true}
 $('slider').max=Math.max(0,frames.length-1);$('slider').oninput=e=>show(+e.target.value);$('prev').onclick=()=>show(index-1);$('next').onclick=()=>show(index+1);$('copyclose').onclick=()=>$('sgfcopy').close();$('sgf').onclick=copySGF;
-document.addEventListener('keydown',e=>{if($('sgfcopy').open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();show(e.key==='Home'?0:e.key==='End'?frames.length-1:index+(e.key==='ArrowRight'?1:-1))}});show(0);
+$('preview-image').onload=e=>{const img=e.target;img.style.setProperty('--image-ratio',img.naturalWidth/img.naturalHeight)};
+$('preview-close').onclick=()=>$('image-preview').close();
+$('image-preview').onclick=e=>{if(e.target===e.currentTarget)e.currentTarget.close()};
+$('move-map-stack').onclick=()=>enlargeImage($('move-overlay'));
+$('move-map-stack').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.currentTarget.click()}};
+document.addEventListener('keydown',e=>{if($('sgfcopy').open||$('image-preview').open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();show(e.key==='Home'?0:e.key==='End'?frames.length-1:index+(e.key==='ArrowRight'?1:-1))}});show(0);
 </script></html>
 """
 
@@ -550,6 +576,7 @@ def _write_report(
                 "features": move_features(schema),
                 "sgf_sha256": info["file_sha256"],
                 "moves": info["moves"],
+                "players": {"Black": info.get("black_player"), "White": info.get("white_player")},
                 "mode": RATED_MODE if rated else "checkpoint-replay",
                 "actors": [
                     (info.get("root_comment") or {}).get(key) for key in ("model", "opponent")
