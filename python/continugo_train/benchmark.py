@@ -72,7 +72,13 @@ def main() -> None:
         "coarse_activation": ["relu", "linear"],
     }
     for name in asdict(NetworkConfig()):
-        kind = {"choices": choices[name]} if name in choices else {"type": positive}
+        if name in choices:
+            kind = {"choices": choices[name]}
+        else:
+            parse_int = (
+                nonnegative if name in {"global_inputs", "gpool_every", "half_channels"} else positive
+            )
+            kind = {"type": parse_int}
         parser.add_argument(
             "--" + name.replace("_", "-"), default=getattr(NetworkConfig(), name), **kind
         )

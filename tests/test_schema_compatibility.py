@@ -143,7 +143,8 @@ class SchemaCompatibilityTests(unittest.TestCase):
                         global_inputs=len(spec.get("globals", [])),
                         score_distribution="linear-softplus" if schema >= 7 else "tanh-sigmoid",
                         channels=4,
-                        blocks=1,
+                        blocks=2 if schema == 8 else 1,
+                        half_channels=6 if schema == 8 else 0,
                         policy_hidden=4,
                         value_hidden=4,
                     )

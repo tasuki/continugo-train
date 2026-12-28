@@ -88,8 +88,12 @@ def network_name(saved):
     config = saved["config"]
     if any(type(config[k]) is not int or config[k] <= 0 for k in ["blocks", "channels"]):
         raise ValueError("network blocks/channels must be positive integers")
+    half_channels = config.get("half_channels", 0)
+    if type(half_channels) is not int or half_channels < 0:
+        raise ValueError("network half_channels must be a nonnegative integer")
+    half = f"h{half_channels}" if half_channels and config["blocks"] > 1 else ""
     return (
-        f"{progress['family']}-b{config['blocks']}c{config['channels']}"
+        f"{progress['family']}-b{config['blocks']}c{config['channels']}{half}"
         f"-s{samples if samples is not None else 'unknown'}"
         f"-d{data if data is not None else 'unknown'}"
     )

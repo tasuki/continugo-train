@@ -16,6 +16,8 @@ class ProgressTests(unittest.TestCase):
         progress["samples_seen"] = 123
         saved = {"progress": progress, "config": {"blocks": 4, "channels": 32}}
         self.assertEqual(network_name(saved), "cg2-b4c32-s123-d5")
+        wide = {**saved, "config": {"blocks": 8, "channels": 64, "half_channels": 96}}
+        self.assertEqual(network_name(wide), "cg2-b8c64h96-s123-d5")
         history = {"a": "train", "b": "validation"}
         window = [game("a", 2), game("c", 4)]
         warmed = initialize(saved, window, history)

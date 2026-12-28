@@ -95,8 +95,12 @@ def verify(model, directory):
     rng = torch.Generator().manual_seed(0)
     maximum = 0.0
     with torch.inference_mode():
-        widths = (36, 52, 76) if model.feature_schema == 8 else (38, 54, 78)
-        for batch, resolution, count in [(1, widths[0], 7), (1, widths[1], 73), (2, widths[2], 19), (2, 128, 7)]:
+        first = 36 if model.feature_schema == 8 else 38
+        cases = [(1, first, 7), (1, first + 16, 73), (2, first + 40, 19), (2, 128, 7)]
+        if model.config.two_resolution:
+            # Cover the remaining production sizes and ceil-mode pooling on an odd grid.
+            cases.extend([(2, first + 8, 19), (1, first + 24, 19), (2, first + 32, 19), (2, 39, 19)])
+        for batch, resolution, count in cases:
             coarse = torch.rand(
                 batch, model.config.input_planes, resolution, resolution, generator=rng
             )

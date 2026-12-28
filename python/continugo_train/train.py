@@ -503,6 +503,10 @@ def parse_args(argv=None):
     ]:
         parser.add_argument("--" + name.replace("_", "-"), type=int)
     parser.add_argument(
+        "--half-channels", type=int,
+        help="width of the half-resolution trunk (fresh default: 96; 0 keeps all blocks full-resolution)",
+    )
+    parser.add_argument(
         "--value-activation",
         choices=["relu", "leaky_relu"],
         help="shared value/score dense activation (leaky_relu slope 0.1); changing a checkpoint requires --warm-start",
@@ -611,6 +615,7 @@ def train(args):
         "value_channels",
         "gpool_every",
         "gpool_channels",
+        "half_channels",
     ]:
         value = getattr(args, name)
         if value is not None:

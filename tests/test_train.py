@@ -377,6 +377,20 @@ class OfflineTrainerTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             return train(parse_args([*arguments, *extra]))
 
+    def test_fresh_h_training_and_resume_preserve_layout(self):
+        output = self.root / "wide"
+        latest = self.run_training(output, extra=["--channels", "64", "--blocks", "8"])
+        saved = torch.load(latest, weights_only=True)
+        self.assertEqual(saved["config"]["half_channels"], 96)
+        self.assertEqual(saved["model"]["trunk.1.expand.weight"].shape, (96, 64, 1, 1))
+        with self.assertRaisesRegex(ValueError, "checkpoint architecture conflicts with --half-channels"):
+            self.run_training(output, epochs=2, resume=latest, extra=["--half-channels", "0"])
+        latest = self.run_training(output, epochs=2, resume=latest)
+        resumed = torch.load(latest, weights_only=True)
+        self.assertEqual(resumed["config"], saved["config"])
+        self.assertFalse(torch.equal(resumed["model"]["trunk.1.expand.weight"],
+                                     saved["model"]["trunk.1.expand.weight"]))
+
     def test_explicit_auto_caches_all_games_even_after_an_uncached_parent(self):
         from continugo_train.feature_cache import CacheReader, sidecar_path
 

@@ -19,7 +19,8 @@ class GlobalPoolingTests(unittest.TestCase):
 
     def test_default_schedule_and_disabled_ablation(self):
         model = PolicyValueNet()
-        blocks = [block for block in model.trunk if isinstance(block, ResidualBlock)]
+        stage = model.trunk[1]
+        blocks = [stage.r1, *stage.blocks]
         self.assertEqual(
             [i + 1 for i, block in enumerate(blocks) if isinstance(block, GlobalPoolingBlock)],
             [3, 6],

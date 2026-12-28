@@ -12,9 +12,22 @@ original inputs for inference; schema-8 training starts fresh. See the
 
 ## Architecture
 
+Fresh models use [prototype H](../history/2026-12-25-nn-architecture/architecture.html#prototype-h).
+A 3×3 stem and R1 run at full resolution and 64 channels. The R1 output is both
+an unmodified detail bypass and the input to 2×2 average pooling (ceil mode,
+excluding padding). A bias-free 1×1 convolution expands the pooled features to
+96 channels for R2–R8, with global pooling in G3 and G6. A second 1×1 convolution
+reduces back to 64 at half resolution, then bilinear resize (`align_corners=False`)
+restores the exact detail shape. The two paths add before final BN/ReLU. Heads,
+feature semantics and the ONNX encoder/scorer interface are unchanged.
+`half_channels` is saved in the architecture config; zero (including old
+checkpoints that omit it) keeps all blocks full-resolution. One-block models
+have no deep path.
+
 Schemas 7 and 8 project two [global scalars](komi.md#schema-7-scalar-contract), raster
-width/100 and signed komi/SZ², through a shared linear projection added after
-the first BN and before ReLU in every residual branch (`global_conditioning="residual"`).
+width/100 of the original input and signed komi/SZ², to each path's channel width.
+Each path shares its projected bias across its blocks, added after the first
+BN and before ReLU in every residual branch (`global_conditioning="residual"`).
 This conditions spatial processing throughout the trunk without changing shortcut
 paths or immediately normalizing away the scalar signal. Older checkpoints missing
 this config field retain head-only conditioning. Komi is a separate ONNX encoder
@@ -32,7 +45,7 @@ including on resume/warm-start. Train fresh to use the new default.
 Periodically, blocks additionally use learned global pooling (`global-pooling-v1`).
 From the first BN/ReLU output, a parallel 3×3 convolution → BatchNorm → ReLU
 produces global features; concatenated spatial mean/max are linearly
-projected to the trunk width and broadcast across the local branch, after its second
+projected to the block width and broadcast across the local branch, after its second
 BatchNorm and before ReLU and the second convolution. Later spatial
 layers can therefore condition local decisions on whole-board context, rather
 than leaving global information only to the output heads.

@@ -47,14 +47,16 @@ Use a new output directory, or omit `--output` to reserve
 Explicit output paths remain literal; resume defaults to its checkpoint's existing
 directory rather than allocating a new one. `--device auto` chooses CUDA when available,
 otherwise CPU; `--device cpu` forces CPU. Inspect options with
-`mise run train -- --help`. Architecture options include `--channels`, `--blocks`, `--policy-hidden`,
-`--value-channels`, `--value-hidden`, `--gpool-every`, `--gpool-channels`, and
+`mise run train -- --help`. Architecture options include `--channels`, `--blocks`,
+`--half-channels`, `--policy-hidden`, `--value-channels`, `--value-hidden`,
+`--gpool-every`, `--gpool-channels`, and
 `--chunk-size`. See [architecture defaults](constants.md#architecture-choices-for-a-new-model),
 [optimizer settings](constants.md#optimizer-and-objective) and
 [sampling and worker budgets](constants.md#how-much-of-the-selected-corpus-is-used).
-Architecture defaults apply only to fresh networks; checkpoint-based runs retain
-their saved architecture. `--gpool-every 0` disables trunk global pooling. Models
-require the `global-pooling-v1` trunk contract; start fresh training. Execution is FP32 eager;
+Fresh networks use the two-resolution H trunk (`--half-channels 96`); use
+`--half-channels 0` to train the full-resolution baseline. Resume and warm-start
+retain the checkpoint architecture; start fresh to switch layouts.
+`--gpool-every 0` disables trunk global pooling. Execution is FP32 eager;
 memory use depends on batch size, feature buffers, and resolution. `--workers`
 remains configurable; checkpoint-based runs retain saved worker settings unless
 explicitly overridden.
@@ -167,7 +169,8 @@ Checkpoints carry a `progress` record, inherited by warm-starts regardless of SG
 reset/keep. Readable names such as `cg1-b4c32-s1248000-d550347` identify:
 
 - `cg1`: training family (`--network-family`, default `cg1`; inherited when omitted).
-- `b4c32`: four residual blocks, 32 trunk channels. Full architecture/head settings
+- `b4c32`: four residual blocks, 32 trunk channels. Two-resolution models add
+  `h` and the half-resolution width, e.g. `b8c64h96` for H. Full architecture/head settings
   remain in the checkpoint and ONNX metadata.
 - `s`: cumulative **optimized training rows**, including repeated rows across
   epochs and warm-starts. Validation rows do not increment it. This counts actual

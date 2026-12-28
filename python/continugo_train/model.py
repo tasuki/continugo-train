@@ -87,6 +87,11 @@ class NetworkConfig:
     residual_activation: str = "pre"
     global_conditioning: str = "residual"
     coarse_activation: str = "relu"
+    half_channels: int = 96
+
+    @property
+    def two_resolution(self) -> bool:
+        return self.half_channels > 0 and self.blocks > 1
 
     def __post_init__(self) -> None:
         if not isinstance(self.value_activation, str) or self.value_activation not in {
@@ -108,7 +113,7 @@ class NetworkConfig:
                 "global_conditioning", "coarse_activation",
             }:
                 continue
-            minimum = 0 if name in ("gpool_every", "global_inputs") else 1
+            minimum = 0 if name in ("gpool_every", "global_inputs", "half_channels") else 1
             if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
                 requirement = "nonnegative" if minimum == 0 else "positive"
                 raise ValueError(f"{name} must be a {requirement} integer")
@@ -117,8 +122,9 @@ class NetworkConfig:
 
     @classmethod
     def from_checkpoint(cls, settings):
-        # Older checkpoints have no scalar projection or corresponding weights.
+        # Missing fields describe historical layouts, not fresh defaults.
         return cls(**{
+            "half_channels": 0,
             "global_inputs": 0,
             "score_distribution": "tanh-sigmoid",
             "residual_activation": "post",
@@ -204,33 +210,72 @@ class GlobalPoolingBlock(ResidualBlock):
         return F.relu(x + self.bn2(self.conv2(residual)))
 
 
+def _residual_block(config: NetworkConfig, number: int, channels: int) -> ResidualBlock:
+    if config.gpool_every and number % config.gpool_every == 0:
+        return GlobalPoolingBlock(channels, config.gpool_channels, config.residual_activation)
+    return ResidualBlock(channels, config.residual_activation)
+
+
+class WideHalfResolution(nn.Module):
+    """Prototype H: one full-resolution block, then a wider half-resolution tower."""
+
+    def __init__(self, config: NetworkConfig) -> None:
+        super().__init__()
+        full, half = config.channels, config.half_channels
+        self.widths = (full, half)
+        self.r1 = _residual_block(config, 1, full)
+        self.expand = nn.Conv2d(full, half, 1, bias=False)
+        self.blocks = nn.ModuleList(
+            _residual_block(config, number, half) for number in range(2, config.blocks + 1)
+        )
+        self.reduce = nn.Conv2d(half, full, 1, bias=False)
+
+    def forward(self, detail: Tensor, context: Tensor | None = None) -> Tensor:
+        full_context, half_context = (
+            context.split(self.widths, dim=1) if context is not None else (None, None)
+        )
+        detail = self.r1(detail, full_context)
+        deep = self.expand(F.avg_pool2d(detail, 2, ceil_mode=True, count_include_pad=False))
+        for block in self.blocks:
+            deep = block(deep, half_context)
+        deep = F.interpolate(
+            self.reduce(deep), size=detail.shape[-2:], mode="bilinear", align_corners=False
+        )
+        return detail + deep
+
+
 class PolicyValueNet(nn.Module):
     def __init__(self, config: NetworkConfig | None = None, *, feature_schema=SCHEMA_VERSION) -> None:
         super().__init__()
         self.feature_schema = feature_schema
         self.config = config = config or NetworkConfig()
+        stem = nn.Conv2d(config.input_planes, config.channels, 3, padding=1, bias=False)
+        blocks = (
+            (WideHalfResolution(config),)
+            if config.two_resolution
+            else tuple(
+                _residual_block(config, number, config.channels)
+                for number in range(1, config.blocks + 1)
+            )
+        )
         self.trunk = nn.Sequential(
-            nn.Conv2d(config.input_planes, config.channels, 3, padding=1, bias=False),
+            stem,
             # Full pre-activation: bare stem, identity shortcuts, final BN/ReLU.
             *(
                 (nn.BatchNorm2d(config.channels), nn.ReLU())
                 if config.residual_activation == "post" else ()
             ),
-            *(
-                GlobalPoolingBlock(
-                    config.channels, config.gpool_channels, config.residual_activation
-                )
-                if config.gpool_every and (i + 1) % config.gpool_every == 0
-                else ResidualBlock(config.channels, config.residual_activation)
-                for i in range(config.blocks)
-            ),
+            *blocks,
             *(
                 (nn.BatchNorm2d(config.channels), nn.ReLU())
                 if config.residual_activation == "pre" else ()
             ),
         )
+        context_channels = config.channels
+        if config.two_resolution and config.global_conditioning == "residual":
+            context_channels += config.half_channels
         self.global_projection = (
-            nn.Linear(config.global_inputs, config.channels, bias=False)
+            nn.Linear(config.global_inputs, context_channels, bias=False)
             if config.global_inputs else None
         )
         self.policy_spatial = nn.Conv2d(config.channels, config.policy_hidden, 1)
@@ -281,7 +326,10 @@ class PolicyValueNet(nn.Module):
         if self.config.global_conditioning == "residual":
             trunk = coarse
             for layer in self.trunk:
-                trunk = layer(trunk, context) if isinstance(layer, ResidualBlock) else layer(trunk)
+                if isinstance(layer, (ResidualBlock, WideHalfResolution)):
+                    trunk = layer(trunk, context)
+                else:
+                    trunk = layer(trunk)
         else:
             # Preserve head-only conditioning for existing checkpoints.
             trunk = self.trunk(coarse)
