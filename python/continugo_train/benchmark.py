@@ -47,7 +47,10 @@ def positive_list(value: str) -> list[int]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--diameters", type=positive_list, default=[110, 76, 52])
+    grids = parser.add_mutually_exclusive_group()
+    grids.add_argument("--board-sizes", type=positive_list, help="nominal sizes (default 9,13,19)")
+    grids.add_argument("--diameters", type=positive_list, help="legacy schema-7 grids by stone diameter")
+    parser.add_argument("--feature-schema", type=int, choices=(7, 8))
     parser.add_argument("--batch-sizes", type=positive_list, default=[1, 4])
     parser.add_argument(
         "--actions",
@@ -77,9 +80,16 @@ def main() -> None:
     if (
         (args.actions and args.actions > COORDINATE_ACTIONS)
         or args.warmup < 0
-        or max(args.diameters) > 1000
+        or (args.diameters and max(args.diameters) > 1000)
+        or (args.board_sizes and max(args.board_sizes) > 500)
     ):
-        parser.error("actions <= 1000000, diameters <= 1000, warmup >= 0 required")
+        parser.error("actions <= 1000000, diameters <= 1000, board sizes <= 500, warmup >= 0 required")
+    schema = args.feature_schema or (7 if args.diameters else 8)
+    if args.diameters and schema != 7:
+        parser.error("schema 8 requires board sizes, not diameters")
+    cases = [(d, None) for d in args.diameters] if args.diameters else [
+        (2 * (500 // n), n) for n in (args.board_sizes or [9, 13, 19])
+    ]
     device = torch.device(
         "cuda"
         if args.device == "auto" and torch.cuda.is_available()
@@ -90,13 +100,13 @@ def main() -> None:
     torch.set_num_threads(args.threads)
     torch.manual_seed(0)
     config = NetworkConfig(**{name: getattr(args, name) for name in asdict(NetworkConfig())})
-    model = PolicyValueNet(config).to(device)
+    model = PolicyValueNet(config, feature_schema=schema).to(device)
     parameters = sum(p.numel() for p in model.parameters())
     name = torch.cuda.get_device_name(device) if device.type == "cuda" else platform.processor()
     print(
         f"SYNTHETIC FP32 eager; torch={torch.__version__}; device={device} {name}; "
         f"threads={args.threads}; parameters={parameters}; warmup={args.warmup}; "
-        f"iterations={args.iterations}; samples_per_diameter={args.samples_per_diameter}",
+        f"iterations={args.iterations}; samples_per_diameter={args.samples_per_diameter}; schema={schema}",
         flush=True,
     )
     print(f"config={asdict(config)}", flush=True)
@@ -131,15 +141,18 @@ def main() -> None:
             flush=True,
         )
 
-    def run_case(diameter: int, batch: int) -> None:
+    def run_case(diameter: int, size: int | None, batch: int) -> None:
         model.zero_grad(set_to_none=True)
-        resolution = resolution_for_diameter(diameter, args.samples_per_diameter)
+        resolution = (size * args.samples_per_diameter if schema == 8 else
+                      resolution_for_diameter(diameter, args.samples_per_diameter))
+        if not 2 <= resolution <= 2048:
+            parser.error("grid width must be in 2..=2048")
         coarse = torch.randn(batch, config.input_planes, resolution, resolution, device=device)
         cells = args.top_cells + args.exploration_cells
         if args.actions:
             cells = max(1, round(args.actions * resolution**2 / COORDINATE_ACTIONS))
         chosen = torch.linspace(0, resolution**2 - 1, min(cells, resolution**2)).long().tolist()
-        actions = cell_actions(chosen, resolution).to(device)
+        actions = cell_actions(chosen, resolution, schema).to(device)
         count = actions.numel()
         exact = torch.randn(batch, count, config.move_features, device=device)
         legal = torch.rand(batch, count, device=device) > 0.1
@@ -214,9 +227,9 @@ def main() -> None:
         measure(coarse_step, diameter, resolution, batch, "coarse_step", count)
         measure(full_step, diameter, resolution, batch, "full_step", count)
 
-    for diameter in args.diameters:
+    for diameter, size in cases:
         for batch in args.batch_sizes:
-            run_case(diameter, batch)
+            run_case(diameter, size, batch)
 
 
 if __name__ == "__main__":

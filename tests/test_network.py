@@ -84,10 +84,14 @@ class NetworkTests(unittest.TestCase):
             model.policy_score.bias.zero_()
         spatial = torch.zeros(1, 4, 2, 2)
         spatial[0, 0] = torch.tensor([[0.0, 1.0], [2.0, 3.0]])
-        actions = torch.tensor([0, 999, 999000, 999999, 500500])
-        exact = torch.zeros(1, 5, 2)
+        actions = torch.tensor([0, 999, 999000, 999999, 500500, 250250, 750750])
+        exact = torch.zeros(1, 7, 2)
         logits = model.score_chunk(spatial, exact, actions)
-        torch.testing.assert_close(logits, torch.tensor([[0.0, 1.0, 2.0, 3.0, 1500 / 999]]))
+        torch.testing.assert_close(logits, torch.tensor([[0.0, 1.0, 2.0, 3.0, 1.5, 0.0, 3.0]]))
+        legacy = PolicyValueNet(small_config(), feature_schema=7).eval()
+        legacy.load_state_dict(model.state_dict())
+        torch.testing.assert_close(legacy.score_chunk(spatial, exact, actions),
+                                   torch.tensor([[0.0, 1.0, 2.0, 3.0, 1500/999, 750/999, 2250/999]]))
         # Identical coarse context, neighboring coordinates, different exact feature.
         spatial.zero_()
         exact = torch.tensor([[[0.0, 0.0], [1.0, 0.0]]])

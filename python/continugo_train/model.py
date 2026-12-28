@@ -14,12 +14,13 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
-from .feature_schemas import SCHEMA7_GLOBAL_FEATURES
+from .feature_schemas import SCHEMA7_GLOBAL_FEATURES, SCHEMA8, SCHEMA_VERSION
 from .features import COARSE_PLANES, MOVE_FEATURES
 
 COORD_RANGE = 1000
 COORDINATE_ACTIONS = COORD_RANGE**2
-POLICY_VERSION = "cells-v1"
+LEGACY_POLICY_VERSION = "cells-v1"
+POLICY_VERSION = "centered-cells-v1"
 VALUE_VERSION = "shared-gaussian-linear-v2"
 LEGACY_VALUE_VERSION = "shared-gaussian-v1"
 TRUNK_VERSION = "global-pooling-scalars-v1"
@@ -28,19 +29,23 @@ GLOBAL_FEATURES = SCHEMA7_GLOBAL_FEATURES
 SCORE_STDEV_FLOOR = 0.001
 
 
-def cell_ids(actions: Tensor, resolution: int) -> Tensor:
-    """Same integer partition as Rust cells::cell; actions exclude pass."""
-    x = (actions.remainder(1000) * (resolution - 1) + 499).div(999, rounding_mode="floor")
-    y = (actions.div(1000, rounding_mode="floor") * (resolution - 1) + 499).div(
-        999, rounding_mode="floor"
-    )
+def _axis_cells(coordinates: Tensor, resolution: int, schema: int) -> Tensor:
+    if schema == SCHEMA8:
+        return (coordinates * resolution).div(1000, rounding_mode="floor")
+    return (coordinates * (resolution - 1) + 499).div(999, rounding_mode="floor")
+
+
+def cell_ids(actions: Tensor, resolution: int, schema: int = SCHEMA_VERSION) -> Tensor:
+    """Same integer partition as Rust; actions exclude pass."""
+    x = _axis_cells(actions.remainder(1000), resolution, schema)
+    y = _axis_cells(actions.div(1000, rounding_mode="floor"), resolution, schema)
     return x + resolution * y
 
 
-def cell_actions(cells: list[int], resolution: int) -> Tensor:
+def cell_actions(cells: list[int], resolution: int, schema: int = SCHEMA_VERSION) -> Tensor:
     """Enumerate complete cells for synthetic benchmarks/geometry checks, not rules."""
     axis = torch.arange(1000)
-    owners = (axis * (resolution - 1) + 499).div(999, rounding_mode="floor")
+    owners = _axis_cells(axis, resolution, schema)
     result = []
     for cell in sorted(set(cells)):
         if not 0 <= cell < resolution**2:
@@ -50,9 +55,10 @@ def cell_actions(cells: list[int], resolution: int) -> Tensor:
     return torch.cat(result) if result else torch.empty(0, dtype=torch.int64)
 
 
-def local_log_probs(scores: Tensor, actions: Tensor, legal: Tensor, resolution: int) -> Tensor:
+def local_log_probs(scores: Tensor, actions: Tensor, legal: Tensor, resolution: int,
+                    schema: int = SCHEMA_VERSION) -> Tensor:
     """Segmented legal softmax. Empty/all-illegal cells remain -inf, never NaN."""
-    cells = cell_ids(actions, resolution).expand(scores.shape[0], -1)
+    cells = cell_ids(actions, resolution, schema).expand(scores.shape[0], -1)
     masked = scores.masked_fill(~legal, -torch.inf)
     maxima = scores.new_full((scores.shape[0], resolution**2), -torch.inf)
     maxima.scatter_reduce_(1, cells, masked.detach(), reduce="amax", include_self=True)
@@ -199,8 +205,9 @@ class GlobalPoolingBlock(ResidualBlock):
 
 
 class PolicyValueNet(nn.Module):
-    def __init__(self, config: NetworkConfig | None = None) -> None:
+    def __init__(self, config: NetworkConfig | None = None, *, feature_schema=SCHEMA_VERSION) -> None:
         super().__init__()
+        self.feature_schema = feature_schema
         self.config = config = config or NetworkConfig()
         self.trunk = nn.Sequential(
             nn.Conv2d(config.input_planes, config.channels, 3, padding=1, bias=False),
@@ -362,8 +369,14 @@ class PolicyValueNet(nn.Module):
             actions = actions[None].expand(spatial.shape[0], -1)
         x = actions.remainder(COORD_RANGE).to(spatial.dtype)
         y = actions.div(COORD_RANGE, rounding_mode="floor").to(spatial.dtype)
-        grid = torch.stack((x, y), dim=-1) * (2.0 / (COORD_RANGE - 1)) - 1.0
-        sampled = F.grid_sample(spatial, grid[:, None], mode="bilinear", align_corners=True)
+        centered = self.feature_schema == SCHEMA8
+        extent = COORD_RANGE if centered else COORD_RANGE - 1
+        grid = torch.stack((x, y), dim=-1) * (2.0 / extent) - 1.0
+        # All legal coordinates are inside the outermost v8 centers at the
+        # default density. Replicate edge features for coarser grids/diagnostics.
+        sampled = F.grid_sample(spatial, grid[:, None], mode="bilinear",
+                                padding_mode="border" if centered else "zeros",
+                                align_corners=not centered)
         hidden = sampled.squeeze(2).transpose(1, 2) + self.policy_exact(exact)
         return self.policy_score(F.relu(hidden)).squeeze(-1)
 
@@ -401,8 +414,8 @@ class PolicyValueNet(nn.Module):
             for start in range(0, count, self.config.chunk_size)
         ]
         scores = torch.cat(chunks, dim=1)
-        cells = cell_ids(actions, spatial.shape[-1]).expand(batch, -1)
-        local = local_log_probs(scores, actions, legal, spatial.shape[-1])
+        cells = cell_ids(actions, spatial.shape[-1], self.feature_schema).expand(batch, -1)
+        local = local_log_probs(scores, actions, legal, spatial.shape[-1], self.feature_schema)
         return torch.cat((local + coarse.gather(1, cells), coarse[:, -1:]), dim=1)
 
     def forward(

@@ -4,7 +4,7 @@ The geometry proposal policy replaces exhaustive coordinate enumeration inside
 selected coarse cells with a small set of geometric alternatives. The coarse NN,
 exact shortlisted features, fine NN scorer and MCTS are unchanged.
 
-The policy is the **schema-5/6/7 inference default**, including neural self-play,
+The policy is the **schema-5 through schema-8 inference default**, including neural self-play,
 arena and `infer`; see the [soft budget and bounds](constants.md#candidate-domain-choices). `infer --geometry-budget N` overrides the
 budget; `infer --complete-cells` selects complete-cell reference analysis.
 Legacy schema-4 models retain complete-cell inference. `proposal-view` visualizes
@@ -168,7 +168,7 @@ describes the earlier prescored generator, not this implementation.
 - These sources do not guarantee rare splitting moves or tactical/playing-strength
   equivalence to complete-cell searches. Teacher-search coverage, equivalent
   tactical outcomes and equal-wall-clock strength remain unverified.
-- Training retains the complete-cell `cells-v1` objective, distinct from native
+- Training retains the complete-cell objective, distinct from native
   inference's restricted-domain normalization. A candidate-only training objective
   would require persisted/reconstructed domains and seeds, matching local target
   normalization, and versioned metadata. A shortlist must not be treated as a

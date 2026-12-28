@@ -1,10 +1,39 @@
-# Real neural features — schema version 7
+# Real neural features — schema version 8
+
+## Schema 8 contract
+
+Fresh training and standalone extraction default to **schema 8**. It keeps
+schema 7's 17 coarse planes, 9 exact fields, and 2 global inputs, but changes the
+raster and the four directional border inputs. Models select their own schema
+from metadata, so existing v7 models retain their original inputs.
+
+- **Raster:** A nominal `N × N` board uses `W = N × density` cells per side:
+  `4N` at the default density, with exactly nested `2N` and `N` grids. Along
+  each physical axis `[0,1000]`, edges are `i × 1000 / W` and centers are
+  `(i + 0.5) × 1000 / W`. Inputs and ownership labels share those control
+  volumes; each pixel has equal area. Full grids have 5–10% fewer cells than v7
+  on the six campaign board sizes (shape reduction, not measured speedup).
+- **Policy cells:** `floor(x × W / 1000)` owns integer coordinate `x`; the
+  higher-index cell owns an internal edge. The exact scorer samples at the
+  physical move location with `align_corners=False` and border padding. V7
+  keeps `align_corners=True` and its original endpoint grid.
+- **Borders:** Left/right/top/bottom start at zero on the outermost cell
+  centers and increase by `0.025` per cell inward, capped at 1. Exact move
+  fields evaluate the same ramps at fractional cell-center coordinates,
+  including illegal rows. The move legality mask is unchanged.
+- **D4:** V8 reflects at `1000 − x`; v7 keeps `999 − x`. A move on a cell edge
+  may change cell ownership under reflection. Training packets include the
+  inverse images of all D4 target cells so each augmented target has its full
+  normalization set. Coordinates reflected outside the action domain are
+  already illegal and stay masked. Explicit inference cells are not expanded.
+
+The `CGFEAT02` payload uses the same layout as v7 with schema tag 8. Model
+metadata uses `policy: centered-cells-v1` (v7 uses `cells-v1`). Rebuild derived
+feature caches and start fresh weights; reuse validated source SGFs.
 
 ## Schema 7 contract
 
-**Schema 7 is finalized.** Future input-contract changes require a new schema version.
-
-Fresh training/extraction uses **schema 7: 17 coarse planes and 9 exact fields**.
+Schema 7 has **17 coarse planes and 9 exact fields**.
 It adds three recent-move location planes immediately after occupancy; all
 schema-6 geometry, scaling, exact fields and legality remain unchanged.
 Two global scalars provide raster width and side-to-move-relative **komi**;
@@ -123,7 +152,7 @@ schema is 6, coarse-plane count 14 and exact width 9; payload shapes are
 **The remainder describes schema 5 and shared geometry, labels and transport.
 Its channel indices, uncapped counts, 0.30-radius group bridges and absence of
 per-group area integration remain the schema-5 inference contract; they do not
-apply to schemas 6/7. Schema 7 is the fresh-training default above.**
+apply to schemas 6–8. The schema-8 grid and border changes are described above.**
 
 **On 2026-11-08 the user explicitly reopened unused schema 5 and replaced the
 local-liberty-footprint scalar with binary `splits_friendly_region`.** There are

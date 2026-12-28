@@ -237,13 +237,25 @@ impl ReplayGame {
     }
 
     pub fn info(&self, samples_per_diameter: usize) -> Result<GameInfo, String> {
+        self.info_with_schema(samples_per_diameter, crate::features::SCHEMA_VERSION)
+    }
+
+    pub fn info_with_schema(
+        &self,
+        samples_per_diameter: usize,
+        schema: u32,
+    ) -> Result<GameInfo, String> {
         let game = &self.positions[0];
         Ok(GameInfo {
             game_id: self.game_id.clone(),
             board_size: game.board().size(),
             komi: game.komi(),
             diameter: game.board().diameter(),
-            resolution: crate::features::resolution(game.board().diameter(), samples_per_diameter)?,
+            resolution: crate::features::resolution_for_board(
+                game.board(),
+                samples_per_diameter,
+                schema,
+            )?,
             moves: self.policies.len(),
             root_comment: self.root_comment.clone(),
             result: self.result.clone(),

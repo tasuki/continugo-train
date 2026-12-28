@@ -21,7 +21,7 @@ pub fn game_score(game: &continugo_rules::Game, areas: territory::Areas) -> f64 
     normalized_score(areas) - game.komi() / f64::from(game.board().size()).powi(2)
 }
 
-type Raster = (usize, Arc<Vec<f32>>);
+type Raster = ((usize, bool), Arc<Vec<f32>>);
 
 pub struct FinalTargets {
     pub score: f32,
@@ -42,14 +42,19 @@ impl FinalTargets {
     }
 
     pub fn ownership(&self, resolution: usize) -> Arc<Vec<f32>> {
+        self.ownership_with_schema(resolution, 7)
+    }
+
+    pub fn ownership_with_schema(&self, resolution: usize, schema: u32) -> Arc<Vec<f32>> {
+        let key = (resolution, schema == crate::features::schema8::VERSION);
         let mut cached = self.raster.lock().expect("target raster lock");
-        if let Some((size, raster)) = &*cached
-            && *size == resolution
+        if let Some((cached_key, raster)) = &*cached
+            && *cached_key == key
         {
             return Arc::clone(raster);
         }
         let cells = self.cells.get_or_init(|| territory::cells(&self.stones));
-        let bounds = raster_bounds(resolution);
+        let bounds = crate::cells::Partition::new(resolution, schema).bounds();
         let mut raster = vec![0.0f64; resolution * resolution];
         for cell in cells {
             if cell.polygon.is_empty() {
@@ -110,7 +115,7 @@ impl FinalTargets {
                 .map(|v| v.clamp(-1.0, 1.0) as f32)
                 .collect(),
         );
-        *cached = Some((resolution, Arc::clone(&raster)));
+        *cached = Some((key, Arc::clone(&raster)));
         raster
     }
 }

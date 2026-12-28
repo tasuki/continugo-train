@@ -3,18 +3,29 @@
 use continugo_rules::Game;
 
 pub(super) struct UselessMovePenalty {
-    pub resolution: usize,
+    grid: crate::cells::Partition,
     pub points: Vec<f32>,
     // Cached root-local score utility differences, never backed up.
     costs: Vec<f64>,
 }
 
 impl UselessMovePenalty {
+    #[cfg(test)]
     pub fn new(
         game: &Game,
         ownership: &[f32],
         maximum: f64,
         utility_per_point: f64,
+    ) -> Result<Self, String> {
+        Self::with_schema(game, ownership, maximum, utility_per_point, 7)
+    }
+
+    pub fn with_schema(
+        game: &Game,
+        ownership: &[f32],
+        maximum: f64,
+        utility_per_point: f64,
+        schema: u32,
     ) -> Result<Self, String> {
         let n = ownership.len().isqrt();
         if n < 2
@@ -56,9 +67,9 @@ impl UselessMovePenalty {
             regions += 1;
         }
         let mut cleanup = vec![false; regions];
-        let edges = crate::targets::raster_bounds(n);
+        let grid = crate::cells::Partition::new(n, schema);
+        let edges = grid.bounds();
         let r = f64::from(game.board().stone_radius());
-        let scale = (n - 1) as f64 / 999.0;
         for stone in game
             .position()
             .stones()
@@ -68,9 +79,9 @@ impl UselessMovePenalty {
             let cx = f64::from(stone.spot.x);
             let cy = f64::from(stone.spot.y);
             let bounds = |c: f64| {
-                let lo = (((c - r) * scale).floor() as isize - 1).max(0) as usize;
-                let hi = (((c + r) * scale).ceil() as usize + 1).min(n - 1);
-                lo..=hi
+                let lo = edges.partition_point(|&e| e <= c - r).saturating_sub(1);
+                let hi = edges.partition_point(|&e| e < c + r).min(n);
+                lo..hi
             };
             for y in bounds(cy) {
                 let dy = (edges[y] - cy).max(0.0).max(cy - edges[y + 1]);
@@ -99,7 +110,7 @@ impl UselessMovePenalty {
             })
             .collect();
         Ok(Self {
-            resolution: n,
+            grid,
             costs: points
                 .iter()
                 .map(|&p| f64::from(p) * utility_per_point)
@@ -133,14 +144,14 @@ impl UselessMovePenalty {
     }
 
     pub fn points_at(&self, action: crate::action::Action) -> f64 {
-        f64::from(self.points[crate::cells::cell(action.index(), self.resolution)])
+        f64::from(self.points[self.grid.cell(action.index())])
     }
 
     pub fn utility(&self, action: crate::action::Action) -> f64 {
         if action == crate::action::Action::PASS {
             return 0.0;
         }
-        self.costs[crate::cells::cell(action.index(), self.resolution)]
+        self.costs[self.grid.cell(action.index())]
     }
 }
 

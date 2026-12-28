@@ -17,7 +17,7 @@ from pathlib import Path
 import torch
 
 from .data import scan_corpus
-from .features import FeatureClient, FeatureProfile, inspect_game
+from .features import SCHEMA_VERSION, FeatureClient, FeatureProfile, inspect_game
 from .memory import GpuMemorySampler
 from .model import NetworkConfig, PolicyValueNet
 from .paths import ROOT, new_run_directory
@@ -105,7 +105,7 @@ def measured_command(command, stem, environment, *, profile_gpu=False):
     }
 
 
-def transport_samples(games, iterations):
+def transport_samples(games, iterations, *, density=4, feature_schema=SCHEMA_VERSION):
     """Warm persistent production feature protocol, including decoding/tensor copies.
 
     Includes Rust extraction/serialization/pipe wait; not a pure pipe bandwidth
@@ -123,11 +123,13 @@ def transport_samples(games, iterations):
                 (plies[0], plies[len(plies) // 2], plies[-1]),
                 strict=True,
             ):
-                client.load(game.path, ply, file_sha256=game.file_sha256)
+                client.load(game.path, ply, density=density, file_sha256=game.file_sha256,
+                            feature_schema=feature_schema)
                 profile = FeatureProfile()
                 started = time.perf_counter()
                 for _ in range(iterations):
-                    sample = client.load(game.path, ply, file_sha256=game.file_sha256)
+                    sample = client.load(game.path, ply, density=density, file_sha256=game.file_sha256,
+                                         feature_schema=feature_schema)
                     profile.add(client.process.pid, client.last_profile)
                 seconds = time.perf_counter() - started
                 results.append(
@@ -362,18 +364,22 @@ def main(argv=None):
     )
     report["selfplay"] = {**json.loads(stats_path.read_text()), **process}
     save()
-    corpus = scan_corpus([str(p) for p in (args.data or [games_path])], 4, args.seed, 0.25)
+    spec = checkpoint["feature_spec"]
+    density, schema = spec["samples_per_diameter"], spec["schema"]
+    corpus = scan_corpus([str(p) for p in (args.data or [games_path])], density, args.seed, 0.25,
+                         feature_schema=schema)
     report["corpus"] = {
         "manifest": corpus.manifest(),
         "skipped": corpus.skipped,
         "fingerprint": corpus.fingerprint,
     }
     report["training_transport"] = transport_samples(
-        corpus.train + corpus.validation, args.iterations
+        corpus.train + corpus.validation, args.iterations, density=density, feature_schema=schema
     )
     save()
     options = Options(
         batch_size=args.batch_size,
+        samples_per_diameter=density,
         workers=args.workers,
         steps_per_epoch=args.steps,
         positions_per_game=args.positions_per_game,
@@ -389,7 +395,8 @@ def main(argv=None):
     for detailed in (False, True):
         print(f"training {'synchronized stages' if detailed else 'baseline'}", flush=True)
         torch.manual_seed(args.seed)
-        model = PolicyValueNet(NetworkConfig.from_checkpoint(checkpoint["config"])).to(device)
+        model = PolicyValueNet(NetworkConfig.from_checkpoint(checkpoint["config"]),
+                               feature_schema=schema).to(device)
         model.load_state_dict(checkpoint["model"])
         optimizer = torch.optim.SGD(
             model.parameters(),

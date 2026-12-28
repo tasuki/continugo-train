@@ -7,6 +7,8 @@ from dataclasses import replace
 
 import torch
 
+from .feature_schemas import SCHEMA8
+
 
 def augment_sample(sample, symmetry: int):
     """Return a non-mutating view/copy under one of eight square symmetries."""
@@ -16,13 +18,15 @@ def augment_sample(sample, symmetry: int):
         return sample
     rotations, reflection = symmetry % 4, symmetry // 4
     borders = [0, 1, 2, 3]  # left, right, top, bottom
+    centered = sample.feature_schema == SCHEMA8
+    extent = 1000 if centered else 999
     x = sample.actions.remainder(1000)
     y = sample.actions.div(1000, rounding_mode="floor")
     if reflection:
-        x = 999 - x
+        x = extent - x
         borders = [borders[i] for i in (1, 0, 2, 3)]
     for _ in range(rotations):
-        x, y = y, 999 - x
+        x, y = y, extent - x
         borders = [borders[i] for i in (2, 3, 1, 0)]
 
     def spatial(tensor):
@@ -34,5 +38,13 @@ def augment_sample(sample, symmetry: int):
     coarse[-4:] = coarse[-4:][borders]
     exact = sample.exact.clone()
     exact[:, -4:] = sample.exact[:, -4:][:, borders]
+    legal = sample.legal
+    if centered:
+        # Reflection can send coordinate 0 to 1000. These rows were already
+        # illegal: keep their slots for sparse policy indices, using a masked ID.
+        inside = (x < 1000) & (y < 1000)
+        legal = legal & inside
+        x = x.masked_fill(~inside, 0)
+        y = y.masked_fill(~inside, 0)
     return replace(sample, coarse=coarse, exact=exact, actions=x + 1000 * y,
-                   ownership=spatial(sample.ownership))
+                   legal=legal, ownership=spatial(sample.ownership))

@@ -13,7 +13,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
-from .features import ownership_weights
+from .features import SCHEMA_VERSION, ownership_weights
 
 
 class Losses(NamedTuple):
@@ -117,6 +117,7 @@ def joint_loss(
     score_weight=0.5,
     ownership_weight=0.5,
     policy_weights=None,
+    feature_schema=SCHEMA_VERSION,
 ):
     base = hierarchical_policy_value_loss(
         log_probs, values, target_indices, visits, outcomes, policy_weights=policy_weights
@@ -146,7 +147,7 @@ def joint_loss(
     # Proper Gaussian scoring rule: both mean and uncertainty learn from final
     # margins. No sign-agreement constraint: P(win) and E[margin] may disagree.
     score = F.gaussian_nll_loss(scores, score_targets, score_stdev.square(), eps=1e-6)
-    weights = ownership_weights(ownership.shape[-1], device=ownership.device)
+    weights = ownership_weights(ownership.shape[-1], device=ownership.device, schema=feature_schema)
     owned = ((ownership - ownership_targets).square() * weights).sum(dim=(-2, -1)).mean()
     return AuxiliaryLosses(
         base.total + score_weight * score + ownership_weight * owned,

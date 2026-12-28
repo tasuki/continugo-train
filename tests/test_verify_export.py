@@ -15,7 +15,7 @@ class VerifyExportTests(unittest.TestCase):
         saved = {
             "epoch": 1,
             "config": {"channels": 64, "top_cells": 32, "exploration_cells": 16},
-            "feature_spec": {},
+            "feature_spec": {"schema": 7},
             "model": {},
         }
         metadata = {
@@ -24,7 +24,7 @@ class VerifyExportTests(unittest.TestCase):
             "network_name": "test",
             "progress": {},
             "config": {"channels": 64},
-            "feature_spec": {},
+            "feature_spec": {"schema": 7},
         }
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

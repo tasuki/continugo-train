@@ -25,6 +25,8 @@ from .feature_schemas import (
     SCHEMA5,
     SCHEMA6,
     SCHEMA7,
+    SCHEMA8,
+    SCHEMA_VERSION,
     SCHEMA7_COARSE_PLANES,
     SCHEMA7_MOVE_FEATURES,
     SUPPORTED_SCHEMAS,
@@ -32,7 +34,6 @@ from .feature_schemas import (
     move_features,
 )
 
-SCHEMA_VERSION = SCHEMA7  # Default extraction/training schema.
 POINT_SAMPLED_SCHEMA = SCHEMA4
 COARSE_PLANES = SCHEMA7_COARSE_PLANES
 MOVE_FEATURES = SCHEMA7_MOVE_FEATURES
@@ -44,8 +45,10 @@ LEGACY_TARGET_VERSION = "final-area-v1"
 HEADER = struct.Struct("<8s11If2If")
 
 
-def ownership_weights(resolution: int, *, device="cpu") -> Tensor:
-    """Area fractions about Rust's rounded raster sample locations."""
+def ownership_weights(resolution: int, *, device="cpu", schema=SCHEMA_VERSION) -> Tensor:
+    """Area fractions of the schema's control volumes."""
+    if schema == SCHEMA8:
+        return torch.full((resolution, resolution), 1.0 / resolution**2, device=device)
     i = torch.arange(resolution, device=device, dtype=torch.int64)
     samples = ((i * 999 + (resolution - 1) // 2) // (resolution - 1)).float()
     bounds = torch.cat(
@@ -162,6 +165,7 @@ def decode_sample(
         not 1 <= size <= 500
         or not 2 <= diameter <= 1000
         or not 2 <= resolution <= 2048
+        or (version == SCHEMA8 and resolution != size * density)
         or player not in (0, 1)
         or labeled not in (0, 1)
         or full not in (0, 1)
@@ -172,7 +176,7 @@ def decode_sample(
         raise ValueError("invalid feature dimensions or flags")
     expected = (
         HEADER.size
-        + (4 if version == SCHEMA7 else 0)
+        + (4 if version >= SCHEMA7 else 0)
         + 4 * (planes + 1) * resolution**2
         + 4 * count * fields
         + 5 * count
@@ -189,7 +193,7 @@ def decode_sample(
         offset += amount * np.dtype(dtype).itemsize
         return value
 
-    komi = float(array("<f4", (1,))[0]) if version == SCHEMA7 else 0.0
+    komi = float(array("<f4", (1,))[0]) if version >= SCHEMA7 else 0.0
     if not math.isfinite(komi):
         raise ValueError("invalid komi scalar")
     coarse = array("<f4", (planes, resolution, resolution)).copy()
@@ -201,7 +205,7 @@ def decode_sample(
     ownership = array("<f4", (resolution, resolution)).copy()
     if (
         not np.isfinite(score)
-        or (version != SCHEMA7 and abs(score) > 1)
+        or (version < SCHEMA7 and abs(score) > 1)
         or not np.isfinite(ownership).all()
         or (np.abs(ownership) > 1).any()
     ):
@@ -215,7 +219,7 @@ def decode_sample(
     if (
         not np.isfinite(coarse).all()
         or ((coarse[:2] < 0) | (coarse[:2] > 1)).any()
-        or (version in (SCHEMA6, SCHEMA7) and ((coarse < 0) | (coarse > 1)).any())
+        or (version >= SCHEMA6 and ((coarse < 0) | (coarse > 1)).any())
         or (version == POINT_SAMPLED_SCHEMA and ((coarse[:2] != 0) & (coarse[:2] != 1)).any())
         or (version == POINT_SAMPLED_SCHEMA and ((coarse[6:8] != 0) & (coarse[6:8] != 1)).any())
         or (version == SCHEMA5 and ((coarse[4:8] < 0) | (coarse[4:8] > 1)).any())
@@ -228,9 +232,9 @@ def decode_sample(
         )
         or (version == SCHEMA5 and ((exact[:, 6] != 0) & (exact[:, 6] != 1)).any())
         or (version == SCHEMA5 and (exact[raw_legal == 0, :7] != 0).any())
-        or (version in (SCHEMA6, SCHEMA7) and ((exact < 0) | (exact > 1)).any())
-        or (version in (SCHEMA6, SCHEMA7) and (exact[raw_legal == 0, :5] != 0).any())
-        or (version in (SCHEMA6, SCHEMA7) and ((exact[:, 4] != 0) & (exact[:, 4] != 1)).any())
+        or (version >= SCHEMA6 and ((exact < 0) | (exact > 1)).any())
+        or (version >= SCHEMA6 and (exact[raw_legal == 0, :5] != 0).any())
+        or (version >= SCHEMA6 and ((exact[:, 4] != 0) & (exact[:, 4] != 1)).any())
     ):
         raise ValueError(
             "nonfinite features, invalid capture flags/actions or inconsistent legality"
@@ -317,7 +321,8 @@ def feature_binary(binary: str | Path | None = None) -> Path:
     return path
 
 
-def inspect_game(sgf: str | Path, density: int = 4, binary: str | Path | None = None) -> dict:
+def inspect_game(sgf: str | Path, density: int = 4, binary: str | Path | None = None,
+                 *, feature_schema: int = SCHEMA_VERSION) -> dict:
     """Ask Rust for validated metadata/eligible plies, never parse SGF in Python."""
     result = subprocess.run(
         [
@@ -327,6 +332,8 @@ def inspect_game(sgf: str | Path, density: int = 4, binary: str | Path | None = 
             str(sgf),
             "--samples-per-diameter",
             str(density),
+            "--feature-schema",
+            str(feature_schema),
         ],
         capture_output=True,
         check=False,
@@ -420,8 +427,7 @@ class FeatureClient:
             "samples_per_diameter": density,
             "file_sha256": file_sha256,
         }
-        if feature_schema != SCHEMA_VERSION:
-            request["feature_schema"] = feature_schema
+        request["feature_schema"] = feature_schema
         if cells is not None:
             request["cells"] = cells
         if view or view_geometry:

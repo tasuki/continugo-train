@@ -3,7 +3,7 @@
 use super::{Evaluation, LeafEstimate, OnnxEvaluator, cache::Context};
 use crate::{
     buffer_pool::Buffer,
-    features::{FeatureExtractor, resolution},
+    features::{FeatureExtractor, resolution_for_board},
 };
 use continugo_rules::{Action, COORDINATE_ACTIONS, Game};
 use ort::value::Tensor;
@@ -15,7 +15,7 @@ const GEOMETRY_CELL_LIMIT: usize = 3;
 
 /// Drop lower-scoring coordinates before the within-cell softmax. Illegal
 /// coordinates already have a nonfinite score and cannot take up a slot.
-fn cap_geometry_cells(actions: &[Action], scores: &mut [f32], size: usize) {
+fn cap_geometry_cells(actions: &[Action], scores: &mut [f32], grid: crate::cells::Partition) {
     let mut best = BTreeMap::new();
     let missing = usize::MAX;
     for (i, action) in actions.iter().enumerate() {
@@ -24,7 +24,7 @@ fn cap_geometry_cells(actions: &[Action], scores: &mut [f32], size: usize) {
             continue;
         }
         let top = best
-            .entry(crate::cells::cell(action.index(), size))
+            .entry(grid.cell(action.index()))
             .or_insert([missing; GEOMETRY_CELL_LIMIT]);
         if let Some(slot) = top.iter().position(|&other| {
             other == missing
@@ -196,9 +196,10 @@ impl OnnxEvaluator {
             if let Some(j) = games[..i].iter().position(|other| *other == *game) {
                 duplicates.push((i, j));
             } else {
-                let size = resolution(
-                    game.board().diameter(),
+                let size = resolution_for_board(
+                    game.board(),
                     self.metadata.feature_spec.samples_per_diameter,
+                    self.feature_schema(),
                 )?;
                 pending.entry(size).or_default().push(i);
             }
@@ -260,7 +261,7 @@ impl OnnxEvaluator {
                 "coarse".into(),
                 coarse.tensor([batch, planes, size, size])?.into(),
             )];
-            let encoded = if schema == 7 {
+            let encoded = if schema >= 7 {
                 let komi: Vec<f32> = indices
                     .iter()
                     .map(|&i| {
@@ -334,7 +335,7 @@ impl OnnxEvaluator {
             }
             for (row, i) in indices.into_iter().enumerate() {
                 // Legacy score heads predict raw territory, not net compensation.
-                let k = if schema == 7 {
+                let k = if schema >= 7 {
                     0.0
                 } else {
                     games[i].komi() / f64::from(games[i].board().size()).powi(2)
@@ -389,12 +390,17 @@ impl OnnxEvaluator {
                 .map(move |chunk| (size, chunk))
         });
         for (size, indices) in groups {
+            let grid = crate::cells::Partition::new(size, self.feature_schema());
             let batch = indices.len();
             let tick = Instant::now();
             let extractors: Vec<_> = indices
                 .iter()
                 .map(|&i| {
-                    FeatureExtractor::for_moves(queries[i].0, self.metadata.feature_spec.schema)
+                    FeatureExtractor::for_moves_with_density(
+                        queries[i].0,
+                        self.feature_schema(),
+                        self.samples_per_diameter(),
+                    )
                 })
                 .collect::<Result<_, _>>()?;
             let seconds = tick.elapsed().as_secs_f64();
@@ -463,12 +469,7 @@ impl OnnxEvaluator {
                     self.stats.selected_cells += selected.len() as u64;
                     if let Some(budget) = self.geometry_budget {
                         let tick = Instant::now();
-                        let generate = if self.profile_coarse {
-                            crate::geometry_proposals::generate_profiled
-                        } else {
-                            crate::geometry_proposals::generate
-                        };
-                        let shortlist = generate(
+                        let shortlist = crate::geometry_proposals::generate_with_schema(
                             queries[i].0,
                             queries[i]
                                 .1
@@ -479,6 +480,8 @@ impl OnnxEvaluator {
                             &selected,
                             budget,
                             queries[i].2,
+                            self.feature_schema(),
+                            self.profile_coarse,
                         )?;
                         self.stats.proposal_seconds += tick.elapsed().as_secs_f64();
                         if let Some(profile) = &shortlist.profile {
@@ -488,7 +491,7 @@ impl OnnxEvaluator {
                         self.stats.proposal_overflow += shortlist.protected_overflow as u64;
                         Ok(shortlist.actions())
                     } else {
-                        Ok(crate::cells::actions(&selected, size))
+                        Ok(grid.actions(&selected))
                     }
                 })
                 .collect::<Result<_, String>>()?;
@@ -504,6 +507,7 @@ impl OnnxEvaluator {
                     score: queries[i].1.score,
                     score_stdev: queries[i].1.score_stdev,
                     ownership: queries[i].1.ownership.clone(),
+                    feature_schema: self.feature_schema(),
                     // Dense IDs are only the search interface, not dense rules work.
                     logits: vec![f32::NEG_INFINITY; COORDINATE_ACTIONS as usize + 1],
                     legal: vec![0; COORDINATE_ACTIONS as usize],
@@ -581,18 +585,18 @@ impl OnnxEvaluator {
             }
             for (row, &i) in indices.iter().enumerate() {
                 if self.geometry_budget.is_some() {
-                    cap_geometry_cells(&actions[row], &mut raw[row], size);
+                    cap_geometry_cells(&actions[row], &mut raw[row], grid);
                 }
                 let context = &queries[i].1;
                 let mut maxima = Buffer::filled(size * size, f64::NEG_INFINITY);
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
-                    let cell = crate::cells::cell(action.index(), size);
+                    let cell = grid.cell(action.index());
                     maxima[cell] = maxima[cell].max(f64::from(score));
                 }
                 let mut sums = Buffer::filled(size * size, 0.0f64);
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
                     if score.is_finite() {
-                        let cell = crate::cells::cell(action.index(), size);
+                        let cell = grid.cell(action.index());
                         sums[cell] += (f64::from(score) - maxima[cell]).exp();
                     }
                 }
@@ -610,7 +614,7 @@ impl OnnxEvaluator {
                 let evaluation = result[i].as_mut().unwrap();
                 for (action, &score) in actions[row].iter().zip(&raw[row]) {
                     if score.is_finite() {
-                        let cell = crate::cells::cell(action.index(), size);
+                        let cell = grid.cell(action.index());
                         let local_logp = f64::from(score) - maxima[cell] - sums[cell].ln();
                         let index = action.index() as usize;
                         evaluation.legal[index] = 1;
@@ -636,7 +640,7 @@ mod tests {
             [5, 6, 4, 3, 7, 8, 970, 971, 999_002].map(|id| Action::from_index(id).unwrap());
         let absent = f32::NEG_INFINITY;
         let mut scores = [2.0, 0.0, 2.0, 2.0, absent, 3.0, 0.0, absent, absent];
-        cap_geometry_cells(&actions, &mut scores, 2);
+        cap_geometry_cells(&actions, &mut scores, crate::cells::Partition::new(2, 7));
         assert_eq!(
             scores,
             [absent, absent, 2.0, 2.0, absent, 3.0, 0.0, absent, absent]

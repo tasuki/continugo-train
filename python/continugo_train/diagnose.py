@@ -65,10 +65,11 @@ def diagnose(checkpoint, data, *, device="cpu", max_games=32, binary=None):
     raw = Path(checkpoint).read_bytes()
     saved = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     density = saved["feature_spec"]["samples_per_diameter"]
-    if saved["feature_spec"] != feature_spec(density):
+    schema = saved["feature_spec"]["schema"]
+    if saved["feature_spec"] != feature_spec(density, schema=schema):
         raise ValueError("incompatible checkpoint; use a new score/ownership model")
     history = checkpoint_splits(saved)
-    games, _ = inspect_corpus(data, density, binary)
+    games, _ = inspect_corpus(data, density, binary, feature_schema=schema)
     games = sorted(
         (g for g in games if history.get(g.game_id) == "validation"), key=lambda g: g.game_id
     )[:max_games]
@@ -78,7 +79,7 @@ def diagnose(checkpoint, data, *, device="cpu", max_games=32, binary=None):
         )
     config = NetworkConfig.from_checkpoint(saved["config"])
     validate_feature_config(config, saved["feature_spec"])
-    model = PolicyValueNet(config).to(device).eval()
+    model = PolicyValueNet(config, feature_schema=schema).to(device).eval()
     model.load_state_dict(saved["model"])
     rows = []
     with FeatureClient(binary) as client, torch.inference_mode():
@@ -88,7 +89,8 @@ def diagnose(checkpoint, data, *, device="cpu", max_games=32, binary=None):
             choices = sorted({0, len(plies) // 2, max(0, len(plies) - 2), len(plies) - 1})
             for index in choices:
                 ply = plies[index]
-                sample = client.load(game.path, ply, density=density, file_sha256=game.file_sha256)
+                sample = client.load(game.path, ply, density=density, file_sha256=game.file_sha256,
+                                     feature_schema=schema)
                 if sample.outcome is None or sample.score is None or sample.ownership is None:
                     raise ValueError("missing final-game targets")
                 _, _, value, score, owned, stdev = model.encode_training(
@@ -96,7 +98,7 @@ def diagnose(checkpoint, data, *, device="cpu", max_games=32, binary=None):
                     torch.tensor([sample.komi], device=device),
                 )
                 truth = sample.ownership.to(device)
-                weights = ownership_weights(game.resolution, device=device)
+                weights = ownership_weights(game.resolution, device=device, schema=schema)
                 v, s = value.item(), score.item()
                 target = (
                     (-1.0 if sample.outcome == 0 else sample.outcome)

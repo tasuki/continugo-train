@@ -71,6 +71,35 @@ fn immutable_kernels_match_scalar_bits_and_reject_other_axes() {
 }
 
 #[test]
+fn centered_kernels_match_reference_without_accepting_legacy_axes() {
+    let spans = [
+        LibertySpan {
+            y: 497,
+            left: 200,
+            right: 700,
+        },
+        LibertySpan {
+            y: 500,
+            left: 300,
+            right: 800,
+        },
+    ];
+    for size in [9, 11, 13, 15, 17, 19] {
+        let board = continugo_rules::Board::new(size).unwrap();
+        let n = 4 * size as usize;
+        let edges = crate::cells::Partition::new(n, 8).bounds();
+        let grid = Grid::new(&edges);
+        assert!(kernel(&grid, board.stone_radius()).is_some());
+        assert_eq!(
+            rasterize(&grid, &spans, board.stone_radius()),
+            grid.footprints_reference(&spans, board.stone_radius())
+        );
+        let legacy_edges = raster_bounds(n);
+        assert!(kernel(&Grid::new(&legacy_edges), board.stone_radius()).is_none());
+    }
+}
+
+#[test]
 fn matches_original_on_fragmented_rows_and_grid_boundaries() {
     let mut rng = rand::rngs::StdRng::seed_from_u64(885522);
     for trial in 0..128 {

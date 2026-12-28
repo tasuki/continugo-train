@@ -48,7 +48,7 @@ they are not upgraded or retrained implicitly.
 
 ## Schema 7 scalar contract
 
-Schema 7 remains open; its number is unchanged. There are still **17 coarse
+Schemas 7 and 8 use the same komi contract. There are **17 coarse
 planes and 9 exact fields**, plus two named globals:
 
 1. `coarse_width_div100`: actual raster width / 100 (unclipped).
@@ -56,7 +56,7 @@ planes and 9 exact fields**, plus two named globals:
 
 The scalar vector is projected into trunk context after normalization, not
 broadcast as another spatial plane. D4 augmentation leaves komi unchanged.
-CGFEAT02 schema-7 packets add one little-endian f32 immediately after the existing
+CGFEAT02 schema-7 and schema-8 packets add one little-endian f32 immediately after the existing
 68-byte header: the signed komi scalar. Legacy packet layouts are unchanged.
 The ONNX encoder takes a separate `komi: [batch]` input; width remains derived
 from raster shape. Both graphs declare the global names in feature metadata.

@@ -40,7 +40,7 @@ fn group_liberty_area_is_per_group_not_the_colour_union() {
             .unwrap()
             .pass()
             .unwrap();
-        let features = FeatureExtractor::new(&game, 4).unwrap();
+        let features = FeatureExtractor::with_schema(&game, 4, 7).unwrap();
         let area = features.resolution.pow(2);
         assert!(
             features.coarse[8 * area..9 * area]
@@ -64,7 +64,7 @@ fn group_liberty_area_is_per_group_not_the_colour_union() {
         assert_ne!(values[0], values[1]);
         let record = game.record();
         let white = Game::from_record_on(board, &record[..record.len() - 1]).unwrap();
-        let enemy = FeatureExtractor::new(&white, 4).unwrap();
+        let enemy = FeatureExtractor::with_schema(&white, 4, 7).unwrap();
         assert_eq!(
             &features.coarse[7 * area..8 * area],
             &enemy.coarse[8 * area..9 * area]
@@ -74,7 +74,7 @@ fn group_liberty_area_is_per_group_not_the_colour_union() {
 
 #[test]
 fn empty_positions_have_real_borders_and_legal_masks_across_sizes() {
-    for (size, resolution) in [(9, 38), (13, 54), (19, 78)] {
+    for (size, resolution) in [(9, 36), (11, 44), (13, 52), (15, 60), (17, 68), (19, 76)] {
         let game = Game::new(Board::new(size).unwrap());
         let features = FeatureExtractor::new(&game, 4).unwrap();
         assert_eq!(features.resolution, resolution);
@@ -129,7 +129,10 @@ fn profiled_coarse_features_preserve_bits_and_count_work() {
         let (legacy, legacy_profile) = FeatureExtractor::profiled_with_schema(&game, 4, 4).unwrap();
         assert_eq!(legacy_profile.capturability.calls, 2);
         let area = ordinary.resolution.pow(2);
-        assert_eq!(&ordinary.coarse[13 * area..], &legacy.coarse[8 * area..]);
+        let v7 = FeatureExtractor::with_schema(&game, 4, 7).unwrap();
+        let old_area = v7.resolution.pow(2);
+        assert_eq!(&v7.coarse[13 * old_area..], &legacy.coarse[8 * old_area..]);
+        assert_eq!(ordinary.coarse[13 * area], 0.0);
         assert_eq!(profile.liberty_area.calls, 2);
         assert_eq!(profile.raster.group_canvas_allocation.calls, 2);
         assert_eq!(profile.raster.group_shared_shapes.calls, 2);
@@ -335,7 +338,7 @@ fn exact_features_distinguish_touching_connections_captures_and_suicide() {
 fn friendly_region_splitting_is_binary_and_preserves_legacy_fields() {
     fn check(game: &Game, spot: Spot) -> f32 {
         let actions = [action(spot.x, spot.y), action(0, 0)];
-        let current = FeatureExtractor::new(game, 4)
+        let current = FeatureExtractor::with_schema(game, 4, 7)
             .unwrap()
             .moves(&actions)
             .unwrap();
@@ -457,7 +460,7 @@ fn antialiased_occupancy_preserves_disc_area_and_other_features() {
         let r = board.stone_radius();
         for (x, y) in [(r, r), (500, 500), (1000 - r, 1000 - r), (200, 201)] {
             let game = Game::new(board).play(Spot { x, y }).unwrap();
-            let aa = FeatureExtractor::new(&game, 4).unwrap();
+            let aa = FeatureExtractor::with_schema(&game, 4, 7).unwrap();
             let hard = FeatureExtractor::with_schema(&game, 4, 4).unwrap();
             let area = aa.resolution.pow(2);
             let plane = &aa.coarse[area..2 * area];
@@ -538,7 +541,7 @@ fn adjacent_stone_coverage_sums_and_is_history_independent() {
         &reversed.coarse[2 * area..5 * area]
     );
     let n = aa.resolution;
-    let edges = continugo_train::targets::raster_bounds(n);
+    let edges = continugo_train::cells::Partition::new(n, 8).bounds();
     let mut covered = 0.0;
     for y in 0..n {
         for x in 0..n {

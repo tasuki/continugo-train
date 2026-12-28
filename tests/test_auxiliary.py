@@ -52,12 +52,13 @@ class AuxiliaryTests(unittest.TestCase):
             late_black = client.load(self.path, 2)
             self.assertEqual(black.score, 1)
             self.assertEqual(white.score, -1)
-            torch.testing.assert_close(black.ownership, torch.ones(54, 54))
+            torch.testing.assert_close(black.ownership, torch.ones(52, 52))
             torch.testing.assert_close(white.ownership, -black.ownership)
             torch.testing.assert_close(late_black.ownership, black.ownership)
             for sample in (black, white, late_black):
                 self.assertAlmostEqual(
-                    (sample.ownership * ownership_weights(54)).sum().item(), sample.score
+                    (sample.ownership * ownership_weights(sample.resolution)).sum().item(),
+                    sample.score, places=6,
                 )
         self.path.write_text(SGF.replace("RE[B+169.0]", ""))
         with FeatureClient() as client:
@@ -116,7 +117,8 @@ class AuxiliaryTests(unittest.TestCase):
                 dict(model.named_parameters())[name].grad.abs().sum().item(), 0, name
             )
         torch.testing.assert_close(ownership_weights(n).sum(), torch.tensor(1.0))
-        self.assertLess(ownership_weights(n)[0, 0], ownership_weights(n)[1, 1])
+        torch.testing.assert_close(ownership_weights(n), torch.full((n, n), 1 / n**2))
+        self.assertLess(ownership_weights(n, schema=7)[0, 0], ownership_weights(n, schema=7)[1, 1])
 
     def test_policy_mask_excludes_cheap_positions_without_masking_other_heads(self):
         logits = torch.randn(2, 3, requires_grad=True)

@@ -1,32 +1,81 @@
 //! Non-overlapping nearest-sample cells on the coarse raster. No game rules.
 use continugo_rules::{Action, COORD_RANGE};
 
+#[derive(Clone, Copy)]
+pub struct Partition {
+    width: usize,
+    centered: Option<crate::features::schema8::Grid>,
+}
+
+impl Partition {
+    pub fn new(width: usize, schema: u32) -> Self {
+        Self {
+            width,
+            centered: (schema == crate::features::schema8::VERSION)
+                .then(|| crate::features::schema8::Grid::from_width(width)),
+        }
+    }
+
+    pub fn axis_cell(self, coordinate: usize) -> usize {
+        self.centered.map_or_else(
+            || (coordinate * (self.width - 1) + 499) / 999,
+            |grid| grid.axis_cell(coordinate),
+        )
+    }
+
+    pub fn axis_coordinates(self, cell: usize) -> std::ops::Range<usize> {
+        if let Some(grid) = self.centered {
+            return grid.axis_coordinates(cell);
+        }
+        let end = |i: usize| {
+            (i * 999)
+                .saturating_sub(499)
+                .div_ceil(self.width - 1)
+                .min(1000)
+        };
+        end(cell)..end(cell + 1)
+    }
+
+    pub fn cell(self, action: u32) -> usize {
+        let action = action as usize;
+        self.axis_cell(action % 1000) + self.width * self.axis_cell(action / 1000)
+    }
+
+    pub fn bounds(self) -> Vec<f64> {
+        self.centered.map_or_else(
+            || crate::targets::raster_bounds(self.width),
+            |grid| grid.edges(),
+        )
+    }
+
+    /// Each selected cell contributes every integer coordinate, exactly once.
+    pub fn actions(self, cells: &[usize]) -> Vec<Action> {
+        let mut selected = cells.to_vec();
+        selected.sort_unstable();
+        selected.dedup();
+        let mut result = Vec::new();
+        for cell in selected {
+            assert!(cell < self.width * self.width);
+            let xs = self.axis_coordinates(cell % self.width);
+            for y in self.axis_coordinates(cell / self.width) {
+                for x in xs.clone() {
+                    result.push(Action::from_index((x + COORD_RANGE as usize * y) as u32).unwrap());
+                }
+            }
+        }
+        result
+    }
+}
+
 pub fn cell(action: u32, resolution: usize) -> usize {
-    let axis = |x: usize| (x * (resolution - 1) + 499) / 999;
-    axis(action as usize % 1000) + resolution * axis(action as usize / 1000)
+    Partition::new(resolution, 7).cell(action)
 }
 
 /// Each selected cell contributes every integer coordinate, exactly once.
 /// Sorting cells also makes target extraction and inference deterministic.
 pub fn actions(cells: &[usize], resolution: usize) -> Vec<Action> {
     assert!(resolution >= 2);
-    let mut selected = cells.to_vec();
-    selected.sort_unstable();
-    selected.dedup();
-    let mut axes = vec![Vec::new(); resolution];
-    for x in 0..COORD_RANGE {
-        axes[(x as usize * (resolution - 1) + 499) / 999].push(x);
-    }
-    let mut result = Vec::new();
-    for cell in selected {
-        assert!(cell < resolution * resolution);
-        for &y in &axes[cell / resolution] {
-            for &x in &axes[cell % resolution] {
-                result.push(Action::from_index((x + 1000 * y) as u32).unwrap());
-            }
-        }
-    }
-    result
+    Partition::new(resolution, 7).actions(cells)
 }
 
 #[cfg(test)]

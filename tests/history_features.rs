@@ -17,7 +17,7 @@ fn marker(features: &FeatureExtractor<'_>, lag: usize, spot: Option<Spot>) {
 
 #[test]
 fn recent_moves_follow_occupancy_newest_first_and_preserve_schema6_bits() {
-    assert_eq!(SCHEMA_VERSION, 7);
+    assert_eq!(SCHEMA_VERSION, 8);
     assert_eq!(
         &COARSE_PLANES[..5],
         &[
@@ -40,7 +40,7 @@ fn recent_moves_follow_occupancy_newest_first_and_preserve_schema6_bits() {
         let mut game = Game::new(board);
         for ply in 0..=spots.len() {
             for density in [1, 4, 7] {
-                let features = FeatureExtractor::new(&game, density).unwrap();
+                let features = FeatureExtractor::with_schema(&game, density, 7).unwrap();
                 let legacy = FeatureExtractor::with_schema(&game, density, 6).unwrap();
                 let area = features.resolution.pow(2);
                 assert_eq!(features.coarse.len(), 17 * area);
@@ -93,7 +93,7 @@ fn history_uses_occupancy_antialiasing_and_retains_subcell_motion() {
                 let area = features.resolution.pow(2);
                 let history = &features.coarse[2 * area..3 * area];
                 assert_eq!(history, &features.coarse[area..2 * area]);
-                let edges = continugo_train::targets::raster_bounds(features.resolution);
+                let edges = cells::Partition::new(features.resolution, SCHEMA_VERSION).bounds();
                 let mut covered = 0.0;
                 for y in 0..features.resolution {
                     for x in 0..features.resolution {

@@ -213,16 +213,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     // Diagnostic summaries of selected nonempty cells, not the full legality set.
-    let size = continugo_train::features::resolution(
-        position.game.board().diameter(),
+    let schema = evaluator.feature_schema();
+    let size = continugo_train::features::resolution_for_board(
+        position.game.board(),
         evaluator.samples_per_diameter(),
+        schema,
     )?;
+    let grid = continugo_train::cells::Partition::new(size, schema);
     let cells: std::collections::BTreeSet<_> = evaluation
         .legal
         .iter()
         .enumerate()
         .filter(|(_, legal)| **legal != 0)
-        .map(|(id, _)| continugo_train::cells::cell(id as u32, size))
+        .map(|(id, _)| grid.cell(id as u32))
         .collect();
     let policy_mass: f64 = evaluation.logits.iter().map(|&p| f64::from(p).exp()).sum();
     report(

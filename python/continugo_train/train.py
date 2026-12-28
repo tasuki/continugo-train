@@ -39,6 +39,7 @@ from .losses import joint_loss
 from .memory import GpuMemorySampler
 from .model import (
     GLOBAL_FEATURES,
+    LEGACY_POLICY_VERSION,
     LEGACY_TRUNK_VERSION,
     LEGACY_VALUE_VERSION,
     POLICY_VERSION,
@@ -126,11 +127,11 @@ def feature_spec(density, *, schema=SCHEMA_VERSION):
     planes = coarse_planes(schema)
     return {
         "schema": schema,
-        "policy": POLICY_VERSION,
-        "value": VALUE_VERSION if schema == 7 else LEGACY_VALUE_VERSION,
-        "trunk": TRUNK_VERSION if schema == 7 else LEGACY_TRUNK_VERSION,
-        **({"globals": list(GLOBAL_FEATURES)} if schema == 7 else {}),
-        "targets": TARGET_VERSION if schema == 7 else LEGACY_TARGET_VERSION,
+        "policy": POLICY_VERSION if schema >= 8 else LEGACY_POLICY_VERSION,
+        "value": VALUE_VERSION if schema >= 7 else LEGACY_VALUE_VERSION,
+        "trunk": TRUNK_VERSION if schema >= 7 else LEGACY_TRUNK_VERSION,
+        **({"globals": list(GLOBAL_FEATURES)} if schema >= 7 else {}),
+        "targets": TARGET_VERSION if schema >= 7 else LEGACY_TARGET_VERSION,
         "coarse": list(planes),
         "moves": list(move_features(schema)),
         "samples_per_diameter": density,
@@ -266,6 +267,7 @@ def run_phase(
         stage_seconds[name] += time.perf_counter() - tick
 
     started = time.perf_counter()
+    schema = getattr(model, "feature_schema", SCHEMA_VERSION)
     stream = batches(
         games,
         batch_size=options.batch_size,
@@ -283,6 +285,7 @@ def run_phase(
         augmentation=options.augmentation,
         position_budget=options.positions_per_epoch if training else 0,
         size_sampling=options.size_sampling,
+        feature_schema=schema,
     )
     stream = prefetch_batches(stream, limit=options.steps_per_epoch if training else 0)
     stream = microbatches(stream, options.microbatch_size_9)
@@ -332,6 +335,7 @@ def run_phase(
                     score_weight=options.score_loss_weight,
                     ownership_weight=options.ownership_loss_weight,
                     policy_weights=batch.policy_weights,
+                    feature_schema=schema,
                 )
                 if not torch.isfinite(loss.total):
                     raise RuntimeError("nonfinite joint training loss")
@@ -380,7 +384,7 @@ def run_phase(
                 stdev_sum += score_stdev.sum().item()
                 standardized_squared += (error / score_stdev).square().sum().item()
                 within_one_sigma += (error.abs() <= score_stdev).sum().item()
-                weights = ownership_weights(ownership.shape[-1], device=device)
+                weights = ownership_weights(ownership.shape[-1], device=device, schema=schema)
                 integrated = (ownership * weights).sum(dim=(-2, -1)) + batch.komi
                 consistency += (scores - integrated).abs().sum().item()
                 predictions = torch.stack((values, scores, integrated)).double().cpu()

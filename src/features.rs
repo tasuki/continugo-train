@@ -1,15 +1,16 @@
-//! Version-7 inputs: recent-stone coverage plus coarse width / 100,
-//! derived from raster shape inside the encoder as an unclipped global scalar.
-//! Schemas 4–6 retain their separately versioned inputs for inference.
+//! Versioned neural inputs. Schema 8 uses cell-centered rasters; older schemas
+//! retain their original grids for inference.
 
 use continugo_rules::{
     Action, COORD_RANGE, COORDINATE_ACTIONS, Game, PreparedPosition, Spot, Stone,
 };
 
+mod history;
 mod raster;
 pub mod schema5;
 pub mod schema6;
 pub mod schema7;
+pub mod schema8;
 mod spatial;
 mod splitting;
 
@@ -101,16 +102,18 @@ impl CoarseProfile {
     }
 }
 
-// Schema 7 remains open until the next fresh run starts.
-pub use schema7::{
-    COARSE_PLANES, MOVE_FEATURES, VERSION as SCHEMA_VERSION, count_feature, scalar_feature,
-};
+pub use schema7::{COARSE_PLANES, MOVE_FEATURES, count_feature, scalar_feature};
+pub use schema8::VERSION as SCHEMA_VERSION;
 pub const POINT_SAMPLED_SCHEMA: u32 = 4;
 
 pub fn validate_schema(schema: u32) -> Result<(), String> {
     if matches!(
         schema,
-        POINT_SAMPLED_SCHEMA | schema5::VERSION | schema6::VERSION | schema7::VERSION
+        POINT_SAMPLED_SCHEMA
+            | schema5::VERSION
+            | schema6::VERSION
+            | schema7::VERSION
+            | schema8::VERSION
     ) {
         Ok(())
     } else {
@@ -122,7 +125,7 @@ pub fn coarse_planes(schema: u32) -> Result<&'static [&'static str], String> {
     Ok(match schema {
         schema5::VERSION => &schema5::COARSE_PLANES,
         schema6::VERSION => &schema6::COARSE_PLANES,
-        schema7::VERSION => &schema7::COARSE_PLANES,
+        schema7::VERSION | schema8::VERSION => &schema7::COARSE_PLANES,
         _ => &SCHEMA4_COARSE_PLANES,
     })
 }
@@ -159,7 +162,7 @@ pub fn move_features(schema: u32) -> Result<&'static [&'static str], String> {
     Ok(match schema {
         schema5::VERSION => &schema5::MOVE_FEATURES,
         schema6::VERSION => &schema6::MOVE_FEATURES,
-        schema7::VERSION => &schema7::MOVE_FEATURES,
+        schema7::VERSION | schema8::VERSION => &schema7::MOVE_FEATURES,
         _ => &SCHEMA4_MOVE_FEATURES,
     })
 }
@@ -182,6 +185,19 @@ pub fn resolution(diameter: i32, samples_per_diameter: usize) -> Result<usize, S
     Ok(result)
 }
 
+pub fn resolution_for_board(
+    board: continugo_rules::Board,
+    density: usize,
+    schema: u32,
+) -> Result<usize, String> {
+    validate_schema(schema)?;
+    if schema == schema8::VERSION {
+        Ok(schema8::Grid::new(board, density)?.width())
+    } else {
+        resolution(board.diameter(), density)
+    }
+}
+
 // Schemas 4 and 5 use the same uncapped normalization.
 fn schema45_count_feature(count: usize) -> f32 {
     (count as f32).ln_1p() / (COORDINATE_ACTIONS as f32).ln_1p()
@@ -199,6 +215,7 @@ pub struct FeatureExtractor<'a> {
     prepared: PreparedPosition<'a>,
     move_fields: usize,
     splitting: splitting::Cache,
+    centered_grid: Option<schema8::Grid>,
     pub resolution: usize,
     /// Plane-major [planes, H, W]: schemas 4/5 have 12, schema 6 has 14, schema 7 has 17.
     pub coarse: crate::buffer_pool::Buffer<f32>,
@@ -242,9 +259,9 @@ impl<'a> FeatureExtractor<'a> {
     ) -> Result<(Self, CoarseProfile), String> {
         if !matches!(
             schema,
-            schema5::VERSION | schema6::VERSION | schema7::VERSION
+            schema5::VERSION | schema6::VERSION | schema7::VERSION | schema8::VERSION
         ) {
-            return Err("geometry proposals require feature schema 5 through 7".into());
+            return Err("geometry proposals require feature schema 5 through 8".into());
         }
         if profile {
             Self::build::<true>(game, density, schema, true)
@@ -260,33 +277,52 @@ impl<'a> FeatureExtractor<'a> {
         retain_geometry: bool,
     ) -> Result<(Self, CoarseProfile), String> {
         validate_schema(schema)?;
-        if schema == schema5::VERSION {
-            return schema5::build::<PROFILE>(game, samples_per_diameter, retain_geometry);
+        match schema {
+            schema5::VERSION => {
+                schema5::build::<PROFILE>(game, samples_per_diameter, retain_geometry)
+            }
+            schema7::VERSION => {
+                schema7::build::<PROFILE>(game, samples_per_diameter, retain_geometry)
+            }
+            schema8::VERSION => {
+                schema8::build::<PROFILE>(game, samples_per_diameter, retain_geometry)
+            }
+            _ => Self::build_base::<PROFILE>(game, samples_per_diameter, schema, retain_geometry),
         }
-        if schema == schema7::VERSION {
-            return schema7::build::<PROFILE>(game, samples_per_diameter, retain_geometry);
-        }
+    }
+
+    fn build_base<const PROFILE: bool>(
+        game: &'a Game,
+        samples_per_diameter: usize,
+        schema: u32,
+        retain_geometry: bool,
+    ) -> Result<(Self, CoarseProfile), String> {
         let mut profile = CoarseProfile::default();
         let tick = PROFILE.then(Instant::now);
-        let mut this = Self::for_moves(game, schema)?;
+        let mut this = Self::for_moves_with_density(game, schema, samples_per_diameter)?;
         if let Some(tick) = tick {
             profile.preparation.record(tick);
             profile.positions = 1;
             profile.stones = game.position().stones().len() as u64;
         }
         let board = game.board();
-        let resolution = resolution(board.diameter(), samples_per_diameter)?;
+        let resolution = resolution_for_board(board, samples_per_diameter, schema)?;
         this.resolution = resolution;
-        let edges = crate::targets::raster_bounds(resolution);
+        let edges = this.raster_bounds();
         let area = resolution * resolution;
         let tick = PROFILE.then(Instant::now);
-        let planes = coarse_planes(schema)?.len();
+        let spatial_groups = matches!(schema, schema6::VERSION | schema8::VERSION);
+        let planes = if spatial_groups {
+            schema6::COARSE_PLANES.len()
+        } else {
+            coarse_planes(schema)?.len()
+        };
         this.coarse = crate::buffer_pool::Buffer::filled(planes * resolution * resolution, 0.0);
         if let Some(tick) = tick {
             profile.painting.record(tick);
             profile.raster.allocation.record(tick);
         }
-        let grid = (schema == schema6::VERSION).then(|| spatial::Grid::new(&edges));
+        let grid = spatial_groups.then(|| spatial::Grid::new(&edges));
         let mut sizes: [Option<crate::buffer_pool::Buffer<f32>>; 2] = [None, None];
         let mut group_areas: [Option<crate::buffer_pool::Buffer<f32>>; 2] = [None, None];
         let mut liberties = [Vec::new(), Vec::new()];
@@ -297,7 +333,7 @@ impl<'a> FeatureExtractor<'a> {
                 if PROFILE {
                     profile.groups += 1;
                 }
-                let size = if schema == schema6::VERSION {
+                let size = if spatial_groups {
                     count_feature(members.len())
                 } else {
                     schema45_count_feature(members.len())
@@ -403,11 +439,12 @@ impl<'a> FeatureExtractor<'a> {
             stones.sort_unstable_by_key(|stone| (stone.spot.x, stone.spot.y));
             for stone in stones {
                 let offset = usize::from(stone.color != game.on_move());
-                raster::paint(
+                raster::paint_on_grid(
                     &mut this.coarse[offset * area..(offset + 1) * area],
                     board.stone_radius(),
                     stone.spot,
                     &edges,
+                    this.centered_grid.is_some(),
                 );
             }
             if let Some(tick) = tick {
@@ -458,8 +495,12 @@ impl<'a> FeatureExtractor<'a> {
         let tick = PROFILE.then(Instant::now);
         for y in 0..resolution {
             for x in 0..resolution {
-                let spot = Self::grid_spot(resolution, x, y);
-                for (direction, value) in this.borders(spot).into_iter().enumerate() {
+                let borders = if let Some(grid) = this.centered_grid {
+                    grid.coarse_borders(x, y)
+                } else {
+                    this.borders(Self::grid_spot(resolution, x, y))
+                };
+                for (direction, value) in borders.into_iter().enumerate() {
                     this.coarse[(planes - 4 + direction) * area + y * resolution + x] = value;
                 }
             }
@@ -475,6 +516,14 @@ impl<'a> FeatureExtractor<'a> {
     /// Move facts only: inference already has a cached coarse-network context.
     /// Keep this crate-private so an empty raster cannot escape as a full input.
     pub(crate) fn for_moves(game: &'a Game, schema: u32) -> Result<Self, String> {
+        Self::for_moves_with_density(game, schema, 4)
+    }
+
+    pub(crate) fn for_moves_with_density(
+        game: &'a Game,
+        schema: u32,
+        density: usize,
+    ) -> Result<Self, String> {
         if game.is_finished() {
             return Err("cannot extract a policy input from a finished game".into());
         }
@@ -483,10 +532,20 @@ impl<'a> FeatureExtractor<'a> {
             prepared: game.position().prepare(),
             move_fields: move_features(schema)?.len(),
             splitting: splitting::Cache::default(),
+            centered_grid: (schema == schema8::VERSION)
+                .then(|| schema8::Grid::new(game.board(), density))
+                .transpose()?,
             resolution: 0,
             coarse: crate::buffer_pool::Buffer::new(),
             geometry: None,
         })
+    }
+
+    fn raster_bounds(&self) -> Vec<f64> {
+        self.centered_grid.map_or_else(
+            || crate::targets::raster_bounds(self.resolution),
+            schema8::Grid::edges,
+        )
     }
 
     fn grid_spot(resolution: usize, x: usize, y: usize) -> Spot {
@@ -528,6 +587,9 @@ impl<'a> FeatureExtractor<'a> {
     }
 
     fn borders(&self, spot: Spot) -> [f32; 4] {
+        if let Some(grid) = self.centered_grid {
+            return grid.exact_borders(f64::from(spot.x), f64::from(spot.y));
+        }
         let board = self.game.board();
         let low = board.stone_radius();
         let high = COORD_RANGE - low;

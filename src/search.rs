@@ -388,11 +388,12 @@ impl Node {
             && config.useless_move_penalty_points > 0.0
             && let Some(ownership) = evaluation.ownership.as_ref()
         {
-            let mut penalty = useless_move::UselessMovePenalty::new(
+            let mut penalty = useless_move::UselessMovePenalty::with_schema(
                 &self.game,
                 ownership,
                 config.useless_move_penalty_points,
                 1.0,
+                evaluation.feature_schema,
             )?;
             penalty.convert_score_costs(estimate, context, color_sign(self.game.on_move()));
             self.useless_move_penalty = Some(penalty);
@@ -1430,6 +1431,7 @@ mod tests {
                 score: 0.0,
                 score_stdev: 0.0,
                 ownership: None,
+                feature_schema: 7,
                 logits,
                 legal,
             })
@@ -1822,6 +1824,7 @@ mod tests {
             score: 0.0,
             score_stdev: 0.0,
             ownership: None,
+            feature_schema: 7,
             logits: vec![0.0; count + 1],
             legal: vec![1; count],
         };
@@ -1919,6 +1922,7 @@ mod tests {
             }
             logits[count] = self.pass_logit;
             Ok(Evaluation {
+                feature_schema: 7,
                 ownership: None,
                 logits,
                 legal,

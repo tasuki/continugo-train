@@ -163,11 +163,11 @@ def coarse_plane_image(name, values, index, schema):
             "Liberty-footprint union coverage",
         )
         note = notes[index // 2] if index < 8 else ""
-    elif schema == 7 and 2 <= index < 5:
+    elif schema >= 7 and 2 <= index < 5:
         owner = "Friendly" if index == 3 else "Enemy"
         note = f"{owner} move {index - 1} ago; area-antialiased physical disc; pass/absent history blank"
     else:
-        if schema == 7 and index >= 5:
+        if schema >= 7 and index >= 5:
             index -= 3
         notes = (
             "Area-antialiased",
@@ -232,7 +232,7 @@ def frame(client, sgf, ply, loaded, info):
     bearing = sample.target_actions[(sample.visits > 0) & (sample.target_actions != PASS)]
     if view["action"] != PASS:
         bearing = torch.cat((bearing, torch.tensor([view["action"]])))
-    selected.update(cell_ids(bearing, resolution).tolist())
+    selected.update(cell_ids(bearing, resolution, schema).tolist())
     sample = client.load(
         sgf,
         ply,
@@ -242,7 +242,7 @@ def frame(client, sgf, ply, loaded, info):
         feature_schema=schema,
     )
     actions, exact, legal = sample.actions, sample.exact, sample.legal
-    cells = cell_ids(actions, resolution)
+    cells = cell_ids(actions, resolution, schema)
     raw = (
         torch.cat(
             [
@@ -257,7 +257,7 @@ def frame(client, sgf, ply, loaded, info):
         if len(actions)
         else torch.empty(0)
     )
-    local = local_log_probs(raw[None], actions, legal[None], resolution)[0].exp()
+    local = local_log_probs(raw[None], actions, legal[None], resolution, schema)[0].exp()
     # Same normalization as native inference: redistribute placement mass only
     # over selected nonempty cells, retaining global coarse P(pass).
     nonempty = torch.zeros(resolution**2, dtype=torch.bool)
@@ -370,7 +370,7 @@ def frame(client, sgf, ply, loaded, info):
         "score_points": score * sample.board_size**2,
         "outcome": sample.outcome,
         "score_target": (
-            sample.score if schema == 7 or sample.score is None else sample.score + relative_komi
+            sample.score if schema >= 7 or sample.score is None else sample.score + relative_komi
         ),
         "coarse_pass": float(coarse_probs[-1]),
         "pass": pass_prob,

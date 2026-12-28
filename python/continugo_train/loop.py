@@ -424,7 +424,8 @@ def verify_export(directory, checkpoint, saved):
         metadata = {item.key: item.value for item in graph.metadata_props}
         if json.loads(metadata.get(METADATA_KEY, "null")) != expected:
             raise ValueError(f"export does not match its training checkpoint: {directory}")
-    model = PolicyValueNet(NetworkConfig.from_checkpoint(saved["config"])).eval()
+    model = PolicyValueNet(NetworkConfig.from_checkpoint(saved["config"]),
+                           feature_schema=saved["feature_spec"]["schema"]).eval()
     model.load_state_dict(saved["model"])
     verify(model, directory)
 

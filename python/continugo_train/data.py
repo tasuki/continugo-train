@@ -25,7 +25,7 @@ from torch import Tensor
 
 from .augmentation import augment_sample
 from .feature_cache import SampleReader
-from .features import inspect_game
+from .features import SCHEMA_VERSION, inspect_game
 from .sampling import available_position_quotas, position_quotas, weighted_sizes
 
 
@@ -62,7 +62,8 @@ class Corpus:
 
 
 def inspect_corpus(
-    inputs: list[str], density: int, binary=None, *, generated_positions=None, workers=None
+    inputs: list[str], density: int, binary=None, *, generated_positions=None, workers=None,
+    feature_schema=SCHEMA_VERSION,
 ):
     """Validate/deduplicate games with bounded, deterministically ordered Rust inspections."""
     if workers is None:
@@ -88,7 +89,12 @@ def inspect_corpus(
     # Rust subprocesses do the CPU work, so threads avoid both the GIL and Python
     # process startup. Consume in path order regardless of completion order.
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        metadata = list(pool.map(inspect_game, paths, repeat(density), repeat(binary)))
+        if feature_schema == SCHEMA_VERSION:
+            metadata = list(pool.map(inspect_game, paths, repeat(density), repeat(binary)))
+        else:
+            def inspect(path):
+                return inspect_game(path, density, binary, feature_schema=feature_schema)
+            metadata = list(pool.map(inspect, paths))
     for path, info in zip(paths, metadata):
         if not 9 <= info["board_size"] <= 19:
             raise ValueError(f"{path}: training board sizes must be in 9..19")
@@ -136,6 +142,7 @@ def scan_corpus(
     *,
     split_history: dict[str, str] | None = None,
     split_assignments: dict[str, str] | None = None,
+    feature_schema=SCHEMA_VERSION,
 ) -> Corpus:
     if not 0 < validation_fraction < 1:
         raise ValueError("validation fraction must be between 0 and 1")
@@ -144,7 +151,7 @@ def scan_corpus(
         raise ValueError("invalid split history")
     generated_positions = {}
     eligible, skipped = inspect_corpus(
-        inputs, density, binary, generated_positions=generated_positions
+        inputs, density, binary, generated_positions=generated_positions, feature_schema=feature_schema
     )
     pinned = merge_split_assignments(history, split_assignments or {})
     train, validation, assigned = assign_splits(eligible, seed, validation_fraction, pinned)
@@ -229,6 +236,7 @@ class TrainingSample:
     ownership: Tensor
     policy_weight: float = 1.0
     komi: float = 0.0
+    feature_schema: int = SCHEMA_VERSION
 
 
 @dataclass
@@ -363,13 +371,15 @@ def _subsample_plans(plans, budget, seed, epoch, *, preserve_order=False):
     return [(references[i][0], [references[i][1]]) for i in indices]
 
 
-def _serial_samples(plans, density, binary, feature_profile=None, feature_cache="require"):
+def _serial_samples(plans, density, binary, feature_profile=None, feature_cache="require",
+                    feature_schema=SCHEMA_VERSION):
     with SampleReader(binary, cache=feature_cache, profile=feature_profile is not None) as client:
         for game, plies in plans:
             for ply in plies:
                 try:
                     sample = client.load(
-                        game.path, ply, density=density, file_sha256=game.file_sha256
+                        game.path, ply, density=density, file_sha256=game.file_sha256,
+                        feature_schema=feature_schema,
                     )
                     if feature_profile is not None and client.last_profile is not None:
                         feature_profile.add(client.process.pid, client.last_profile)
@@ -404,18 +414,20 @@ def _serial_samples(plans, density, binary, feature_profile=None, feature_cache=
                         sample.ownership,
                         float(train_policy),
                         sample.komi,
+                        sample.feature_schema,
                     )
                 except Exception as error:
                     raise ValueError(f"{game.path} ply {ply}: {error}") from error
 
 
 def _parallel_samples(
-    plans, density, workers, binary, feature_profile=None, feature_cache="require"
+    plans, density, workers, binary, feature_profile=None, feature_cache="require",
+    feature_schema=SCHEMA_VERSION,
 ):
     if not plans:
         return
     if not workers:
-        yield from _serial_samples(plans, density, binary, feature_profile, feature_cache)
+        yield from _serial_samples(plans, density, binary, feature_profile, feature_cache, feature_schema)
         return
     count = min(workers, len(plans))
     stop = threading.Event()
@@ -432,7 +444,7 @@ def _parallel_samples(
     def produce(shard, channel):
         try:
             with closing(
-                _serial_samples(shard, density, binary, feature_profile, feature_cache)
+                _serial_samples(shard, density, binary, feature_profile, feature_cache, feature_schema)
             ) as stream:
                 for sample in stream:
                     if stop.is_set():
@@ -524,6 +536,7 @@ def batches(
     augmentation="d4",
     position_budget=0,
     size_sampling="downsample",
+    feature_schema=SCHEMA_VERSION,
 ):
     """Bounded, deterministic shuffling and homogeneous-resolution batches.
 
@@ -564,7 +577,7 @@ def batches(
         return None
 
     with closing(
-        _parallel_samples(plans, density, workers, binary, feature_profile, feature_cache)
+        _parallel_samples(plans, density, workers, binary, feature_profile, feature_cache, feature_schema)
     ) as stream:
         for sample in stream:
             if training and shuffle_buffer:

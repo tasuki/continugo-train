@@ -4,7 +4,7 @@
 use clap::Parser;
 use continugo_rules::{Action, COORDINATE_ACTIONS};
 use continugo_train::{
-    feature_io::{encode_position_schema, target_cell_actions},
+    feature_io::{encode_position_schema, target_cell_actions_with_schema},
     features::SCHEMA_VERSION,
     replay::ReplayGame,
 };
@@ -29,7 +29,7 @@ struct Args {
     ply: usize,
     #[arg(long, default_value_t = 4)]
     samples_per_diameter: usize,
-    /// 7 = recent moves and shape-derived global width; 6 = group liberty area;
+    /// 8 = cell-centered grid and border ramps; 7 = recent moves and komi; 6 = group liberty area;
     /// 5 = spatial liberties;
     /// 4 = original scalar/flag planes.
     #[arg(long, default_value_t = SCHEMA_VERSION)]
@@ -114,17 +114,19 @@ fn serve() -> Result<(), Box<dyn Error>> {
                 cached = Some((request.sgf, hash, game));
             }
             let sample = cached.as_ref().unwrap().2.position(request.ply)?;
+            let schema = request.feature_schema.unwrap_or(SCHEMA_VERSION);
             let actions = if let Some(cells) = request.cells {
-                let size = continugo_train::features::resolution(
-                    sample.game.board().diameter(),
+                let size = continugo_train::features::resolution_for_board(
+                    sample.game.board(),
                     request.samples_per_diameter,
+                    schema,
                 )?;
                 if cells.iter().any(|&cell| cell >= size * size) {
                     return Err("cell outside coarse grid".into());
                 }
-                continugo_train::cells::actions(&cells, size)
+                continugo_train::cells::Partition::new(size, schema).actions(&cells)
             } else {
-                target_cell_actions(&sample, request.samples_per_diameter)?
+                target_cell_actions_with_schema(&sample, request.samples_per_diameter, schema)?
             };
             if request.view || request.view_geometry {
                 let replay = &cached.as_ref().unwrap().2;
@@ -214,7 +216,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "{}",
             serde_json::to_string(&Info {
-                game: game.info(args.samples_per_diameter)?,
+                game: game.info_with_schema(args.samples_per_diameter, args.feature_schema)?,
                 file_sha256: hash
             })?
         );
@@ -232,7 +234,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map(|i| Action::from_index(i).unwrap())
             .collect()
     } else {
-        target_cell_actions(&sample, args.samples_per_diameter)?
+        target_cell_actions_with_schema(&sample, args.samples_per_diameter, args.feature_schema)?
     };
     if !full_domain {
         let mut seen = HashSet::new();

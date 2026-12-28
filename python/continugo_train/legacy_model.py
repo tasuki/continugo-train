@@ -36,6 +36,7 @@ class LegacyPolicyValueNet(nn.Module):
     legacy_separate_heads = True
     coarse_logits = PolicyValueNet.coarse_logits
     score_chunk = PolicyValueNet.score_chunk
+    feature_schema = 4
 
     def __init__(self, config):
         super().__init__()

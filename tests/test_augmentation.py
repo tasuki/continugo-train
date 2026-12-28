@@ -19,7 +19,8 @@ def sample(fields=11):
     exact[:, -4:] = torch.stack([ax, 1-ax, ay, 1-ay], dim=1)
     return TrainingSample(coarse, exact, torch.tensor([1, 0, 1, 1, 1]).bool(),
                           torch.tensor([0, 4, 5]), torch.tensor([3., 7., 2.]),
-                          -1., "game", 7, actions, 9, -.2, x + 3*y, .5)
+                          -1., "game", 7, actions, 9, -.2, x + 3*y, .5,
+                          feature_schema=4 if fields == 10 else 5)
 
 
 def check_all_eight(fields):

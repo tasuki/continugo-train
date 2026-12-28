@@ -400,8 +400,10 @@ def validate_evaluation_model(saved, reference_spec):
         or config.get("global_inputs", 0) != len(spec.get("globals", []))
     ):
         raise ValueError("incompatible feature semantics/architecture")
-    if any(spec[key] != reference_spec[key] for key in ("policy", "samples_per_diameter")):
-        raise ValueError("incompatible evaluation policy/density")
+    # Each evaluator validates its own policy partition above. A match shares
+    # game coordinates and search settings, not the models' raster convention.
+    if spec["samples_per_diameter"] != reference_spec["samples_per_diameter"]:
+        raise ValueError("incompatible evaluation density")
 
 
 def upgrade_runtime(runner, registry, directory):

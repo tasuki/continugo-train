@@ -1,7 +1,7 @@
 # Final score and ownership supervision
 
 The network jointly trains policy, win/loss/draw outcome, final score mean and
-uncertainty, and final ownership. Fresh schema-7 models use
+uncertainty, and final ownership. Schema-7 and schema-8 models use
 **`shared-gaussian-linear-v2`**: linear score mean and positive, unbounded
 softplus uncertainty. Bounded-score schema-7 checkpoints/exports are incompatible;
 start fresh and regenerate packets/caches. Validated SGFs remain usable;
@@ -50,7 +50,7 @@ records. `cells-v1` policy semantics and auxiliary labels are unchanged by the
 schema-5 input update (antialiased occupancy, connected groups, spatial liberty
 centers/footprints instead of scalar liberty area and coarse capture flags).
 Schema-4 inference and schema-5 checkpoint/ONNX feature metadata both require
-`targets: final-area-v1`; fresh schema 7 requires `final-area-komi-v2`.
+`targets: final-area-v1`; schemas 7 and 8 require `final-area-komi-v2`.
 
 ## Heads and objective
 

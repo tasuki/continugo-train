@@ -47,6 +47,7 @@ pub struct Evaluation {
     pub score_stdev: f64,
     /// Row-major, square, side-to-move-relative ownership (new exports only).
     pub ownership: Option<Arc<Vec<f32>>>,
+    pub feature_schema: u32,
     /// Inference log probabilities in action-ID order, pass at 1,000,000.
     /// Unselected/illegal coordinates are -inf. Selected nonempty cells share
     /// the full placement mass, preserving the global coarse P(pass).
@@ -354,8 +355,8 @@ impl OnnxEvaluator {
         if budget.is_some_and(|b| b == 0 || b > 128) {
             return Err("geometry budget must be in 1..=128".into());
         }
-        if budget.is_some() && !matches!(self.feature_schema(), 5..=7) {
-            return Err("geometry proposals require feature schema 5 through 7".into());
+        if budget.is_some() && !matches!(self.feature_schema(), 5..=8) {
+            return Err("geometry proposals require feature schema 5 through 8".into());
         }
         if self.geometry_budget != budget {
             self.cache.lock().unwrap().clear();
@@ -389,18 +390,15 @@ impl OnnxEvaluator {
             seed,
         );
         let started = std::time::Instant::now();
-        let generate = if self.profile_coarse {
-            crate::geometry_proposals::generate_profiled
-        } else {
-            crate::geometry_proposals::generate
-        };
-        let shortlist = generate(
+        let shortlist = crate::geometry_proposals::generate_with_schema(
             game,
             context.geometry.as_ref().ok_or("missing geometry")?,
             context.resolution,
             &selected,
             budget,
             seed,
+            self.feature_schema(),
+            self.profile_coarse,
         )?;
         self.stats.proposal_seconds += started.elapsed().as_secs_f64();
         if let Some(profile) = &shortlist.profile {
@@ -472,7 +470,7 @@ impl OnnxEvaluator {
         })?;
         let spec = &metadata.feature_spec;
         let planes = coarse_planes(spec.schema)?;
-        let (trunk, globals): (&str, &[&str]) = if spec.schema == 7 {
+        let (trunk, globals): (&str, &[&str]) = if spec.schema >= 7 {
             (
                 "global-pooling-scalars-v1",
                 &["coarse_width_div100", "komi_self_div_board_area"],
@@ -486,7 +484,7 @@ impl OnnxEvaluator {
             || metadata.config.global_inputs != globals.len()
             || (!legacy
                 && spec.value
-                    != if spec.schema == 7 {
+                    != if spec.schema >= 7 {
                         "shared-gaussian-linear-v2"
                     } else {
                         "shared-gaussian-v1"
@@ -496,17 +494,22 @@ impl OnnxEvaluator {
                 .score_distribution
                 .as_deref()
                 .unwrap_or("tanh-sigmoid")
-                != if spec.schema == 7 {
+                != if spec.schema >= 7 {
                     "linear-softplus"
                 } else {
                     "tanh-sigmoid"
                 }
-            || spec.policy != "cells-v1"
+            || spec.policy
+                != if spec.schema == 8 {
+                    "centered-cells-v1"
+                } else {
+                    "cells-v1"
+                }
             || spec.coarse != planes
             || spec.moves != move_features(spec.schema)?
             || spec.samples_per_diameter == 0
             || spec.targets
-                != if spec.schema == 7 {
+                != if spec.schema >= 7 {
                     crate::targets::TARGET_VERSION
                 } else {
                     crate::targets::LEGACY_TARGET_VERSION
@@ -521,9 +524,9 @@ impl OnnxEvaluator {
         {
             return Err("incompatible feature/architecture metadata".into());
         }
-        // Schema 4 uses complete cells; schemas 5–7 use geometry proposals.
+        // Schema 4 uses complete cells; schemas 5–8 use geometry proposals.
         let geometry_budget =
-            matches!(spec.schema, 5..=7).then_some(crate::geometry_proposals::DEFAULT_BUDGET);
+            matches!(spec.schema, 5..=8).then_some(crate::geometry_proposals::DEFAULT_BUDGET);
         let encoder_has_ownership = encoder.outputs.iter().any(|o| o.name == "ownership");
         Ok(Self {
             encoder,

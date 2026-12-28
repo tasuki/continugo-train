@@ -14,16 +14,16 @@ playing-strength measurements.
 
 ## First run
 
-New training uses **schema 7**, with seventeen coarse planes: antialiased stone
-occupancy, three recent-move location markers (enemy, friendly, enemy), connected
-group size, per-group liberty area, liberty-center/footprint unions and borders.
+New training uses **schema 8**, with seventeen coarse planes on a cell-centered
+`4N × 4N` grid: occupancy, three recent moves, connected group size,
+per-group liberty area, liberty-center/footprint unions, and border ramps.
 Nine exact fields include binary `splits_friendly_region`; legality is a separate
 mask. Two global scalars add raster width and side-to-move-relative komi.
 Self-play uses randomized komi; `--komi-stddev 0` fixes it. Rated games use fixed
 komi. See [komi semantics](komi.md) and [current settings](constants.md#coordinates-and-inputs).
-Start a fresh checkpoint and regenerate derived caches. Schemas 4/5/6 keep
+Start a fresh checkpoint and regenerate derived caches. Schemas 4–7 keep
 their original inference/viewer contracts, not resume/warm-start compatibility.
-See the [feature contract](features.md#schema-7-contract). Training starts only
+See the [feature contract](features.md#schema-8-contract). Training starts only
 when explicitly requested; validated source SGFs can be reused.
 
 Policy comments use only compact `[SGF-coordinate, visits]` pairs, sorted most
@@ -263,7 +263,7 @@ early epoch termination closes readers and reaps Rust processes.
 
 ## Checkpoints and resume
 
-The current policy format is `cells-v1`, recorded in checkpoint feature metadata
+The schema-8 policy format is `centered-cells-v1`, recorded in checkpoint feature metadata
 and both ONNX graphs. Old dense-policy checkpoints/bundles are incompatible:
 start a fresh training run and export new models. Validated old SGF training data
 can still be used. Cell budgets are runtime search settings, not training

@@ -847,6 +847,7 @@ mod tests {
                 score: self.score,
                 score_stdev: 0.0,
                 ownership: None,
+                feature_schema: 7,
                 logits,
                 legal,
             })
@@ -1165,6 +1166,7 @@ mod tests {
                 logits[1_000_000] = 0.0;
                 Ok(crate::inference::Evaluation {
                     ownership: None,
+                    feature_schema: 7,
                     value: 0.0,
                     score: 0.0,
                     score_stdev: 0.0,
@@ -1342,6 +1344,7 @@ mod tests {
                 logits[1_000_000] = 0.0;
                 Ok(crate::inference::Evaluation {
                     ownership: None,
+                    feature_schema: 7,
                     value: 0.0,
                     score: 0.0,
                     score_stdev: 0.0,

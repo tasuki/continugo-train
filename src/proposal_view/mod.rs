@@ -79,8 +79,12 @@ pub fn generate(args: Options) -> Result<Value, Box<dyn std::error::Error>> {
         OnnxEvaluator::load(&args.model, args.ort_library.as_deref(), 1, args.device)?;
     evaluator.configure_features(1, 0)?;
     evaluator.configure_geometry(Some(args.budget))?;
-    let resolution =
-        crate::features::resolution(game.board().diameter(), evaluator.samples_per_diameter())?;
+    let schema = evaluator.feature_schema();
+    let resolution = crate::features::resolution_for_board(
+        game.board(),
+        evaluator.samples_per_diameter(),
+        schema,
+    )?;
     let started = Instant::now();
     let list = evaluator.geometry_shortlist(&game, args.seed)?;
     let generation_seconds = started.elapsed().as_secs_f64();
@@ -109,7 +113,7 @@ pub fn generate(args: Options) -> Result<Value, Box<dyn std::error::Error>> {
     let cells: Vec<_> = list
         .selected_cells
         .iter()
-        .map(|&c| gp::cell_rect(c, resolution))
+        .map(|&c| gp::cell_rect_with_schema(c, resolution, schema))
         .collect();
     let stones: Vec<_> = game
         .position()

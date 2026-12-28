@@ -50,12 +50,12 @@ class HistoryFeatureTests(unittest.TestCase):
                     source = self.root / "original.sgf"
                     source.write_text(fixture(plays, size))
                     with FeatureClient() as client:
-                        original = client.load(source, 4, cells=[], density=density)
+                        original = client.load(source, 4, cells=[], density=density, feature_schema=7)
                         original = replace(original, ownership=torch.zeros_like(original.coarse[0]))
                         for symmetry in range(8):
                             transformed = self.root / f"symmetry-{symmetry}.sgf"
                             transformed.write_text(fixture(plays, size, symmetry))
-                            actual = client.load(transformed, 4, cells=[], density=density)
+                            actual = client.load(transformed, 4, cells=[], density=density, feature_schema=7)
                             expected = augment_sample(original, symmetry)
                             torch.testing.assert_close(
                                 actual.coarse[2:5], expected.coarse[2:5], rtol=0, atol=0
@@ -95,7 +95,7 @@ class HistoryFeatureTests(unittest.TestCase):
         source = self.root / "game.sgf"
         source.write_text(SGF)
         with FeatureClient(retain_packet=True) as client:
-            sample = client.load(source, 1, cells=[])
+            sample = client.load(source, 1, cells=[], feature_schema=7)
             packet = client.last_packet
             legacy = client.load(source, 1, cells=[], feature_schema=6)
             old_packet = client.last_packet
@@ -104,13 +104,13 @@ class HistoryFeatureTests(unittest.TestCase):
         self.assertEqual(decode_sample(old_packet, feature_schema=6).coarse.shape[0], 14)
         torch.testing.assert_close(sample.coarse[5:], legacy.coarse[2:], rtol=0, atol=0)
         area = sample.resolution**2
-        offset = HEADER.size + 2 * area * 4
+        offset = HEADER.size + 4 + 2 * area * 4
         for value in (-1.0, 2.0, float("nan"), float("inf")):
             invalid = bytearray(packet)
             struct.pack_into("<f", invalid, offset, value)
             with self.assertRaises(ValueError):
-                decode_sample(invalid)
-        restored = decode_sample(packet)
+                decode_sample(invalid, feature_schema=7)
+        restored = decode_sample(packet, feature_schema=7)
         torch.testing.assert_close(restored.coarse[2:5], sample.coarse[2:5], rtol=0, atol=0)
 
     def test_sidecar_history_round_trip_and_old_semantics_are_incompatible(self):

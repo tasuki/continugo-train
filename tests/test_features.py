@@ -73,7 +73,7 @@ class RealFeatureTests(unittest.TestCase):
 
     def test_real_subset_side_to_move_targets_and_value_alignment(self):
         first = self.load(actions=[200200, 0, 276200])
-        self.assertEqual(first.coarse.shape, (len(COARSE_PLANES), 54, 54))
+        self.assertEqual(first.coarse.shape, (len(COARSE_PLANES), 52, 52))
         self.assertEqual(first.exact.shape, (3, len(MOVE_FEATURES)))
         self.assertEqual(first.actions.tolist(), [200200, 0, 276200])
         self.assertEqual(first.legal.tolist(), [True, False, True])
@@ -82,7 +82,7 @@ class RealFeatureTests(unittest.TestCase):
         self.assertEqual(first.visits.tolist(), [7, 1])
         self.assertEqual(first.outcome, 1)
         coarser = self.load(actions=[200200], samples_per_diameter=2)
-        self.assertEqual(coarser.coarse.shape, (len(COARSE_PLANES), 28, 28))
+        self.assertEqual(coarser.coarse.shape, (len(COARSE_PLANES), 26, 26))
         white = self.load(1, actions=[200200, 276200])
         self.assertEqual(white.player, 1)
         self.assertEqual(white.outcome, -1)
@@ -122,7 +122,7 @@ class RealFeatureTests(unittest.TestCase):
 
     def test_region_splitting_is_binary_and_preserves_other_fields(self):
         actions = [200200, 0, 276200]
-        current = self.load(actions=actions)
+        current = self.load(actions=actions, feature_schema=7)
         legacy = self.load(actions=actions, feature_schema=4)
         self.assertEqual(MOVE_FEATURES[4], "splits_friendly_region")
         self.assertEqual(MOVE_FEATURES[5:], SCHEMA4_MOVE_FEATURES[6:])
@@ -139,7 +139,7 @@ class RealFeatureTests(unittest.TestCase):
 
     def test_area_antialiasing_is_versioned_and_preserves_other_planes(self):
         with FeatureClient(self.binary) as client:
-            aa = client.load(self.sgf, 1, cells=[])
+            aa = client.load(self.sgf, 1, cells=[], feature_schema=7)
             hard = client.load(self.sgf, 1, cells=[], feature_schema=4)
             self.assertEqual(aa.feature_schema, 7)
             self.assertEqual(len(COARSE_PLANES), 17)
@@ -172,11 +172,11 @@ class RealFeatureTests(unittest.TestCase):
             torch.testing.assert_close(schema5.coarse[4:8], aa.coarse[9:13], rtol=0, atol=0)
             import math
 
-            covered = (aa.coarse[1] * ownership_weights(aa.resolution)).sum().item()
+            covered = (aa.coarse[1] * ownership_weights(aa.resolution, schema=aa.feature_schema)).sum().item()
             self.assertAlmostEqual(covered, math.pi * (aa.diameter / 2) ** 2 / 1_000_000, places=8)
             with self.assertRaisesRegex(ValueError, "schema"):
                 client.load(self.sgf, 1, cells=[], feature_schema=999)
-            again = client.load(self.sgf, 1, cells=[])
+            again = client.load(self.sgf, 1, cells=[], feature_schema=7)
             torch.testing.assert_close(aa.coarse, again.coarse)
 
     def test_antialiasing_encodes_motion_that_binary_occupancy_loses(self):

@@ -214,8 +214,10 @@ class SampleReader:
         if self.live is not None:
             self.live.close()
 
-    def load(self, sgf, ply, *, density=4, file_sha256=None):
+    def load(self, sgf, ply, *, density=4, file_sha256=None, feature_schema=SCHEMA_VERSION):
         self.last_profile = None
+        if self.cache != "off" and feature_schema != SCHEMA_VERSION:
+            raise ValueError("non-default schemas require live extraction (feature cache off)")
         key = (str(Path(sgf).resolve()), density, file_sha256)
         if self.cache != "off":
             if key in self.readers:
@@ -242,7 +244,8 @@ class SampleReader:
                 return reader.load(ply)
         if self.live is None:
             self.live = FeatureClient(self.binary, profile=self.profile)
-        sample = self.live.load(sgf, ply, density=density, file_sha256=file_sha256)
+        sample = self.live.load(sgf, ply, density=density, file_sha256=file_sha256,
+                                feature_schema=feature_schema)
         self.last_profile = self.live.last_profile
         return sample
 

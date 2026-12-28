@@ -22,6 +22,7 @@ from continugo_train.empty_board import lineage_stores, model_metadata
 from continugo_train.empty_board.policy_value_data import BOARD_SIZES, INDEX, rendered_path
 from continugo_train.features import FeatureClient
 from continugo_train.nn_view import heatmap, load_checkpoint
+from continugo_train.model import cell_ids
 from continugo_train.paths import ROOT
 
 HERE = ROOT / "artifacts/empty-board"
@@ -37,12 +38,13 @@ def coordinate(x, y):
     return "".join(ALPHABET[v // 52] + ALPHABET[v % 52] for v in (x, y))
 
 
-def centers(resolution, board_size):
-    """Integer midpoints of exact Rust nearest-sample cells intersected with legality."""
+def centers(resolution, board_size, schema=7):
+    """Integer midpoints of exact Rust policy cells intersected with legality."""
     axes = [[] for _ in range(resolution)]
     radius = 1000 // (2 * board_size)
-    for x in range(radius, min(999, 1000 - radius) + 1):
-        axes[(x * (resolution - 1) + 499) // 999].append(x)
+    xs = torch.arange(radius, min(999, 1000 - radius) + 1)
+    for x, owner in zip(xs.tolist(), cell_ids(xs, resolution, schema).tolist(), strict=True):
+        axes[owner].append(x)
     return [(values[0] + values[-1]) // 2 if values else None for values in axes]
 
 
@@ -149,7 +151,7 @@ def evaluate(checkpoint, meta, name, size, *, model_bundle=None, feature_pool=No
         _, _, spatial, pass_logit, root_value = model._encode(root_coarse, root_coarse.new_tensor([sample.komi]))
         probs = model.coarse_logits(spatial, pass_logit)[0].softmax(0).numpy()
         resolution = sample.resolution
-        axis = centers(resolution, size)
+        axis = centers(resolution, size, model.feature_schema)
         positions = [(i, coordinate(x, y), [x, y])
                      for i in range(resolution ** 2)
                      if (x := axis[i % resolution]) is not None

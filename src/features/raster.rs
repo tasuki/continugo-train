@@ -38,14 +38,33 @@ fn coverage(centre: Spot, radius: i32, bounds: [f64; 4]) -> f32 {
 }
 
 pub(super) fn paint(plane: &mut [f32], radius: i32, centre: Spot, edges: &[f64]) {
+    paint_on_grid(plane, radius, centre, edges, false);
+}
+
+pub(super) fn paint_on_grid(
+    plane: &mut [f32],
+    radius: i32,
+    centre: Spot,
+    edges: &[f64],
+    centered: bool,
+) {
     let resolution = edges.len() - 1;
     let scale = (resolution - 1) as f64 / f64::from(COORD_RANGE - 1);
     // Include neighboring pixels whose area intersects the disc, even when their
     // sample center is outside. Padding covers rounded raster sample locations.
     let bounds = |c: i32| {
+        if centered {
+            let start = edges
+                .partition_point(|&e| e <= f64::from(c - radius))
+                .saturating_sub(1);
+            let end = edges
+                .partition_point(|&e| e < f64::from(c + radius))
+                .min(resolution);
+            return start..end;
+        }
         let start = ((f64::from(c - radius) * scale).floor() as i32 - 1).max(0) as usize;
         let end = ((f64::from(c + radius) * scale).ceil() as usize + 1).min(resolution - 1);
-        start..=end
+        start..end + 1
     };
     for y in bounds(centre.y) {
         for x in bounds(centre.x) {

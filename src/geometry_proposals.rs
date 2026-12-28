@@ -95,12 +95,19 @@ impl Rect {
 /// Exactly the nearest-sample cell partition, including empty high-density cells.
 pub fn cell_rect(cell: usize, resolution: usize) -> Rect {
     assert!(resolution >= 2 && cell < resolution * resolution);
+    cell_rect_with_schema(cell, resolution, 7)
+}
+
+pub fn cell_rect_with_schema(cell: usize, resolution: usize, schema: u32) -> Rect {
+    assert!(resolution >= 2 && cell < resolution * resolution);
+    let grid = cells::Partition::new(resolution, schema);
     let bounds = |owner: usize| {
-        let owns = |x: &i32| ((*x as usize * (resolution - 1) + 499) / 999) == owner;
-        (
-            (0..1000).find(owns).unwrap_or(1),
-            (0..1000).rfind(owns).unwrap_or(0),
-        )
+        let range = grid.axis_coordinates(owner);
+        if range.is_empty() {
+            (1, 0)
+        } else {
+            (range.start as i32, range.end as i32 - 1)
+        }
     };
     let (left, right) = bounds(cell % resolution);
     let (top, bottom) = bounds(cell / resolution);
@@ -720,7 +727,7 @@ pub fn generate(
     budget: usize,
     seed: u64,
 ) -> Result<Shortlist, String> {
-    generate_impl::<false>(game, geometry, resolution, selected, budget, seed)
+    generate_impl::<false>(game, geometry, resolution, selected, budget, seed, 7)
 }
 pub fn generate_profiled(
     game: &Game,
@@ -730,8 +737,26 @@ pub fn generate_profiled(
     budget: usize,
     seed: u64,
 ) -> Result<Shortlist, String> {
-    generate_impl::<true>(game, geometry, resolution, selected, budget, seed)
+    generate_impl::<true>(game, geometry, resolution, selected, budget, seed, 7)
 }
+
+pub fn generate_with_schema(
+    game: &Game,
+    geometry: &Geometry,
+    resolution: usize,
+    selected: &[usize],
+    budget: usize,
+    seed: u64,
+    schema: u32,
+    profile: bool,
+) -> Result<Shortlist, String> {
+    if profile {
+        generate_impl::<true>(game, geometry, resolution, selected, budget, seed, schema)
+    } else {
+        generate_impl::<false>(game, geometry, resolution, selected, budget, seed, schema)
+    }
+}
+
 /// Direct proposals: 1–3 Extend per friendly group, four oriented Join extremes
 /// per group set, capture extrema, and 2–4 random slots. No padding to a budget.
 /// The budget remains soft: never silently drop a selected geometric opportunity.
@@ -742,6 +767,7 @@ fn generate_impl<const PROFILE: bool>(
     selected: &[usize],
     budget: usize,
     seed: u64,
+    schema: u32,
 ) -> Result<Shortlist, String> {
     if budget == 0 || resolution < 2 || selected.iter().any(|&c| c >= resolution * resolution) {
         return Err("invalid geometry proposal budget/resolution/cell".into());
@@ -776,7 +802,7 @@ fn generate_impl<const PROFILE: bool>(
     elapsed(timer, &mut profile.setup_seconds);
     for cell in selected {
         let timer = PROFILE.then(Instant::now);
-        let rect = cell_rect(cell, resolution);
+        let rect = cell_rect_with_schema(cell, resolution, schema);
         let space = free.region(rect);
         if space.is_empty() {
             elapsed(timer, &mut profile.setup_seconds);
@@ -926,7 +952,7 @@ fn generate_impl<const PROFILE: bool>(
     debug_assert!(result.candidates.iter().all(|c| {
         result
             .selected_cells
-            .binary_search(&cells::cell(c.action, resolution))
+            .binary_search(&cells::Partition::new(resolution, schema).cell(c.action))
             .is_ok()
     }));
     elapsed(timer, &mut profile.finish_seconds);

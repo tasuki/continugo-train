@@ -49,7 +49,7 @@ cargo run --locked --release -- --engine neural --device cpu --model scratch/mod
 
 Export atomically publishes two opset-17 graphs as one new directory:
 
-- `encoder.onnx`: coarse inputs plus schema-7 `komi: [batch]` scalar → projected spatial context, cell logits, pass
+- `encoder.onnx`: coarse inputs plus schema-7/8 `komi: [batch]` scalar → projected spatial context, cell logits, pass
   logit, outcome value, normalized expected final score and score standard deviation
   (`score_stdev`, in normalized-area units), and side-to-move-relative ownership
   `[B,H,W]` for the useless move penalty; see [auxiliary supervision](auxiliary.md).
@@ -57,7 +57,7 @@ Export atomically publishes two opset-17 graphs as one new directory:
   raw placement logits. Batch, spatial, and candidate axes are dynamic.
 
 Both graphs embed matching feature definitions, density, architecture, checkpoint
-hash, and epoch. Fresh schema-7 models have seventeen coarse planes, including
+hash, and epoch. Schema-7/8 models have seventeen coarse planes, including
 three recent-move location markers immediately after occupancy, and nine exact
 fields. Schema 6 retains fourteen coarse planes and nine exact fields, without
 history. Schema-5 models have twelve coarse planes: antialiased
@@ -67,9 +67,10 @@ include binary `splits_friendly_region`; the user-authorized revision of unused
 schema 5 rejects the former footprint feature metadata. Existing schema-4 score/ownership models keep all twelve
 original point-sampled inputs, selected explicitly from this metadata.
 Re-exporting does not upgrade or truncate a model's inputs. There is no metadata sidecar. Loading rejects incompatible
-metadata or mixed graph pairs. Schema 7 requires `cells-v1`,
-`shared-gaussian-linear-v2`, `final-area-komi-v2`, and `global-pooling-scalars-v1`;
-legacy schemas retain their bounded `shared-gaussian-v1` heads. Old schema-7
+metadata or mixed graph pairs. Schema 8 requires `centered-cells-v1`; earlier
+schemas keep `cells-v1`. Schemas 7 and 8 use `shared-gaussian-linear-v2`,
+`final-area-komi-v2`, and `global-pooling-scalars-v1`; older schemas retain
+their bounded `shared-gaussian-v1` heads. Old schema-7
 bundles must be retrained/re-exported. Chunking avoids rerunning the encoder; default
 chunks are 65,536 coordinates. See [features](features.md) for input semantics.
 
@@ -274,7 +275,7 @@ compares unguided search against the direct reference without ONNX.
 
 Expanded nodes select top-ranked coarse cells plus exploratory cells (see
 [cell-count defaults](constants.md)), then generate direct geometric proposals
-inside them for schema-5/6/7 models. Only
+inside them for schemas 5–8. Only
 those proposals receive exact legality/features. Legacy schema-4 models and
 `infer --complete-cells` analyze complete selected cells. Cells do not overlap. Exploration is seeded from each tree's RNG, so opening coverage can
 vary across games without depending on queue/batch order. Cell budgets belong to
@@ -318,7 +319,7 @@ coordinates omitted by geometry proposals.
 
 ### Geometry proposals
 
-Schema-5/6/7 models default to direct **Extend (including Hug) / Join / Capture /
+Schemas 5–8 default to direct **Extend (including Hug) / Join / Capture /
 Random** proposals (`geometry-v2-frontier`), with a
 [soft per-cell budget](constants.md#candidate-domain-choices). This applies to
 neural self-play, arena and `infer`. `infer --geometry-budget N` changes the budget;
@@ -341,7 +342,7 @@ Only the direct shortlist receives authoritative legality/tactical/splitting
 features. Illegal proposals are removed; adaptive refill is not yet implemented.
 After fine scoring, geometry mode keeps the top three legal coordinates per cell
 (or fewer if fewer are legal). The within-cell softmax uses only those retained;
-cell and pass mass stay the same. Complete-cell inference and `cells-v1` training
+cell and pass mass stay the same. Complete-cell inference and complete-cell training
 are unchanged, as is final move selection.
 
 `proposal_seconds`, `proposal_preliminary`, and `proposal_overflow` report extra

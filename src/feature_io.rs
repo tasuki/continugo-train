@@ -18,16 +18,57 @@ pub struct FeatureTimings {
 /// Only cells with positive placement visits need exact features for hierarchical
 /// training. The coarse loss still normalizes over every cell and pass.
 pub fn target_cell_actions(sample: &ReplayPosition, density: usize) -> Result<Vec<Action>, String> {
-    let resolution = crate::features::resolution(sample.game.board().diameter(), density)?;
-    let cells: Vec<_> = sample
+    target_cell_actions_with_schema(sample, density, SCHEMA_VERSION)
+}
+
+pub fn target_cell_actions_with_schema(
+    sample: &ReplayPosition,
+    density: usize,
+    schema: u32,
+) -> Result<Vec<Action>, String> {
+    let resolution = crate::features::resolution_for_board(sample.game.board(), density, schema)?;
+    let grid = crate::cells::Partition::new(resolution, schema);
+    let targets = sample
         .policy
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .filter(|target| target.visits > 0 && target.action < COORDINATE_ACTIONS)
-        .map(|target| crate::cells::cell(target.action, resolution))
-        .collect();
-    Ok(crate::cells::actions(&cells, resolution))
+        .filter(|target| target.visits > 0 && target.action < COORDINATE_ACTIONS);
+    if schema < 8 {
+        return Ok(grid.actions(&targets.map(|t| grid.cell(t.action)).collect::<Vec<_>>()));
+    }
+    // Include the inverse images of all D4 target cells. Hard cell ownership
+    // does not commute with reflection at integer coordinates on cell edges.
+    // Swapping axes needs no extra cases because the grid is square.
+    let axis = |c: usize| {
+        let plain = grid.axis_coordinates(grid.axis_cell(c));
+        let reflected = (c != 0).then(|| grid.axis_coordinates(grid.axis_cell(1000 - c)));
+        let mut coordinates: Vec<_> = plain
+            .chain(
+                reflected
+                    .into_iter()
+                    .flatten()
+                    .filter(|&x| x != 0)
+                    .map(|x| 1000 - x),
+            )
+            .collect();
+        coordinates.sort_unstable();
+        coordinates.dedup();
+        coordinates
+    };
+    let mut ids = Vec::new();
+    for t in targets {
+        let xs = axis(t.action as usize % 1000);
+        for y in axis(t.action as usize / 1000) {
+            ids.extend(xs.iter().map(|&x| (x + 1000 * y) as u32));
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids
+        .into_iter()
+        .map(|id| Action::from_index(id).unwrap())
+        .collect())
 }
 
 pub fn encode_position(
@@ -91,21 +132,21 @@ fn encode<const PROFILE: bool>(
     let ownership = sample
         .final_targets
         .as_ref()
-        .map(|t| t.ownership(extractor.resolution));
+        .map(|t| t.ownership_with_schema(extractor.resolution, schema));
     let sign = if player_index(sample.game.on_move()) == 0 {
         1.0
     } else {
         -1.0
     };
     let score = sample.final_targets.as_ref().map_or(0.0, |t| {
-        if schema != 7 {
+        if schema < 7 {
             return t.score * sign;
         }
         let k = (sample.game.komi() / f64::from(sample.game.board().size()).powi(2)) as f32;
         (t.score - k) * sign
     });
     let length = 68
-        + if schema == 7 { 4 } else { 0 }
+        + if schema >= 7 { 4 } else { 0 }
         + extractor.resolution * extractor.resolution * 4
         + extractor.coarse.len() * 4
         + moves.exact.len() * 4
@@ -132,7 +173,7 @@ fn encode<const PROFILE: bool>(
         packet.extend_from_slice(&number.to_le_bytes());
     }
     packet.extend_from_slice(&score.to_le_bytes());
-    if schema == 7 {
+    if schema >= 7 {
         let komi =
             -sign * (sample.game.komi() / f64::from(sample.game.board().size()).powi(2)) as f32;
         packet.extend_from_slice(&komi.to_le_bytes());

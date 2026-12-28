@@ -61,7 +61,7 @@ class SchemaCompatibilityTests(unittest.TestCase):
                             self.assertEqual(actual, expected, field)
 
     def test_models_select_their_own_schema_and_widths(self):
-        for schema in (4, 5, 6, 7):
+        for schema in (4, 5, 6, 7, 8):
             spec = feature_spec(4, schema=schema)
             saved = {
                 "feature_spec": spec,
@@ -70,17 +70,17 @@ class SchemaCompatibilityTests(unittest.TestCase):
                         input_planes=len(spec["coarse"]),
                         move_features=len(spec["moves"]),
                         global_inputs=len(spec.get("globals", [])),
-                        score_distribution="linear-softplus" if schema == 7 else "tanh-sigmoid",
+                        score_distribution="linear-softplus" if schema >= 7 else "tanh-sigmoid",
                     )
                 ),
             }
-            for reference_schema in (4, 5, 6, 7):
+            for reference_schema in (4, 5, 6, 7, 8):
                 validate_evaluation_model(saved, feature_spec(4, schema=reference_schema))
             broken = copy.deepcopy(saved)
             broken["feature_spec"]["coarse"][0] = "wrong_channel"
             with self.assertRaisesRegex(ValueError, "semantics"):
                 validate_evaluation_model(broken, feature_spec(4))
-            if schema == 7:
+            if schema >= 7:
                 old_markers = copy.deepcopy(saved)
                 old_markers["feature_spec"]["coarse"][2:5] = [
                     "enemy_move_1_ago",
@@ -134,14 +134,14 @@ class SchemaCompatibilityTests(unittest.TestCase):
         torch.set_num_threads(1)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for schema in (5, 6, 7):
+            for schema in (5, 6, 7, 8):
                 spec = feature_spec(4, schema=schema)
                 model = PolicyValueNet(
                     NetworkConfig(
                         input_planes=len(spec["coarse"]),
                         move_features=len(spec["moves"]),
                         global_inputs=len(spec.get("globals", [])),
-                        score_distribution="linear-softplus" if schema == 7 else "tanh-sigmoid",
+                        score_distribution="linear-softplus" if schema >= 7 else "tanh-sigmoid",
                         channels=4,
                         blocks=1,
                         policy_hidden=4,
@@ -159,13 +159,13 @@ class SchemaCompatibilityTests(unittest.TestCase):
                     checkpoint,
                 )
                 export_checkpoint(checkpoint, root / f"schema{schema}")
-            for legacy_schema in (5, 6):
+            for legacy_schema in (5, 6, 7):
                 output = root / f"games-vs-{legacy_schema}"
                 result = run_native(
                     [
                         str(Path(__file__).resolve().parents[1] / "target/release/arena"),
                         "--candidate",
-                        str(root / "schema7"),
+                        str(root / "schema8"),
                         "--incumbent",
                         str(root / f"schema{legacy_schema}"),
                         "--output",

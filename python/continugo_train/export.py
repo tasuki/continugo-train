@@ -95,7 +95,8 @@ def verify(model, directory):
     rng = torch.Generator().manual_seed(0)
     maximum = 0.0
     with torch.inference_mode():
-        for batch, resolution, count in [(1, 38, 7), (1, 54, 73), (2, 78, 19), (2, 128, 7)]:
+        widths = (36, 52, 76) if model.feature_schema == 8 else (38, 54, 78)
+        for batch, resolution, count in [(1, widths[0], 7), (1, widths[1], 73), (2, widths[2], 19), (2, 128, 7)]:
             coarse = torch.rand(
                 batch, model.config.input_planes, resolution, resolution, generator=rng
             )
@@ -141,7 +142,7 @@ def export_checkpoint(checkpoint, output):
     if spec != feature_spec(spec["samples_per_diameter"], schema=spec["schema"]):
         raise ValueError("checkpoint has incompatible features")
     validate_feature_config(config, spec)
-    model = PolicyValueNet(config).eval()
+    model = PolicyValueNet(config, feature_schema=spec["schema"]).eval()
     model.load_state_dict(saved["model"])
     metadata = json.dumps(
         {
@@ -166,7 +167,8 @@ def export_checkpoint(checkpoint, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".onnx-", dir=output.parent) as temporary:
         directory = Path(temporary)
-        coarse = torch.zeros(1, config.input_planes, 38, 38)
+        width = 36 if model.feature_schema == 8 else 38
+        coarse = torch.zeros(1, config.input_planes, width, width)
         with torch.inference_mode():
             spatial, _, _ = model.encode(coarse)
             torch.onnx.export(

@@ -2,8 +2,6 @@
 
 Remove tasks when done. Favor changes that improve playing strength per hour.
 
-- [ ] **Cell-centered raster:** Prototype `4N × 4N` for an `N × N` board: 5–10% fewer cells, nearly constant stone scale, and clean half- and quarter-resolution grids. Align the extractor, policy coordinates, and spatial targets. Benchmark full and half resolution against the current grid at equal move time.
-- [ ] **Input v8 border ramps:** After the cell-centered raster, keep all four directional planes. Start each at 0 on the outermost cell and add 0.025 per cell inward, capped at 1 (40 steps in). Use the same ramps at fractional cell coordinates for the exact-move border fields.
 - [ ] **Two-resolution trunk:** Keep a shallow detailed path for local geometry and run most of the network at lower resolution. Benchmark encoder latency on real positions first, then compare playing strength at equal move time with the current network. The [cg16 profile](history/2026-12-25-cg16-selfplay-encoder-profile.md) found GPU encoder work was the main cost on 13×13.
 - [ ] Test whether training more on positions where search disagrees with the network improves play. Start with the same replay data, modestly upweight only the policy loss on positions with policy targets, and compare playing strength at equal training compute.
 - [ ] Tune search widening: test 1.0, 2.0, 3.0, and 4.0 at both 100 and 500 simulations. Check whether search finds and follows critical replies, then compare playing strength and move time.

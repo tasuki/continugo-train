@@ -1,17 +1,18 @@
 # PyTorch policy/value network
 
-**Schema 7 inputs: 17 coarse planes and 9 exact fields (fresh-training default).**
+**Schema 8 inputs: 17 coarse planes and 9 exact fields (fresh-training default).**
 Three antialiased recent-stone-disc planes follow friendly/enemy stones, newest
 first (enemy, friendly, enemy); passes consume blank slots. Group size
 and total per-group liberty area use capped log scaling, saturating at 100.
 Exact legality and resulting group size are removed; the separate legality mask
 is unchanged. Both spatial liberty representations and exact splitting remain.
-Schema-4/5/6 inference keeps its own input contracts and scaling;
-schema-7 training starts fresh. See the [schema-7 feature contract](features.md#schema-7-contract).
+Schema 8 uses a cell-centered grid and border ramps. Schemas 4–7 keep their
+original inputs for inference; schema-8 training starts fresh. See the
+[schema-8 feature contract](features.md#schema-8-contract).
 
 ## Architecture
 
-Schema 7 projects two [global scalars](komi.md#schema-7-scalar-contract), raster
+Schemas 7 and 8 project two [global scalars](komi.md#schema-7-scalar-contract), raster
 width/100 and signed komi/SZ², through a shared linear projection added after
 the first BN and before ReLU in every residual branch (`global_conditioning="residual"`).
 This conditions spatial processing throughout the trunk without changing shortcut
@@ -72,12 +73,10 @@ completed-game targets. Score predicts a mean and uncertainty; ownership has the
 resolution and is training-only. See [auxiliary supervision](auxiliary.md) for
 labels, losses, search utility and diagnostics.
 
-The coarse raster resolution follows the
-[feature-density setting](constants.md#coordinates-and-inputs). **Each sample owns the integer coordinates nearest
-it**, giving non-overlapping cells; edge cells are half-width. For an axis
-coordinate `x`, its cell index is `(x * (resolution - 1) + 499) // 999`.
-This partitions coordinates 0..999 exactly, including board margins; rules decide
-which placements are legal. Cell spacing follows the configured feature density.
+The coarse raster follows the [feature-density setting](constants.md#coordinates-and-inputs).
+Schema 8 uses equal-area cells, with axis index `x * resolution // 1000`.
+Earlier schemas use nearest-sample cells with `(x * (resolution - 1) + 499) // 999`.
+Both partition coordinates 0..999 exactly; rules decide placement legality.
 
 A cheap learned head scores every cell. Inference selects top-ranked cells plus
 pseudorandom remaining cells, controlled by runtime search settings, not network
@@ -90,14 +89,14 @@ Exploration uses
 the game's search RNG seed and position, independent of batching/cache order.
 Thus different games can explore different cells even at the same opening.
 
-Default schema-7 inference uses the [geometry proposal policy](geometry-proposals.md)
+Default schema-8 inference uses the [geometry proposal policy](geometry-proposals.md)
 to choose coordinates inside selected cells; only those coordinates receive
 exact move analysis. It reuses the same encoder/scorer without changing the
 training contract. Legacy schema-4 models and `infer --complete-cells` analyze
 every integer coordinate inside selected cells. No overlapping windows or full-board exact scan. Within each cell,
 the coordinate scorer bilinearly samples 16-channel projected coarse context,
 adds a shared linear projection of nine exact features, applies ReLU, and reads
-out a scalar. Schema-7 column 4 is binary `splits_friendly_region`: using actual
+out a scalar. Schema-7/8 column 4 is binary `splits_friendly_region`: using actual
 child survivors, does placing the new stone split one friendly-bounded
 available-center region into at least two nonempty components? Exact integer
 scanline connectivity retains narrow splitting moves; there is no per-candidate
@@ -167,14 +166,14 @@ estimating their partition function. Coverage and playing strength require valid
 
 ## Format and benchmarks
 
-Checkpoint and ONNX metadata require policy version **`cells-v1`** and value
-version **`shared-gaussian-linear-v2`**, plus trunk version
-**`global-pooling-scalars-v1`** for schema 7 (legacy schemas retain
-`shared-gaussian-v1` / `global-pooling-v1`).
+Checkpoint and ONNX metadata require **`centered-cells-v1`** for schema 8 and
+**`cells-v1`** for older schemas. Schemas 7 and 8 use value version
+**`shared-gaussian-linear-v2`** and trunk version **`global-pooling-scalars-v1`**
+(older schemas retain `shared-gaussian-v1` / `global-pooling-v1`).
 The trunk change requires fresh training and new exports. The old dense
 policy is not supported: start fresh training and export new graphs. Existing
 validated SGF visit/outcome records remain usable. New training uses feature
-schema 7 with seventeen coarse planes: antialiased occupancy, three recent-move
+schema 8 with seventeen coarse planes: antialiased occupancy, three recent-move
 locations, connected group size, spatial liberty centers/footprints, per-group
 total liberty area and borders;
 no capturability flags. Schema-4 score/ownership inference and viewing explicitly preserve all
@@ -182,11 +181,11 @@ twelve original coarse inputs and ten exact fields. Schema-5 inference/viewing u
 its own twelve coarse planes and eleven exact fields, restored from Git commit
 `71f8daf`. Mixed-schema arenas extract inputs independently for each model;
 Schema-6 inference keeps fourteen coarse planes and nine exact fields, without
-history. Earlier-schema checkpoints/tensors cannot initialize schema-7 training. Metadata names
+history. Earlier-schema checkpoints/tensors cannot initialize schema-8 training. Metadata names
 and widths must match the selected numbered schema.
 See [features](features.md).
 The pass-preserving normalization correction changes native execution only, not
-weights, features, graph outputs, or the training objective. Fresh schema-7 exports additionally require `targets: final-area-komi-v2`; old policy/value-only
+weights, features, graph outputs, or the training objective. Schema-7/8 exports additionally require `targets: final-area-komi-v2`; old policy/value-only
 checkpoints/graphs are incompatible. Changed native fingerprints require a new
 loop rather than replacing a running loop's frozen binaries. The new loop uses
 the same shared model store and global rating table.
