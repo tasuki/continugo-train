@@ -2,10 +2,13 @@
   "policy": {
     "evaluation_every": 5,
     "win_rate_required": 0.7,
-    "screen_games": 10,
-    "extension_games": 30,
+    "challenge_games": 100,
     "history_opponents": 3,
-    "history_games": 50
+    "history_games": 100,
+    "anchor_sizes": [
+      13,
+      19
+    ]
   },
   "champion": "cg14-r0035",
   "history": [
@@ -541,8 +544,104 @@
       "total_wins": 3,
       "complete": true,
       "recorded_at": "2026-12-21T16:06:30.262430+00:00"
+    },
+    "cg16-r0005": {
+      "decision": "screen-failed",
+      "opponent": "cg14-r0035",
+      "screen_wins": 5,
+      "total_wins": 5,
+      "complete": true,
+      "recorded_at": "2026-12-23T17:28:17.989275+00:00"
+    },
+    "cg16-r0010": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 63,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-24T08:38:14.435903+00:00"
+    },
+    "cg16-r0015": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 59,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-24T17:38:14.285550+00:00"
+    },
+    "cg16-r0020": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 60,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-25T06:44:23.837890+00:00"
+    },
+    "cg16-r0025": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 63,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-26T13:19:40.667040+00:00"
+    },
+    "cg16-r0030": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 64,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-27T05:22:09.782142+00:00"
+    },
+    "cg16-r0035": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 61,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-27T12:41:31.107800+00:00"
+    },
+    "cg16-r0040": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 62,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-27T23:23:12.493660+00:00"
+    },
+    "cg16-r0045": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 64,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-28T08:23:05.736392+00:00"
+    },
+    "cg16-r0050": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 65,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-28T17:50:14.929185+00:00"
+    },
+    "cg16-r0055": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 55,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-29T03:58:55.263125+00:00"
+    },
+    "cg16-r0060": {
+      "decision": "challenge-failed",
+      "opponent": "cg14-r0035",
+      "total_wins": 64,
+      "challenge_games": 100,
+      "complete": true,
+      "recorded_at": "2026-12-29T14:14:04.476739+00:00"
     }
   },
   "pending": null,
-  "next_seed": 97007805
+  "next_seed": 97008605
 }

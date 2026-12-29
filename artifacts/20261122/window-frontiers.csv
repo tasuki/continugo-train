@@ -1,7 +1,7 @@
 board_size,global_iteration,family,iteration,target_family,target_iteration
-9,229,cg14,49,cg15,60
-11,230,cg14,50,cg15,60
-13,231,cg14,51,cg15,60
-15,232,cg14,52,cg15,60
-17,233,cg14,53,cg15,60
-19,234,cg14,54,cg15,60
+9,277,cg15,37,cg16,60
+11,284,cg15,44,cg16,60
+13,285,cg15,45,cg16,60
+15,286,cg15,46,cg16,60
+17,287,cg15,47,cg16,60
+19,282,cg15,42,cg16,60
