@@ -298,7 +298,7 @@ impl MoveEvaluation {
         serde_json::to_string(&MoveComment {
             evaluation: self,
             policy: Some(policy),
-            train_policy: None,
+            policy_weight: None,
             profile: None,
         })
         .map_err(|error| error.to_string())
@@ -315,7 +315,7 @@ struct MoveComment<'a> {
     )]
     policy: Option<&'a [Visit]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    train_policy: Option<bool>,
+    policy_weight: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<&'a MoveProfile>,
 }
@@ -737,10 +737,13 @@ fn generate_inner<const PROFILE: bool>(
         let comment = MoveComment {
             evaluation: metadata.move_evaluations[index],
             policy: policy.as_deref(),
-            train_policy: metadata
-                .config
-                .policy_search
-                .map(|_| metadata.policy_training[index]),
+            policy_weight: metadata.config.policy_search.map(|_| {
+                if metadata.policy_training[index] {
+                    1.0
+                } else {
+                    0.0
+                }
+            }),
             profile: metadata.profile.as_ref().map(|p| &p.moves[index]),
         };
         record.move_properties.push(vec![(
@@ -799,7 +802,7 @@ mod tests {
                 score_stddev: None,
             },
             policy: Some(&policy),
-            train_policy: None,
+            policy_weight: None,
             profile: None,
         })
         .unwrap();
@@ -1569,10 +1572,13 @@ mod tests {
             let comment = MoveComment {
                 evaluation: metadata.move_evaluations[index],
                 policy: policy.as_deref(),
-                train_policy: metadata
-                    .config
-                    .policy_search
-                    .map(|_| metadata.policy_training[index]),
+                policy_weight: metadata.config.policy_search.map(|_| {
+                    if metadata.policy_training[index] {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }),
                 profile: metadata.profile.as_ref().map(|p| &p.moves[index]),
             };
             assert_eq!(

@@ -63,9 +63,9 @@ def policy_value_loss(
     if (
         policy_weights.shape != (batch,)
         or not torch.isfinite(policy_weights).all()
-        or ((policy_weights != 0) & (policy_weights != 1)).any()
+        or ((policy_weights < 0) | (policy_weights > 1)).any()
     ):
-        raise ValueError("policy weights must be a binary mask of shape [batch]")
+        raise ValueError("policy weights must have shape [batch] and be in [0, 1]")
     totals = visits.sum(dim=1)
     if not torch.isfinite(totals).all() or ((totals <= 0) & (policy_weights != 0)).any():
         raise ValueError("every enabled policy target needs positive visit mass")
@@ -84,9 +84,10 @@ def policy_value_loss(
     per_position = log_normalizer - (
         selected * (visits / totals.masked_fill(totals == 0, 1)[:, None])
     ).sum(dim=1)
-    # Normalize over enabled positions, not all value samples. All-cheap batches
-    # retain a differentiable zero policy loss and full value/auxiliary losses.
-    policy = (per_position * policy_weights).sum() / policy_weights.sum().clamp_min(1)
+    # Normalize by total policy weight. Zero-weight batches retain a
+    # differentiable zero policy loss and full value/auxiliary losses.
+    weight_sum = policy_weights.sum()
+    policy = (per_position * policy_weights).sum() / weight_sum.masked_fill(weight_sum == 0, 1)
     # Keep authoritative replay/cache results unchanged (jigo = 0). The
     # learning objective treats that result as a loss for either player.
     value_targets = torch.where(outcomes == 0, -torch.ones_like(outcomes), outcomes)

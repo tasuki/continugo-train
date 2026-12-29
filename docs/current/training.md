@@ -156,8 +156,9 @@ otherwise specified.
 **Random SGFs have no MCTS policy labels.** They are not silently assigned played-
 move targets. The joint policy/value trainer uses only positions with
 both real visits and a completed-game outcome. Randomized self-play's
-`train_policy: false` positions still train outcome, score and ownership, but not
-policy; absence of the flag preserves legacy policy supervision. It reports skipped unlabeled,
+`policy_weight: 0.0` positions still train outcome, score and ownership, but not
+policy. Replay also accepts the legacy `train_policy` boolean. If neither field
+is present, real visits still supervise policy. The trainer reports skipped unlabeled,
 no-policy and duplicate games, and explicitly warns about draws and unlabeled/
 truncated SGFs. Invalid moves, policies or scores fail rather than
 being silently skipped. At least two eligible unique games in one resolution
@@ -467,9 +468,9 @@ change loss without a change in playing strength.
 MSE, score MAE/bias and prediction spread, sample/batch
 counts, end-to-end positions/s, loader wait, compute-plus-transfer time, CUDA peak
 live allocation/reservation and parent peak RSS. `samples` counts all sampled
-positions; `policy_samples` counts only positions enabled for policy loss.
-Policy CE is normalized over enabled positions within each batch and phase;
-an all-cheap batch has differentiable zero policy loss and full other losses.
+positions; `policy_samples` counts positions with positive policy weight.
+Policy CE is normalized by total policy weight within each batch and phase;
+a zero-weight batch has differentiable zero policy loss and full other losses.
 A phase with no enabled positions reports zero policy CE and `policy_samples=0`,
 not evidence of a perfect policy. Other head metrics use all sampled positions;
 `loss` averages the actual per-batch joint objective by batch sample count.

@@ -26,7 +26,7 @@ pub struct ReplayPosition {
 pub struct ReplayGame {
     positions: Vec<Game>,
     policies: Vec<Option<Vec<PolicyTarget>>>,
-    policy_training: Vec<bool>,
+    policy_weights: Vec<f64>,
     black_outcome: Option<f32>,
     final_targets: Option<Arc<FinalTargets>>,
     game_id: String,
@@ -51,6 +51,8 @@ pub struct GameInfo {
     pub eligible_plies: Vec<usize>,
     /// Real-policy plies enabled for policy loss, including unlabeled games for audit.
     pub policy_training_plies: Vec<usize>,
+    /// Policy loss weight for each move, indexed by ply.
+    pub policy_weights: Vec<f64>,
     /// Shared-codec metadata for supervised loop artifact validation, not rules.
     pub root_comment: Option<serde_json::Value>,
     pub policy_visit_totals: Vec<Option<u64>>,
@@ -73,22 +75,32 @@ fn property<'a>(properties: &'a [sgf::Property], name: &str) -> Result<Option<&'
 fn policy(
     properties: &[sgf::Property],
     game: &Game,
-) -> Result<(Option<Vec<PolicyTarget>>, bool), String> {
+) -> Result<(Option<Vec<PolicyTarget>>, f64), String> {
     #[derive(Deserialize)]
     struct Comment {
         policy: Option<Vec<(String, u32)>>,
+        policy_weight: Option<f64>,
+        // Legacy SGF boolean. Remove once old SGFs no longer need to be read.
         train_policy: Option<bool>,
     }
-    let (targets, train_policy) = match property(properties, "C")? {
+    let (targets, weight) = match property(properties, "C")? {
         Some(comment) if comment.trim_start().starts_with('{') => {
             let comment = serde_json::from_str::<Comment>(comment)
                 .map_err(|e| format!("invalid training comment: {e}"))?;
-            if comment.train_policy.is_some() && comment.policy.is_none() {
-                return Err("train_policy requires real visit-count policy targets".into());
+            if (comment.policy_weight.is_some() || comment.train_policy.is_some())
+                && comment.policy.is_none()
+            {
+                return Err("policy_weight requires real visit-count policy targets".into());
             }
-            (comment.policy, comment.train_policy.unwrap_or(true))
+            let weight = match comment.policy_weight {
+                Some(weight) if (0.0..=1.0).contains(&weight) => weight,
+                Some(_) => return Err("policy_weight must be in [0, 1]".into()),
+                None if comment.train_policy == Some(false) => 0.0,
+                None => 1.0,
+            };
+            (comment.policy, weight)
         }
-        _ => (None, true),
+        _ => (None, 1.0),
     };
     let targets = targets
         .map(|pairs| {
@@ -137,8 +149,8 @@ fn policy(
             }
         }
     }
-    let train_policy = train_policy && targets.is_some();
-    Ok((targets, train_policy))
+    let weight = if targets.is_some() { weight } else { 0.0 };
+    Ok((targets, weight))
 }
 
 impl ReplayGame {
@@ -160,7 +172,7 @@ impl ReplayGame {
         let mut game = Game::new(Board::new(size)?).with_komi(record.komi()?)?;
         let mut positions = Vec::with_capacity(record.plays.len() + 1);
         let mut policies = Vec::with_capacity(record.plays.len());
-        let mut policy_training = Vec::with_capacity(record.plays.len());
+        let mut policy_weights = Vec::with_capacity(record.plays.len());
         let mut identity = Sha256::new();
         identity.update(b"continugo-game\0");
         identity.update(size.to_le_bytes());
@@ -171,10 +183,10 @@ impl ReplayGame {
             if game.is_finished() {
                 return Err("move after natural completion".into());
             }
-            let (targets, train_policy) = policy(&record.move_properties[index], &game)
+            let (targets, weight) = policy(&record.move_properties[index], &game)
                 .map_err(|e| format!("move {}: {e}", index + 1))?;
             policies.push(targets);
-            policy_training.push(train_policy);
+            policy_weights.push(weight);
             positions.push(game.clone());
             let action = match play {
                 Play::Place(stone) => (stone.spot.x + 1000 * stone.spot.y) as u32,
@@ -193,7 +205,7 @@ impl ReplayGame {
                 }
                 // Rating evidence only: no outcome, score, ownership or policy
                 // training targets are supplied by a resignation.
-                policy_training.fill(false);
+                policy_weights.fill(0.0);
                 None
             } else {
                 if !game.is_finished() {
@@ -224,7 +236,7 @@ impl ReplayGame {
         Ok(Self {
             positions,
             policies,
-            policy_training,
+            policy_weights,
             black_outcome,
             final_targets,
             game_id: format!("{:x}", identity.finalize()),
@@ -277,11 +289,12 @@ impl ReplayGame {
                     .is_some_and(|re| matches!(re, "B+R" | "W+R")),
             labeled: self.black_outcome.is_some(),
             policy_training_plies: self
-                .policy_training
+                .policy_weights
                 .iter()
                 .enumerate()
-                .filter_map(|(ply, &enabled)| enabled.then_some(ply))
+                .filter_map(|(ply, &weight)| (weight > 0.0).then_some(ply))
                 .collect(),
+            policy_weights: self.policy_weights.clone(),
             eligible_plies: self
                 .policies
                 .iter()

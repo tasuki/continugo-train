@@ -113,9 +113,15 @@ fn policy_search_cli_records_budgets_and_rejects_sub_32_cheap_search() {
         let root = comment(&record.root);
         assert_eq!(root["search"]["simulations"], 32);
         assert_eq!(root["policy_search"]["simulations"], 256);
-        let enabled = comment(&record.move_properties[0])["train_policy"]
-            .as_bool()
-            .unwrap();
+        let move_comment = comment(&record.move_properties[0]);
+        assert!(move_comment.get("train_policy").is_none());
+        let weight = &move_comment["policy_weight"];
+        assert!(weight.is_f64());
+        let enabled = match weight.as_f64() {
+            Some(0.0) => false,
+            Some(1.0) => true,
+            _ => panic!("unexpected policy weight: {weight}"),
+        };
         counts[usize::from(enabled)] += 1;
         let replay = continugo_train::replay::ReplayGame::load(&text).unwrap();
         assert_eq!(

@@ -229,12 +229,12 @@ def microbatches(source, size_9=0):
     with closing(source) if hasattr(source, "close") else nullcontext(source):
         for batch in source:
             count = len(batch.outcomes)
-            policy_count = int(batch.policy_weights.sum().item())
+            policy_weight = batch.policy_weights.sum().item()
             area = batch.coarse.shape[-2] * batch.coarse.shape[-1]
             limit = max(1, size_9 * 38 * 38 // area) if size_9 else count
             for start in range(0, count, limit):
                 stop = min(start + limit, count)
-                yield batch.slice(start, stop), count, policy_count, start == 0, stop == count
+                yield batch.slice(start, stop), count, policy_weight, start == 0, stop == count
 
 
 def run_phase(
@@ -245,6 +245,7 @@ def run_phase(
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     samples = steps = policy_samples = physical_batches = 0
+    total_policy_weight = 0.0
     samples_by_size = Counter()
     totals = [0.0] * 5
     score_abs = score_bias = consistency = score_squared = 0.0
@@ -294,12 +295,13 @@ def run_phase(
         while not (training and options.steps_per_epoch and steps >= options.steps_per_epoch):
             tick = time.perf_counter()
             try:
-                cpu_batch, logical_count, logical_policy_count, first, last = next(stream)
+                cpu_batch, logical_count, logical_policy_weight, first, last = next(stream)
             except StopIteration:
                 break
             wait += time.perf_counter() - tick
             tick = time.perf_counter()
             samples_by_size.update(cpu_batch.board_sizes.tolist())
+            policy_weight = cpu_batch.policy_weights.sum().item()
             with stage("transfer"):
                 batch = cpu_batch.to(device)
             if training and first:
@@ -340,12 +342,11 @@ def run_phase(
                 if not torch.isfinite(loss.total):
                     raise RuntimeError("nonfinite joint training loss")
                 if training:
-                    # Policy normalizes over enabled rows; other heads over all
-                    # rows. Preserve both logical-batch denominators exactly.
+                    # Policy normalizes by weight; other heads normalize by
+                    # row count. Keep both logical-batch denominators.
                     row_fraction = len(batch.outcomes) / logical_count
                     policy_fraction = (
-                        int(cpu_batch.policy_weights.sum().item()) / logical_policy_count
-                        if logical_policy_count else 0.0
+                        policy_weight / logical_policy_weight if logical_policy_weight else 0.0
                     )
                     objective = loss.total if first and last else (
                         (loss.total - loss.policy) * row_fraction
@@ -365,17 +366,17 @@ def run_phase(
             sync(device)
             compute += time.perf_counter() - tick
             count = batch.outcomes.numel()
-            policy_count = int(cpu_batch.policy_weights.sum().item())
-            policy_samples += policy_count
+            policy_samples += cpu_batch.policy_weights.count_nonzero().item()
+            total_policy_weight += policy_weight
             for index, term in enumerate(loss):
                 if index == 0 and not (first and last):
                     # Report the logical objective, independent of how its rows
                     # were split into physical batches.
                     totals[0] += (loss.total - loss.policy).detach().item() * count
-                    if logical_policy_count:
-                        totals[0] += loss.policy.detach().item() * policy_count * logical_count / logical_policy_count
+                    if logical_policy_weight:
+                        totals[0] += loss.policy.detach().item() * policy_weight * logical_count / logical_policy_weight
                 else:
-                    totals[index] += term.detach().item() * (policy_count if index == 1 else count)
+                    totals[index] += term.detach().item() * (policy_weight if index == 1 else count)
             with torch.no_grad():
                 error = scores - batch.scores
                 score_abs += error.abs().sum().item()
@@ -412,7 +413,7 @@ def run_phase(
             for size, count in sorted(samples_by_size.items())
         },
         "loss": totals[0] / samples,
-        "policy_ce": totals[1] / policy_samples if policy_samples else 0.0,
+        "policy_ce": totals[1] / total_policy_weight if total_policy_weight else 0.0,
         "value_mse": totals[2] / samples,
         "score_nll": totals[3] / samples,
         "score_mse": score_squared / samples,

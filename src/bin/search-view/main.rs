@@ -92,7 +92,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("SGF has no search settings; supply --config")?;
         let cheap = serde_json::from_value(settings.clone())?;
         if let Some(policy) = metadata.get("policy_search") {
-            match move_meta.get("train_policy").and_then(Value::as_bool) {
+            // ReplayGame has already validated the weight. Remove the
+            // legacy train_policy fallback when old SGFs are no longer supported.
+            let policy_enabled = move_meta
+                .get("policy_weight")
+                .and_then(Value::as_f64)
+                .map(|weight| weight > 0.0)
+                .or_else(|| move_meta.get("train_policy").and_then(Value::as_bool));
+            match policy_enabled {
                 Some(true) => {
                     let policy: PolicySearchConfig = serde_json::from_value(policy.clone())?;
                     root_noise |= metadata.get("root_noise").is_some_and(|v| !v.is_null());

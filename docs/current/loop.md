@@ -124,7 +124,7 @@ runtime upgrade or fork to adopt it.
 
 Only expensive positions contribute policy cross-entropy. Cheap positions retain
 outcome, final-score and ownership supervision, subject to sampling caps and natural
-completion. SGFs retain real visits and a per-move `train_policy` mask; adoption
+completion. SGFs retain real visits and a per-move `policy_weight`; adoption
 validates their correspondence. Logs report `samples` and `policy_samples` separately.
 
 `--policy-search-probability 0` restores fixed-budget, all-policy self-play; `1`

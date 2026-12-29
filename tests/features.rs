@@ -600,17 +600,38 @@ fn replay_aligns_pre_move_targets_values_and_natural_completion() {
 fn replay_preserves_cheap_visits_and_rejects_invalid_policy_masks() {
     use continugo_train::replay::ReplayGame;
     let text = r#"(;FF[9071]GM[9071]SZ[9]RE[0];B[]C[{"policy":[["",32\]\],"train_policy":false}];W[]C[{"policy":[["",256\]\],"train_policy":true}])"#;
-    let game = ReplayGame::load(text).unwrap();
-    let info = game.info(4).unwrap();
-    assert_eq!(info.eligible_plies, vec![0, 1]);
-    assert_eq!(info.policy_training_plies, vec![1]);
-    assert_eq!(info.policy_visit_totals, vec![Some(32), Some(256)]);
-    assert!(game.position(0).unwrap().final_targets.is_some());
-    assert!(ReplayGame::load(&text.replace("false", "0.5")).is_err());
-    assert!(ReplayGame::load(r#"(;SZ[9];B[]C[{"train_policy":false}])"#).is_err());
-    assert!(
-        ReplayGame::load(r#"(;SZ[9];B[]C[{"policy":[["",0\]\],"train_policy":false}])"#).is_err()
+    let weighted = text
+        .replace(r#""train_policy":false"#, r#""policy_weight":0"#)
+        .replace(r#""train_policy":true"#, r#""policy_weight":1.0"#);
+    let both = weighted.replace(
+        r#""policy_weight":0"#,
+        r#""policy_weight":0,"train_policy":true"#,
     );
+    for input in [text, &weighted, &both] {
+        let game = ReplayGame::load(input).unwrap();
+        let info = game.info(4).unwrap();
+        assert_eq!(info.eligible_plies, vec![0, 1]);
+        assert_eq!(info.policy_training_plies, vec![1]);
+        assert_eq!(info.policy_visit_totals, vec![Some(32), Some(256)]);
+        assert!(game.position(0).unwrap().final_targets.is_some());
+    }
+    assert!(ReplayGame::load(&text.replace("false", "0.5")).is_err());
+    let fractional = weighted.replace(r#""policy_weight":0"#, r#""policy_weight":0.25"#);
+    let info = ReplayGame::load(&fractional).unwrap().info(4).unwrap();
+    assert_eq!(info.policy_weights, vec![0.25, 1.0]);
+    assert_eq!(info.policy_training_plies, vec![0, 1]);
+    for weight in ["-0.1", "1.1", "true"] {
+        assert!(
+            ReplayGame::load(&weighted.replace(
+                r#""policy_weight":0"#,
+                &format!(r#""policy_weight":{weight}"#)
+            ))
+            .is_err()
+        );
+    }
+    assert!(ReplayGame::load(r#"(;SZ[9];B[]C[{"train_policy":false}])"#).is_err());
+    assert!(ReplayGame::load(r#"(;SZ[9];B[]C[{"policy_weight":0}])"#).is_err());
+    assert!(ReplayGame::load(r#"(;SZ[9];B[]C[{"policy":[["",0\]\],"policy_weight":0}])"#).is_err());
 }
 
 #[test]

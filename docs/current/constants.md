@@ -328,7 +328,7 @@ after per-game caps. `uniform` bypasses this quota reduction.
 The default objective is `policy_CE + outcome_MSE + 0.5*score_NLL + 0.5*ownership_MSE`.
 Gaussian score NLL trains both mean and standard deviation; it omits its constant
 and may be negative.
-Policy CE averages only policy-enabled samples; critics average all samples.
+Policy CE uses a weighted mean with `policy_weight` in `[0, 1]`; critics average all samples.
 These are **training-loss multipliers**, distinct from search utility factors `1.0/0.1/0.3`.
 Per the user's instruction, cg9 remains unchanged at `score_loss_weight=1.0` and
 `ownership_loss_weight=0.25`. For identical errors, its score-loss contribution is

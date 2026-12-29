@@ -153,6 +153,14 @@ class OfflineDataTests(unittest.TestCase):
             self.assertEqual(loaded[0].score, 0.25)
             self.assertIsNotNone(loaded[0].ownership)
 
+    def test_fractional_policy_weight_reaches_batches(self):
+        self.paths[0].write_text(SGF.replace('{"policy":', '{"policy_weight":0.25,"policy":', 1))
+        games, _ = data.inspect_corpus([str(self.paths[0])], 4)
+        samples = list(
+            data._serial_samples([(games[0], [0, 1])], 4, None, feature_cache="off")
+        )
+        self.assertEqual(data.collate(samples).policy_weights.tolist(), [0.25, 1.0])
+
     def test_cheap_positions_retain_value_labels_and_policy_mask_reaches_batches(self):
         text = SGF.replace('{"policy":', '{"train_policy":false,"policy":', 1)
         self.paths[0].write_text(text)

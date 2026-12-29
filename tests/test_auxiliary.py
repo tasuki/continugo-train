@@ -158,9 +158,18 @@ class AuxiliaryTests(unittest.TestCase):
         cheap.total.backward()
         self.assertEqual(logits.grad.count_nonzero(), 0)
         self.assertTrue(torch.isfinite(cheap.total))
-        for mask in (torch.ones(3), torch.tensor([0.0, float("nan")]), torch.tensor([0.0, 0.5])):
+        for mask in (torch.ones(3), torch.tensor([0.0, float("nan")]), torch.tensor([-0.1, 1.1])):
             with self.assertRaisesRegex(ValueError, "policy weights"):
                 loss(mask)
+
+    def test_fractional_policy_weights_use_weighted_mean(self):
+        logits = torch.tensor([[2.0, 0.0], [0.0, 1.0]])
+        loss = policy_value_loss(
+            logits, torch.zeros(2), torch.zeros(2, 1, dtype=torch.int64),
+            torch.ones(2, 1), torch.ones(2), policy_weights=torch.tensor([0.125, 0.375]),
+        )
+        per_row = -logits.log_softmax(dim=1)[:, 0]
+        torch.testing.assert_close(loss.policy, 0.25 * per_row[0] + 0.75 * per_row[1])
 
     def test_zero_visit_mass_is_allowed_only_for_disabled_policy_loss(self):
         logits = torch.tensor([[float("-inf"), 0.0]], requires_grad=True)

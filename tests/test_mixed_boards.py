@@ -39,7 +39,7 @@ def batch(count=5, width=38):
         indices=torch.zeros(count, 1, dtype=torch.int64), visits=torch.ones(count, 1),
         outcomes=torch.ones(count), board_sizes=torch.full((count,), 9),
         scores=torch.linspace(-1, 1, count), ownership=torch.zeros(count, width, width),
-        policy_weights=torch.tensor([0., 0., 1., 1., 0.])[:count], komi=torch.zeros(count),
+        policy_weights=torch.tensor([0.125, 0., 0.375, 0., 0.])[:count], komi=torch.zeros(count),
     )
 
 
@@ -128,7 +128,7 @@ class MixedBoardTests(unittest.TestCase):
         pieces = list(microbatches(iter([source]), 2))
         self.assertEqual([len(b.outcomes) for b, *_ in pieces], [2, 2, 1])
         self.assertEqual([p[3:] for p in pieces], [(True, False), (False, False), (False, True)])
-        self.assertTrue(all(p[1:3] == (5, 2) for p in pieces))
+        self.assertTrue(all(p[1:3] == (5, 0.5) for p in pieces))
         torch.testing.assert_close(torch.cat([p[0].coarse for p in pieces]), source.coarse)
         self.assertEqual(len(list(microbatches(iter([batch(width=78)]), 2))), 5)
         self.assertEqual(len(list(microbatches(iter([source]), 0))), 1)
@@ -170,6 +170,7 @@ class MixedBoardTests(unittest.TestCase):
             results[1][1].state_dict()["state"][0]["momentum_buffer"],
         )
         self.assertAlmostEqual(results[0][2]["loss"], results[1][2]["loss"], places=6)
+        self.assertAlmostEqual(results[0][2]["policy_ce"], results[1][2]["policy_ce"], places=6)
         self.assertEqual(results[1][2]["physical_batches"], 3)
 
 

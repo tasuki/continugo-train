@@ -158,8 +158,8 @@ Training uses genuine sparse MCTS visit counts and natural game outcomes:
   with zero target mass need no exact features, so their omission introduces no
   sampled-denominator bias or importance correction.
 - Value MSE has equal configured weight to total coarse-plus-local policy CE.
-  Randomized-budget SGFs mask cheap positions out of policy CE only, normalizing
-  over enabled positions per batch (zero when none). Value uses all sampled
+  Policy CE uses the per-position `policy_weight`, normalized by the batch's total
+  policy weight (zero loss when the total weight is zero). Value uses all sampled
   positions; Gaussian score NLL and area-weighted ownership MSE do too, using the
   [objective coefficients](constants.md#optimizer-and-objective).
   See [loop budgets](loop.md#randomized-policy-search-budget).

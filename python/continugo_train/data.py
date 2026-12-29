@@ -40,6 +40,8 @@ class GameEntry:
     plies: tuple[int, ...]
     # None preserves legacy all-policy manifests; cheap positions still train value.
     policy_plies: tuple[int, ...] | None = None
+    # Indexed by ply; older feature binaries only expose policy_plies.
+    policy_weights: tuple[float, ...] | None = None
 
 
 @dataclass
@@ -121,6 +123,7 @@ def inspect_corpus(
                     info["resolution"],
                     tuple(info["eligible_plies"]),
                     tuple(info.get("policy_training_plies", info["eligible_plies"])),
+                    tuple(info["policy_weights"]) if "policy_weights" in info else None,
                 )
             )
     # Deduplicate decoded board+plays, even if copied games have different comments.
@@ -396,9 +399,12 @@ def _serial_samples(plans, density, binary, feature_profile=None, feature_cache=
                             "training requires labeled target-cell samples in the inspected resolution"
                         )
                     indices, visits = sample.policy_targets(mask_illegal=True)
-                    train_policy = (
-                        game.policy_plies is None or ply in game.policy_plies
-                    ) and visits.sum().item() > 0
+                    if visits.sum().item() == 0:
+                        policy_weight = 0.0
+                    elif game.policy_weights is not None:
+                        policy_weight = game.policy_weights[ply]
+                    else:
+                        policy_weight = float(game.policy_plies is None or ply in game.policy_plies)
                     yield TrainingSample(
                         sample.coarse,
                         sample.exact,
@@ -412,7 +418,7 @@ def _serial_samples(plans, density, binary, feature_profile=None, feature_cache=
                         game.board_size,
                         sample.score,
                         sample.ownership,
-                        float(train_policy),
+                        policy_weight,
                         sample.komi,
                         sample.feature_schema,
                     )
