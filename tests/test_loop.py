@@ -384,6 +384,19 @@ class LoopTests(LoopHarness):
         self.assertTrue(generated)
         self.assertTrue(all(g["policy_plies"] == (0,) for g in generated))
 
+    def test_reduced_budgets_require_native_schedule_audit(self):
+        config = loop.LoopConfig()
+        reduced = {
+            "moves": 5,
+            "policy_training_plies": [0, 3],
+            "policy_visit_totals": [500, 100, 100, 356, 100],
+            "root_comment": {"reduce_visits": "post-move-win-pct-v1"},
+        }
+        self.assertFalse(config.valid_policy_visits(reduced))  # Frozen old extractor.
+        self.assertFalse(config.valid_policy_visits(dict(reduced, reduced_visit_schedule_valid=False)))
+        self.assertTrue(config.valid_policy_visits(dict(reduced, reduced_visit_schedule_valid=True)))
+        self.assertFalse(config.valid_policy_visits(dict(reduced, root_comment={})))
+
     def test_cache_opt_out_reaches_generation_and_training(self):
         output = self.root / "uncached"
         state = self.run_loop(output, extra=["--feature-cache", "off"])

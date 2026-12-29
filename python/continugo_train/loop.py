@@ -193,6 +193,10 @@ class LoopConfig(SelfplayConfig):
             if plies is not None and plies != all_plies:
                 return False
             plies = all_plies
+        if "reduce_visits" in (info.get("root_comment") or {}):
+            # Native replay checks exact budgets and weights against the previous
+            # three win estimates. Do not adopt a reduced game with an old inspector.
+            return self.policy_search_probability > 0 and info.get("reduced_visit_schedule_valid") is True
         enabled = set(plies)
         expected = [
             self.policy_simulations

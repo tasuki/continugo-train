@@ -6,6 +6,7 @@
 
 pub mod arena;
 pub mod parallel;
+pub(crate) mod reduce_visits;
 
 /// Bump when the direct random policy changes. Binary fingerprints additionally
 /// isolate ratings across rules, search, RNG and inference implementation changes.
@@ -126,8 +127,8 @@ pub struct GameMetadata {
     pub config: SelfplayConfig,
     /// One entry per SGF move: sparse pre-move root visits, or None for random play.
     pub policies: Vec<Option<Vec<Visit>>>,
-    /// Whether each real visit distribution is eligible for policy supervision.
-    pub policy_training: Vec<bool>,
+    /// Per-move policy loss weight. Zero on cheap and random turns.
+    pub policy_weights: Vec<f64>,
     /// Post-move estimates in the mover's perspective, aligned with SGF moves.
     pub move_evaluations: Vec<MoveEvaluation>,
     /// None for a truncated game; otherwise the authoritative scored outcome.
@@ -148,6 +149,8 @@ struct GameComment<'a> {
     small_eye_penalty_points: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     policy_search: Option<&'a PolicySearchConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reduce_visits: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     root_noise: Option<RootNoiseComment>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -216,6 +219,7 @@ impl GameMetadata {
             small_eye_penalty_points: matches!(self.config.engine, Engine::Neural)
                 .then_some(crate::search::SMALL_EYE_PENALTY_POINTS),
             policy_search: self.config.policy_search.as_ref(),
+            reduce_visits: noisy_roots.then_some(reduce_visits::DOMAIN),
             root_noise: noisy_roots.then_some(RootNoiseComment {
                 domain: "coarse-placement-cells-expensive-only-v1",
                 total_concentration: crate::inference::root_noise::TOTAL_CONCENTRATION,
@@ -536,8 +540,11 @@ fn generate_inner<const PROFILE: bool>(
         profile.availability_init_seconds = started.elapsed().as_secs_f64();
     }
     let mut policies = Vec::new();
-    let mut policy_training = Vec::new();
+    let mut policy_weights = Vec::new();
     let mut move_evaluations = Vec::new();
+    let reduce_visits_enabled = matches!(config.engine, Engine::Neural)
+        && expensive_root_noise(config.policy_search.as_ref(), true, evaluation_game);
+    let mut visit_history = reduce_visits::History::default();
     let mut rollout_stats = RolloutStats::default();
     let mut resignation_streaks = [
         crate::resignation::Streak::default(),
@@ -556,16 +563,24 @@ fn generate_inner<const PROFILE: bool>(
         };
         let random_turn =
             matches!(config.engine, Engine::Random) || reference_color == Some(game.on_move());
-        // Decide before inspecting/searching the position, never from its result.
+        // Select the tier independently of the position. Only the budget and
+        // weight within the expensive tier depend on earlier estimates.
         let train_policy = !random_turn
             && config
                 .policy_search
                 .is_none_or(|policy| cap_rng.random_bool(policy.probability));
-        let search_config = if train_policy && let Some(policy) = config.policy_search {
-            policy.search_config(&config.search)
-        } else {
-            config.search.clone()
-        };
+        let (search_config, policy_weight) =
+            if train_policy && let Some(policy) = config.policy_search {
+                let mut search = policy.search_config(&config.search);
+                let mut weight = 1.0;
+                if reduce_visits_enabled {
+                    (search.simulations, weight) = visit_history
+                        .expensive_budget(config.search.simulations, search.simulations);
+                }
+                (search, weight)
+            } else {
+                (config.search.clone(), if train_policy { 1.0 } else { 0.0 })
+            };
         let temperature = search_config.move_temperature(policies.len(), board.size());
         let (next, policy) = if random_turn {
             let candidate = random_move::<PROFILE>(
@@ -638,6 +653,9 @@ fn generate_inner<const PROFILE: bool>(
                 break;
             }
         }
+        if reduce_visits_enabled {
+            visit_history.observe(game.on_move(), evaluation.win_pct);
+        }
         move_evaluations.push(evaluation);
         if let Some(index) = &mut availability {
             let update_started = PROFILE.then(Instant::now);
@@ -648,7 +666,7 @@ fn generate_inner<const PROFILE: bool>(
         }
         game = next;
         policies.push(policy);
-        policy_training.push(train_policy);
+        policy_weights.push(policy_weight);
         if let Some(move_started) = move_started {
             move_profile.seconds = move_started.elapsed().as_secs_f64();
             move_profile.passed =
@@ -686,7 +704,7 @@ fn generate_inner<const PROFILE: bool>(
         board_size: board.size(),
         config: config.clone(),
         policies,
-        policy_training,
+        policy_weights,
         move_evaluations,
         result,
         profile: PROFILE.then_some(profile),
@@ -737,13 +755,10 @@ fn generate_inner<const PROFILE: bool>(
         let comment = MoveComment {
             evaluation: metadata.move_evaluations[index],
             policy: policy.as_deref(),
-            policy_weight: metadata.config.policy_search.map(|_| {
-                if metadata.policy_training[index] {
-                    1.0
-                } else {
-                    0.0
-                }
-            }),
+            policy_weight: metadata
+                .config
+                .policy_search
+                .map(|_| metadata.policy_weights[index]),
             profile: metadata.profile.as_ref().map(|p| &p.moves[index]),
         };
         record.move_properties.push(vec![(
@@ -1389,9 +1404,9 @@ mod tests {
                 tracker.0,
                 record
                     .metadata
-                    .policy_training
+                    .policy_weights
                     .iter()
-                    .filter(|&&x| x)
+                    .filter(|&&weight| weight > 0.0)
                     .count()
             );
             let again =
@@ -1417,7 +1432,8 @@ mod tests {
                 info.root_comment.as_ref().unwrap()["policy_search"]["simulations"],
                 256
             );
-            for (ply, &enabled) in record.metadata.policy_training.iter().enumerate() {
+            for (ply, &weight) in record.metadata.policy_weights.iter().enumerate() {
+                let enabled = weight > 0.0;
                 counts[usize::from(enabled)] += 1;
                 assert_eq!(
                     info.policy_visit_totals[ply],
@@ -1454,6 +1470,107 @@ mod tests {
             });
             assert!(config.validate().is_err());
         }
+    }
+
+    #[test]
+    fn only_expensive_neural_training_moves_reduce_visits_and_policy_weight() {
+        struct Decided;
+        impl Evaluator for Decided {
+            fn model_id(&self) -> &str {
+                "black-ahead"
+            }
+            fn evaluate(&mut self, game: &Game) -> Result<crate::inference::Evaluation, String> {
+                let mut logits = vec![f32::NEG_INFINITY; 1_000_001];
+                let mut legal = vec![0; 1_000_000];
+                let prepared = game.prepare();
+                let spot = (1..=9)
+                    .flat_map(|y| {
+                        (1..=9).map(move |x| continugo_rules::Spot {
+                            x: 100 * x,
+                            y: 100 * y,
+                        })
+                    })
+                    .find(|&spot| prepared.play(spot).is_ok());
+                if let Some(spot) = spot {
+                    let index = (1000 * spot.y + spot.x) as usize;
+                    logits[index] = 0.0;
+                    legal[index] = 1;
+                }
+                logits[1_000_000] = -100.0;
+                Ok(crate::inference::Evaluation {
+                    value: 0.0,
+                    score: 0.0,
+                    score_stdev: 0.0,
+                    ownership: None,
+                    feature_schema: 7,
+                    logits,
+                    legal,
+                })
+            }
+            fn estimate(&mut self, game: &Game) -> Result<LeafEstimate, String> {
+                Ok(LeafEstimate {
+                    value: 0.96 * color_sign(game.on_move()),
+                    score: 0.0,
+                    score_stdev: 0.0,
+                })
+            }
+        }
+        let mut config = config(Engine::Neural);
+        config.max_moves = 5;
+        config.search.simulations = 32;
+        config.search.chosen_move_temperature_early = 0.0;
+        config.search.chosen_move_temperature = 0.0;
+        config.policy_search = Some(PolicySearchConfig {
+            simulations: 64,
+            probability: 0.5,
+            ..Default::default()
+        });
+        let seed = (0..100)
+            .find(|seed| {
+                let mut rng = StdRng::seed_from_u64(seed ^ 0x706f_6c69_6379_6361);
+                let expensive: Vec<_> = (0..5).map(|_| rng.random_bool(0.5)).collect();
+                expensive[..3].contains(&true) && !expensive[3] && expensive[4]
+            })
+            .unwrap();
+        let board = Board::new(9).unwrap();
+        let record = generate_neural(board, &config, seed, &mut Decided).unwrap();
+        replay(&record);
+        let inspect = |sgf: &str| {
+            crate::replay::ReplayGame::load(sgf)
+                .unwrap()
+                .info(4)
+                .unwrap()
+        };
+        let info = inspect(&record.sgf);
+        assert_eq!(info.reduced_visit_schedule_valid, Some(true));
+        assert_eq!(info.policy_visit_totals[3..], [Some(32), Some(52)]);
+        assert_eq!(info.policy_weights[3], 0.0);
+        assert!((info.policy_weights[4] - 0.676).abs() < 1e-12);
+        assert!(info.policy_training_plies.contains(&4));
+
+        let mut sgf = sgf::decode_record(&record.sgf).unwrap();
+        let text = &mut sgf.move_properties[4][0].1[0];
+        let mut comment: serde_json::Value = serde_json::from_str(text).unwrap();
+        comment["policy_weight"] = serde_json::json!(1.0);
+        *text = comment.to_string();
+        assert_eq!(
+            inspect(&sgf::encode_record(&sgf).unwrap()).reduced_visit_schedule_valid,
+            Some(false)
+        );
+        comment["policy_weight"] = serde_json::json!(info.policy_weights[4]);
+        comment["policy"][0][1] = serde_json::json!(comment["policy"][0][1].as_u64().unwrap() + 1);
+        sgf.move_properties[4][0].1[0] = comment.to_string();
+        assert_eq!(
+            inspect(&sgf::encode_record(&sgf).unwrap()).reduced_visit_schedule_valid,
+            Some(false)
+        );
+
+        config.policy_search = None;
+        let record = generate_match(board, &config, seed, &mut Decided, &mut Decided).unwrap();
+        let info = inspect(&record.sgf);
+        assert_eq!(info.reduced_visit_schedule_valid, None);
+        assert_eq!(info.policy_visit_totals, vec![Some(32); 5]);
+        assert_eq!(info.policy_weights, vec![1.0; 5]);
     }
 
     #[test]
@@ -1568,17 +1685,15 @@ mod tests {
         let mut game = Game::new(board);
         assert_eq!(plays.len(), metadata.policies.len());
         assert_eq!(plays.len(), metadata.move_evaluations.len());
+        let mut history = reduce_visits::History::default();
         for (index, (play, policy)) in plays.iter().zip(&metadata.policies).enumerate() {
             let comment = MoveComment {
                 evaluation: metadata.move_evaluations[index],
                 policy: policy.as_deref(),
-                policy_weight: metadata.config.policy_search.map(|_| {
-                    if metadata.policy_training[index] {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                }),
+                policy_weight: metadata
+                    .config
+                    .policy_search
+                    .map(|_| metadata.policy_weights[index]),
                 profile: metadata.profile.as_ref().map(|p| &p.moves[index]),
             };
             assert_eq!(
@@ -1618,22 +1733,23 @@ mod tests {
                 );
             }
             if let Some(policy) = policy {
-                assert_eq!(
-                    policy.iter().map(|entry| entry.visits).sum::<u32>(),
-                    if metadata.policy_training[index] {
-                        metadata
-                            .config
-                            .policy_search
-                            .map_or(metadata.config.search.simulations, |p| p.simulations)
-                    } else {
-                        metadata.config.search.simulations
-                    }
-                );
+                let cheap = metadata.config.search.simulations;
+                let visits = if let Some(p) = metadata.config.policy_search
+                    && metadata.policy_weights[index] > 0.0
+                {
+                    history.expensive_budget(cheap, p.simulations).0
+                } else {
+                    cheap
+                };
+                assert_eq!(policy.iter().map(|entry| entry.visits).sum::<u32>(), visits);
                 for entry in policy {
                     assert!(entry.action.apply(&game).is_ok());
                 }
                 assert!(policy.iter().any(|entry| entry.visits > 0
                     && entry.action.apply(&game).unwrap() == next));
+            }
+            if metadata.comment().reduce_visits.is_some() {
+                history.observe(game.on_move(), metadata.move_evaluations[index].win_pct);
             }
             game = next;
         }

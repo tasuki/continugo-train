@@ -103,10 +103,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(true) => {
                     let policy: PolicySearchConfig = serde_json::from_value(policy.clone())?;
                     root_noise |= metadata.get("root_noise").is_some_and(|v| !v.is_null());
-                    (
-                        policy.search_config(&cheap),
-                        "recorded policy-training settings",
-                    )
+                    let mut config = policy.search_config(&cheap);
+                    if metadata.get("reduce_visits").is_some() {
+                        let visits = pos
+                            .policy
+                            .as_ref()
+                            .ok_or("missing recorded policy visits")?;
+                        config.simulations = u32::try_from(
+                            visits
+                                .iter()
+                                .map(|target| u64::from(target.visits))
+                                .sum::<u64>(),
+                        )?;
+                    }
+                    (config, "recorded policy-training settings")
                 }
                 Some(false) => (cheap, "recorded base self-play settings"),
                 None => {

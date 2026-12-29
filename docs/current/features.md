@@ -508,7 +508,11 @@ A final prediction on a truncated game does not supply a result.
   remove that fallback once old SGFs no longer need to be read. If both fields
   are absent, real visits still supervise policy. The SGF root also
   records `policy_search: {"simulations":256,"probability":0.25}` when enabled;
-  `search.simulations` remains the cheap budget.
+  `search.simulations` remains the cheap budget. Neural training additionally
+  marks `reduce_visits: "post-move-win-pct-v1"` in the root. Actual visit counts
+  are the sum of each move's policy visits; `features --inspect` reports whether
+  the marked schedule matches both the visit totals and weights. Legacy games
+  without the marker keep their fixed tier caps.
   `features --inspect` exposes per-move `policy_weights` and lists positive-weight
   plies as `policy_training_plies`, separate from `eligible_plies` (all naturally
   labeled real-policy positions). The loader carries weights from hash-pinned

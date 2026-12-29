@@ -110,12 +110,18 @@ Sources: [Python playing profiles](../../python/continugo_train/selfplay.py),
 
 These are choices, with the following formulas and constraints:
 
-- Each move independently uses the expensive budget with probability `p`.
-  Expected simulations are `(1-p)*cheap + p*expensive`: **175/move** for the loop
-  defaults. This is not a wall-time guarantee. Only expensive moves train policy;
-  cheap moves still train all three critics. With `p=0`, all moves train policy;
-  with `p=1`, all use the expensive budget. Enabled randomization requires
-  `cheap >= 32` and `expensive >= cheap`; `p` is in `[0,1]`.
+- Each move independently selects the expensive tier with probability `p`.
+  Before visit reductions, expected simulations are `(1-p)*cheap + p*expensive`:
+  **200/move** at the defaults. With tiering enabled, only expensive moves train
+  policy; cheap moves still train all three critics. `p=0` restores fixed-budget,
+  all-policy training; `p=1` selects the expensive tier every move. Enabled
+  tiering requires `cheap >= 32` and `expensive >= cheap`; `p` is in `[0,1]`.
+- On expensive neural training moves only, use the smallest win estimate `w`
+  for the same favored side across the previous three plies (cheap or expensive).
+  If `w > 95%`, reduce the cap toward the cheap budget and the policy weight
+  toward `0.1`, both by the fraction `((w - 95) / 5)^2`. Round the new visit cap
+  half up. Use the rounded raw post-move estimates already written to SGF; no
+  extra model query or searched win estimate is needed. Equal budgets are a no-op.
 - Allowed placement children at node visit count `N`:
   `ceil(widening * N**widening_exponent)`, default `ceil(3*sqrt(N))`.
   Pass is a separate child, outside this placement quota. The exponent is strictly

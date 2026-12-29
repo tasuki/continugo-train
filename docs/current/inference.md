@@ -404,11 +404,13 @@ mise run neural-selfplay -- --model scratch/model-001 --simulations 100 \
 ```
 
 The expensive budget is the **total**, not additional simulations. A separate
-seeded RNG chooses each cap before search. Cheap moves must meet the
+seeded RNG chooses the tier before search. Cheap moves must meet the
 [minimum budget](constants.md#search-effort-and-action-selection), preserve their
-actual visit counts in SGF, and train only the
-value/score/ownership heads. Only expensive moves supply policy supervision.
-Zero probability disables randomization and keeps ordinary all-policy training.
+actual visit counts in SGF, and train only the value/score/ownership heads. Only
+expensive moves supply policy supervision. In neural training, a stable winning
+side across the last three raw post-move estimates reduces expensive moves' cap
+and policy weight, without changing their exploration or temperature settings.
+Zero probability disables tiering and keeps ordinary all-policy training.
 The same options work for bootstrap MCTS, but not direct random play; evaluation
 rejects randomized caps. See [loop budgets](loop.md#randomized-policy-search-budget)
 and [SGF masks](features.md#sgf-replay-and-labels).

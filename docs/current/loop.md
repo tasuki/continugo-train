@@ -105,8 +105,11 @@ SGFs live under `artifacts/sgfs/SS/YYYY-MM-DD/` (zero-padded board size `SS`), w
 `--simulations`, `--policy-simulations` and `--policy-search-probability` configure
 the cheap and expensive search budgets and their mixture; see
 [search defaults and expected-work formula](constants.md#search-effort-and-action-selection).
-The cap is sampled before search from a separate per-game seeded RNG, independent
-of position evaluation, search RNG consumption and worker scheduling.
+The tier is sampled before search from a separate per-game seeded RNG, independent
+of position evaluation, search RNG consumption and worker scheduling. Within the
+expensive tier, neural training tapers visits toward the cheap cap and policy
+weight toward `0.1` if the last three raw post-move estimates agree that one side
+is above 95%. Cheap, fixed-budget, bootstrap and evaluation searches are unchanged.
 
 Cheap and expensive searches also have separate exploration and move-temperature
 profiles. Defaults are uniform proposal fractions **0.10 / 0.25**, top + exploratory
@@ -125,10 +128,11 @@ runtime upgrade or fork to adopt it.
 Only expensive positions contribute policy cross-entropy. Cheap positions retain
 outcome, final-score and ownership supervision, subject to sampling caps and natural
 completion. SGFs retain real visits and a per-move `policy_weight`; adoption
-validates their correspondence. Logs report `samples` and `policy_samples` separately.
+validates their correspondence, including the prescribed cap and weight on games
+marked with the reduction schedule. Logs report `samples` and `policy_samples` separately.
 
 `--policy-search-probability 0` restores fixed-budget, all-policy self-play; `1`
-searches/trains policy at the expensive budget every move. When enabled, cheap
+uses the expensive tier (with reductions where applicable) every move. When enabled, cheap
 simulations must meet the [minimum search budget](constants.md#search-effort-and-action-selection)
 and expensive simulations must be at least the cheap budget.
 Existing loops missing these settings resume with randomization disabled. Budgets

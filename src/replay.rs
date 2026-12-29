@@ -4,7 +4,7 @@
 //! Recorded ko recaptures and their visit counts are preserved; live legality
 //! masks exclude them, and training drops only their forbidden visit mass.
 
-use crate::targets::FinalTargets;
+use crate::{selfplay::reduce_visits, targets::FinalTargets};
 use continugo_rules::{Action, Board, COORD_RANGE, Color, Game, Play, sgf, territory};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,6 +31,7 @@ pub struct ReplayGame {
     final_targets: Option<Arc<FinalTargets>>,
     game_id: String,
     root_comment: Option<serde_json::Value>,
+    reduced_visit_schedule_valid: Option<bool>,
     result: Option<String>,
     black_player: Option<String>,
     white_player: Option<String>,
@@ -56,6 +57,10 @@ pub struct GameInfo {
     /// Shared-codec metadata for supervised loop artifact validation, not rules.
     pub root_comment: Option<serde_json::Value>,
     pub policy_visit_totals: Vec<Option<u64>>,
+    /// Whether visits and weights match the recorded reduction schedule. Legacy games
+    /// have no marker. Display/replay can still read a record that fails the audit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reduced_visit_schedule_valid: Option<bool>,
     pub result: Option<String>,
     pub black_player: Option<String>,
     pub white_player: Option<String>,
@@ -72,18 +77,22 @@ fn property<'a>(properties: &'a [sgf::Property], name: &str) -> Result<Option<&'
     }
 }
 
-fn policy(
-    properties: &[sgf::Property],
-    game: &Game,
-) -> Result<(Option<Vec<PolicyTarget>>, f64), String> {
+struct MovePolicy {
+    targets: Option<Vec<PolicyTarget>>,
+    weight: f64,
+    win_pct: Option<f64>,
+}
+
+fn policy(properties: &[sgf::Property], game: &Game) -> Result<MovePolicy, String> {
     #[derive(Deserialize)]
     struct Comment {
         policy: Option<Vec<(String, u32)>>,
         policy_weight: Option<f64>,
+        win_pct: Option<serde_json::Value>,
         // Legacy SGF boolean. Remove once old SGFs no longer need to be read.
         train_policy: Option<bool>,
     }
-    let (targets, weight) = match property(properties, "C")? {
+    let (targets, weight, win_pct) = match property(properties, "C")? {
         Some(comment) if comment.trim_start().starts_with('{') => {
             let comment = serde_json::from_str::<Comment>(comment)
                 .map_err(|e| format!("invalid training comment: {e}"))?;
@@ -98,9 +107,13 @@ fn policy(
                 None if comment.train_policy == Some(false) => 0.0,
                 None => 1.0,
             };
-            (comment.policy, weight)
+            (
+                comment.policy,
+                weight,
+                comment.win_pct.and_then(|pct| pct.as_f64()),
+            )
         }
-        _ => (None, 1.0),
+        _ => (None, 1.0, None),
     };
     let targets = targets
         .map(|pairs| {
@@ -150,7 +163,21 @@ fn policy(
         }
     }
     let weight = if targets.is_some() { weight } else { 0.0 };
-    Ok((targets, weight))
+    Ok(MovePolicy {
+        targets,
+        weight,
+        win_pct,
+    })
+}
+
+fn reduced_visit_limits(root: &serde_json::Value) -> Option<(u32, u32)> {
+    if root.get("reduce_visits")?.as_str()? != reduce_visits::DOMAIN || !root["opponent"].is_null()
+    {
+        return None;
+    }
+    let cheap = u32::try_from(root["search"]["simulations"].as_u64()?).ok()?;
+    let full = u32::try_from(root["policy_search"]["simulations"].as_u64()?).ok()?;
+    (32 <= cheap && cheap <= full).then_some((cheap, full))
 }
 
 impl ReplayGame {
@@ -173,6 +200,14 @@ impl ReplayGame {
         let mut positions = Vec::with_capacity(record.plays.len() + 1);
         let mut policies = Vec::with_capacity(record.plays.len());
         let mut policy_weights = Vec::with_capacity(record.plays.len());
+        let root_comment: Option<serde_json::Value> =
+            property(&record.root, "C")?.and_then(|comment| serde_json::from_str(comment).ok());
+        let reduced_limits = root_comment.as_ref().and_then(reduced_visit_limits);
+        let mut reduced_visit_schedule_valid = root_comment
+            .as_ref()
+            .and_then(|root| root.get("reduce_visits"))
+            .map(|_| reduced_limits.is_some());
+        let mut visit_history = reduce_visits::History::default();
         let mut identity = Sha256::new();
         identity.update(b"continugo-game\0");
         identity.update(size.to_le_bytes());
@@ -183,8 +218,27 @@ impl ReplayGame {
             if game.is_finished() {
                 return Err("move after natural completion".into());
             }
-            let (targets, weight) = policy(&record.move_properties[index], &game)
+            let MovePolicy {
+                targets,
+                weight,
+                win_pct,
+            } = policy(&record.move_properties[index], &game)
                 .map_err(|e| format!("move {}: {e}", index + 1))?;
+            if let Some((cheap, full)) = reduced_limits {
+                let (expected_visits, expected_weight) = if weight == 0.0 {
+                    (cheap, 0.0)
+                } else {
+                    visit_history.expensive_budget(cheap, full)
+                };
+                *reduced_visit_schedule_valid.as_mut().unwrap() &= win_pct
+                    .is_some_and(|p| (0.0..=100.0).contains(&p))
+                    && (weight - expected_weight).abs() <= 1e-12
+                    && targets.as_ref().is_some_and(|targets| {
+                        targets.iter().map(|t| u64::from(t.visits)).sum::<u64>()
+                            == u64::from(expected_visits)
+                    });
+                visit_history.observe(game.on_move(), win_pct);
+            }
             policies.push(targets);
             policy_weights.push(weight);
             positions.push(game.clone());
@@ -240,8 +294,8 @@ impl ReplayGame {
             black_outcome,
             final_targets,
             game_id: format!("{:x}", identity.finalize()),
-            root_comment: property(&record.root, "C")?
-                .and_then(|comment| serde_json::from_str(comment).ok()),
+            root_comment,
+            reduced_visit_schedule_valid,
             result: property(&record.root, "RE")?.map(str::to_owned),
             black_player: property(&record.root, "PB")?.map(str::to_owned),
             white_player: property(&record.root, "PW")?.map(str::to_owned),
@@ -282,6 +336,7 @@ impl ReplayGame {
                         .map(|targets| targets.iter().map(|t| u64::from(t.visits)).sum())
                 })
                 .collect(),
+            reduced_visit_schedule_valid: self.reduced_visit_schedule_valid,
             completed: self.positions.last().unwrap().is_finished()
                 || self
                     .result
