@@ -793,7 +793,7 @@ class LoopTests(LoopHarness):
                 ["--sizes", "8"],
                 ["--iterations", "0"],
                 ["--games-per-iteration", "0"],
-                ["--inference-batch-size", "33"],
+                ["--inference-batch-size", "0"],
                 ["--widening-exponent", "1"],
             ]
         ):
