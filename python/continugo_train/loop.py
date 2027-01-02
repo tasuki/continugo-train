@@ -45,6 +45,7 @@ class LoopConfig(SelfplayConfig):
     games_per_iteration: int | None = None
     games_by_size: str = ""
     size_sampling: str = "downsample"
+    fresh_min_percent: int = 0
     microbatch_size_9: int = 0
     seed: int = 0
     train_epochs: int = 1
@@ -78,6 +79,7 @@ class LoopConfig(SelfplayConfig):
         weighted_sizes(self.sizes, self.size_weights)
         if self.size_sampling not in ("downsample", "available"):
             raise ValueError("size_sampling must be downsample or available")
+        Options(fresh_min_percent=self.fresh_min_percent, steps_per_epoch=self.steps_per_epoch).validate()
         if self.games_by_size:
             counts = parse_weights(self.games_by_size)
             if (counts is None or set(counts) != set(self.sizes)
@@ -236,6 +238,7 @@ class LoopConfig(SelfplayConfig):
             "validation_fraction",
             "size_weights",
             "size_sampling",
+            "fresh_min_percent",
             "microbatch_size_9",
             "feature_cache",
         ]:
@@ -915,7 +918,7 @@ class LoopRunner:
             )
         return options
 
-    def generation_progress(self, iteration):
+    def generation_progress(self, iteration, parent=None):
         expected = {
             "version": 1,
             "data_positions": iteration["data_positions"],
@@ -924,6 +927,14 @@ class LoopRunner:
                 | set(self.state.get("initial_data_game_ids", []))
             ),
         }
+        if self.config.fresh_min_percent:
+            if parent is None:
+                parent = load_training(self.check(iteration["parent_checkpoint"]))
+            generated_here = {
+                game["game_id"] for previous in self.state["iterations"][:iteration["number"]]
+                for game in previous["games"]
+            }
+            expected["fresh_game_ids"] = sorted(set(parent.get("fresh_game_ids", ())) | generated_here)
         if iteration.get("replay_splits"):
             expected["split_history"] = iteration["replay_splits"]
             expected["replay_pool_splits"] = iteration["replay_pool_splits"]
@@ -949,7 +960,7 @@ class LoopRunner:
         ancestral_splits = checkpoint_splits(parent)
         expected_progress = checkpoint_progress(parent)
         expected_progress["data_positions"] = iteration["data_positions"]
-        generated = torch.load(self.generation_progress(iteration), weights_only=True)
+        generated = torch.load(self.generation_progress(iteration, parent), weights_only=True)
         expected_data_ids = data_history(parent, ancestral_splits) | set(generated["game_ids"])
         expected_pool = merge_split_assignments(
             parent.get("replay_pool_splits", {}), generated.get("replay_pool_splits", {})
@@ -962,6 +973,7 @@ class LoopRunner:
             if (
                 checkpoint_progress(saved) != expected_progress
                 or data_history(saved, history) != expected_data_ids
+                or ("fresh_game_ids" in generated and saved.get("fresh_game_ids") != generated["fresh_game_ids"])
                 or path.name != f"epoch-{number:04d}.pt"
                 or saved["epoch"] != number
                 or number > self.config.train_epochs
@@ -1036,7 +1048,7 @@ class LoopRunner:
                 "--feature-binary",
                 self.config.feature_binary,
             ]
-            command += ["--generated-data", str(self.generation_progress(iteration))]
+            command += ["--generated-data", str(self.generation_progress(iteration, parent))]
             for name, value in asdict(options).items():
                 command += ["--" + name.replace("_", "-"), str(value)]
             if snapshots:

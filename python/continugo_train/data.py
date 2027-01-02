@@ -304,7 +304,7 @@ def collate(samples: list[TrainingSample]) -> Batch:
 
 def _plans(
     games, seed, epoch, training, limit, size_weights="uniform", batch_size=1,
-    size_sampling="downsample", position_budget=0,
+    size_sampling="downsample", position_budget=0, *, fresh_ids=(), fresh_pool=None,
 ):
     rng = random.Random(seed + (epoch * 1000003 if training else 0))
     games = list(games)
@@ -320,6 +320,8 @@ def _plans(
         if limit:
             plies = plies[:limit]
         plans.append((game, plies))
+        if fresh_pool is not None and game.game_id in fresh_ids:
+            fresh_pool[game.board_size].extend((game, ply) for ply in plies)
     if size_weights == "uniform" and size_sampling == "downsample":
         return plans
     # Sample references before extracting cell features. No exact features
@@ -372,6 +374,40 @@ def _subsample_plans(plans, budget, seed, epoch, *, preserve_order=False):
         # Weighted plans already provide shuffled, size-interleaved ordering.
         indices.sort()
     return [(references[i][0], [references[i][1]]) for i in indices]
+
+
+def _fresh_floor(plans, fresh_ids, fresh_pool, percent, seed, epoch):
+    """Top up fresh rows per size without changing totals or repeating a position."""
+    references = [(game, ply) for game, plies in plans for ply in plies]
+    old_slots, chosen_fresh = defaultdict(list), defaultdict(set)
+    for index, (game, ply) in enumerate(references):
+        if game.game_id in fresh_ids:
+            chosen_fresh[game.board_size].add((game.game_id, ply))
+        else:
+            old_slots[game.board_size].append(index)
+    sizes = old_slots.keys() | chosen_fresh.keys()
+    mix = {}
+    changed = False
+    for size in sorted(sizes):
+        slots, chosen = old_slots[size], chosen_fresh[size]
+        total = len(slots) + len(chosen)
+        missing = max(0, (total * percent + 99) // 100 - len(chosen))
+        if missing:
+            spare = [(g, p) for g, p in fresh_pool.get(size, ()) if (g.game_id, p) not in chosen]
+            if len(spare) < missing:
+                raise ValueError(
+                    f"fresh replay floor {percent}% on {size}x{size} needs {len(chosen) + missing} "
+                    f"unique training positions, but only {len(chosen) + len(spare)} are available"
+                )
+            rng = random.Random(seed + epoch * 1000081 + size * 100003 + 13577)
+            # Nested choices for matched experiments with different floors.
+            rng.shuffle(slots)
+            rng.shuffle(spare)
+            for index, replacement in zip(slots[:missing], spare[:missing]):
+                references[index] = replacement
+            changed = True
+        mix[size] = {"fresh": len(chosen) + missing, "total": total}
+    return ([(game, [ply]) for game, ply in references] if changed else plans), mix
 
 
 def _serial_samples(plans, density, binary, feature_profile=None, feature_cache="require",
@@ -524,6 +560,29 @@ def prefetch_batches(source, *, limit=0):
         producer.join()
 
 
+def plan_batch_positions(
+    games, *, seed, epoch, training, limit, size_weights, batch_size, size_sampling,
+    position_budget, fresh_ids=None, fresh_min_percent=0,
+):
+    if size_sampling not in ("downsample", "available"):
+        raise ValueError("size_sampling must be downsample or available")
+    if type(fresh_min_percent) is not int or not 0 <= fresh_min_percent <= 100:
+        raise ValueError("fresh replay floor must be an integer percent from 0 to 100")
+    track_fresh = training and (fresh_ids is not None or fresh_min_percent)
+    fresh_pool = defaultdict(list) if track_fresh and fresh_min_percent else None
+    plans = _plans(
+        games, seed, epoch, training, limit, size_weights, batch_size,
+        size_sampling, position_budget, fresh_ids=fresh_ids or (), fresh_pool=fresh_pool,
+    )
+    if training and size_sampling == "downsample":
+        plans = _subsample_plans(
+            plans, position_budget, seed, epoch, preserve_order=size_weights != "uniform"
+        )
+    if track_fresh:
+        return _fresh_floor(plans, fresh_ids or (), fresh_pool, fresh_min_percent, seed, epoch)
+    return plans, {}
+
+
 def batches(
     games,
     *,
@@ -543,6 +602,9 @@ def batches(
     position_budget=0,
     size_sampling="downsample",
     feature_schema=SCHEMA_VERSION,
+    fresh_ids=None,
+    fresh_min_percent=0,
+    replay_mix=None,
 ):
     """Bounded, deterministic shuffling and homogeneous-resolution batches.
 
@@ -550,16 +612,13 @@ def batches(
     """
     if augmentation not in ("none", "d4"):
         raise ValueError("augmentation must be none or d4")
-    if size_sampling not in ("downsample", "available"):
-        raise ValueError("size_sampling must be downsample or available")
-    plans = _plans(
-        games, seed, epoch, training, limit, size_weights, batch_size,
-        size_sampling, position_budget,
+    plans, mix = plan_batch_positions(
+        games, seed=seed, epoch=epoch, training=training, limit=limit, size_weights=size_weights,
+        batch_size=batch_size, size_sampling=size_sampling, position_budget=position_budget,
+        fresh_ids=fresh_ids, fresh_min_percent=fresh_min_percent,
     )
-    if training and size_sampling == "downsample":
-        plans = _subsample_plans(
-            plans, position_budget, seed, epoch, preserve_order=size_weights != "uniform"
-        )
+    if replay_mix is not None:
+        replay_mix.update(mix)
     # Weighted plans already shuffle references within each size. A global
     # shuffle would undo the early-step budget mix and waste extraction work.
     if size_weights != "uniform" or size_sampling == "available":

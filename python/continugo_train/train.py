@@ -72,6 +72,7 @@ class Options:
     grad_clip: float = 5.0
     size_weights: str = DEFAULT_SIZE_WEIGHTS
     size_sampling: str = "downsample"
+    fresh_min_percent: int = 0
     microbatch_size_9: int = 0
     score_loss_weight: float = 0.5
     ownership_loss_weight: float = 0.5
@@ -88,6 +89,10 @@ class Options:
         parse_weights(self.size_weights)
         if self.size_sampling not in ("downsample", "available"):
             raise ValueError("size_sampling must be downsample or available")
+        if type(self.fresh_min_percent) is not int or not 0 <= self.fresh_min_percent <= 100:
+            raise ValueError("fresh replay floor must be an integer percent from 0 to 100")
+        if self.fresh_min_percent and self.steps_per_epoch:
+            raise ValueError("fresh replay floor requires a full plan; use positions_per_epoch, not steps_per_epoch")
         if self.microbatch_size_9 < 0:
             raise ValueError("microbatch_size_9 must be nonnegative")
         if any(
@@ -238,7 +243,8 @@ def microbatches(source, size_9=0):
 
 
 def run_phase(
-    model, optimizer, games, options, epoch, device, binary, training, *, profile_stages=False
+    model, optimizer, games, options, epoch, device, binary, training, *, profile_stages=False,
+    fresh_ids=None,
 ):
     model.train(training)
     model.zero_grad(set_to_none=True)
@@ -269,6 +275,11 @@ def run_phase(
 
     started = time.perf_counter()
     schema = getattr(model, "feature_schema", SCHEMA_VERSION)
+    replay_mix = {}
+    fresh_kwargs = (
+        dict(fresh_ids=fresh_ids, fresh_min_percent=options.fresh_min_percent, replay_mix=replay_mix)
+        if training and (fresh_ids is not None or options.fresh_min_percent) else {}
+    )
     stream = batches(
         games,
         batch_size=options.batch_size,
@@ -287,6 +298,7 @@ def run_phase(
         position_budget=options.positions_per_epoch if training else 0,
         size_sampling=options.size_sampling,
         feature_schema=schema,
+        **fresh_kwargs,
     )
     stream = prefetch_batches(stream, limit=options.steps_per_epoch if training else 0)
     stream = microbatches(stream, options.microbatch_size_9)
@@ -398,7 +410,10 @@ def run_phase(
     if samples == 0:
         raise ValueError("phase produced no training positions")
     elapsed = time.perf_counter() - started
+    if replay_mix and dict(samples_by_size) != {size: mix["total"] for size, mix in replay_mix.items()}:
+        raise ValueError("fresh replay accounting requires consuming the full training plan")
     return {
+        **({"fresh_mix_by_size": replay_mix} if replay_mix else {}),
         "samples": samples,
         "steps": steps,
         "policy_samples": policy_samples,
@@ -555,6 +570,8 @@ def train(args):
     known_data = data_history(saved, history)
     pool_splits = merge_split_assignments(history, (saved or {}).get("replay_pool_splits", {}))
     generated = None
+    parent_fresh_ids = (saved or {}).get("fresh_game_ids")
+    fresh_ids = parent_fresh_ids
     if args.generated_data is not None:
         generated = torch.load(args.generated_data, map_location="cpu", weights_only=True)
         if (
@@ -564,6 +581,15 @@ def train(args):
         ):
             raise ValueError("incompatible generation progress metadata")
         known_generated = data_history({"data_game_ids": generated.get("game_ids")}, {})
+        if "fresh_game_ids" in generated:
+            fresh_ids = generated["fresh_game_ids"]
+    if fresh_ids is not None:
+        fresh_ids = data_history({"data_game_ids": fresh_ids}, {})
+        if resuming and fresh_ids != set(parent_fresh_ids or ()):
+            raise ValueError("fresh game provenance changed since checkpoint")
+        if not set(parent_fresh_ids or ()).issubset(fresh_ids):
+            raise ValueError("generation dropped inherited fresh game provenance")
+    if generated is not None:
         pool_splits = merge_split_assignments(pool_splits, generated.get("split_history", {}))
         pool_splits = merge_split_assignments(pool_splits, generated.get("replay_pool_splits", {}))
         if args.data_positions is not None and args.data_positions != generated["data_positions"]:
@@ -601,6 +627,10 @@ def train(args):
                 )
             setattr(options, field.name, value)
     options.validate()
+    if options.fresh_min_percent and fresh_ids is None:
+        raise ValueError("fresh replay floor requires explicit fresh game provenance")
+    if fresh_ids is not None and options.steps_per_epoch:
+        raise ValueError("fresh replay tracking requires positions_per_epoch, not steps_per_epoch")
     if resuming and saved.get("outcome_semantics") != "jigo-loss-v1":
         raise ValueError(
             "resume would change the outcome objective; use --warm-start for jigo-as-loss"
@@ -756,6 +786,8 @@ def train(args):
             if resuming and not known_generated.issubset(known_data):
                 raise ValueError("generation history changed since checkpoint")
             all_data_ids |= known_generated
+        if fresh_ids is not None and not fresh_ids.issubset(all_data_ids):
+            raise ValueError("unknown fresh game IDs in generation metadata")
         weights = parse_weights(options.size_weights)
         if weights is not None and any(
             not any(weights.get(g.board_size, 1) for g in games)
@@ -798,8 +830,9 @@ def train(args):
                 (True, "train", corpus.train),
                 (False, "validation", corpus.validation),
             ]:
+                fresh_kwargs = {"fresh_ids": fresh_ids} if training and fresh_ids is not None else {}
                 result = run_phase(
-                    model, optimizer, games, options, epoch, device, binary, training
+                    model, optimizer, games, options, epoch, device, binary, training, **fresh_kwargs
                 )
                 metrics[name] = result
                 if training:
@@ -817,6 +850,7 @@ def train(args):
                 "initialization": initialization,
                 "progress": dict(progress),
                 "data_game_ids": sorted(all_data_ids),
+                **({"fresh_game_ids": sorted(fresh_ids)} if fresh_ids is not None else {}),
                 "split_history": corpus.split_history,
                 "replay_pool_splits": merge_split_assignments(pool_splits, corpus.split_history),
                 "epoch": epoch + 1,
@@ -847,6 +881,8 @@ def train(args):
             log(
                 f"samples_by_size: train={metrics['train']['samples_by_size']} validation={metrics['validation']['samples_by_size']}"
             )
+            if "fresh_mix_by_size" in metrics["train"]:
+                log(f"fresh_mix_by_size: {metrics['train']['fresh_mix_by_size']}")
             log(
                 f"replay_exposures_by_size: {metrics['train']['replay_exposures_by_size']}; "
                 f"available_positions_by_size: {metrics['train']['available_positions_by_size']}; "

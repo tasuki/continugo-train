@@ -180,6 +180,17 @@ may change, so validation loss is not a fixed-cohort benchmark. See the
 KataGo is the only window policy; there are no fraction, fixed-game or
 fixed-iteration overrides.
 
+`--fresh-min-percent` (default `0`) optionally puts a **floor**, per board size,
+on the training positions drawn from local self-play and games explicitly marked
+fresh by the parent checkpoint. It does not change window selection, validation,
+or the per-size training budget. After ordinary position sampling, only enough
+older positions are swapped out to reach the floor; larger fresh shares are kept.
+The sampler never repeats a row to satisfy the floor and fails if a selected size
+has too few fresh training positions. Seed fresh games for every size before
+turning on a positive floor in a mixed-size loop. Use `--positions-per-epoch`, not
+`--steps-per-epoch`, with a floor. Once inherited games leave the replay window,
+the training mix is entirely fresh.
+
 Supply `--bootstrap-data` explicitly; source manifests do not import an original
 corpus. Missing ancestral SGFs cannot be sampled merely because their identities
 appear in a checkpoint. The selected corpus must contain both splits. Truncations are excluded;
