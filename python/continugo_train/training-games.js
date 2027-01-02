@@ -57,7 +57,7 @@ class TrainingGames {
     }));
     const rank=row=>ranks.get(gameIterationKey(row));
     const order=row=>row.in_progress?Infinity:rank(row)??Infinity;
-    return groups.flat().filter(row=>!recent||row.in_progress||rank(row)!=null)
+    return groups.flat().filter(row=>!recent||row.in_progress||row.unlisted||rank(row)!=null)
       .sort((a,b)=>order(b)-order(a)||b.run.localeCompare(a.run,undefined,{numeric:true})||b.iteration-a.iteration);
   }
   button(label,action,disabled=false,current=false) {

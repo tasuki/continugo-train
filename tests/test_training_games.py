@@ -111,6 +111,25 @@ class TrainingGamesTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             training_games.browse(self.root, 'other-lineage', 'cg1')
 
+    def test_registered_source_is_visible_in_recent_before_volume(self):
+        from continugo_train.training_data import manifest
+
+        receipt = self.loop.parent / 'selfplay-source.json'
+        receipt.write_text(json.dumps({'lineage': 'lineage', 'family': 'cg17'}))
+        self.assertEqual(list(training_games.campaign_runs(self.root, 'lineage')), [])
+        lineage = manifest(self.root)['lineages'][0]
+        self.assertIn('cg17', lineage['families'])
+        self.assertEqual(lineage['registered_game_families'], ['cg17'])
+        self.assertEqual(lineage['active_game_families'], [])
+        rows = training_games.browse(self.root, 'lineage', 'cg17')['iterations']
+        self.assertEqual(rows, [dict(run='run1', iteration=1, games=1, board_sizes=[9], unlisted=True)])
+        self.assertEqual(training_games.browse(self.root, 'lineage', 'cg17', 1, 1)['sgf'], self.game.read_text())
+        self.assertEqual(list(training_games.registered_game_runs(self.root, 'other')), [])
+        # Once volume claims the row, Recent uses its ordinary volume rank.
+        (self.root / 'artifacts/lineage/volume.csv').write_text('run,family,iteration\nrun1,cg17,1\n')
+        rows = training_games.browse(self.root, 'lineage', 'cg17')['iterations']
+        self.assertEqual(rows, [dict(run='run1', iteration=1, games=1, board_sizes=[9])])
+
     def test_active_unpublished_iteration_is_marked_in_progress(self):
         from continugo_train.training_data import manifest
 

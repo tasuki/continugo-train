@@ -41,8 +41,11 @@ Do not expose it to an untrusted network.
   `/api/training-games` endpoint reads SGFs directly, without opening `loop.pt`
   or starting inference. Prepared campaigns are discovered from their launch
   receipts as soon as their loop directory exists, without waiting for a
-  completed-iteration volume row. Finished SGFs from active attempts are
-  playable before adoption.
+  completed-iteration volume row. A run can also register for Games before
+  campaign launch with `runs/<run>/selfplay-source.json` containing `lineage`
+  and `family`. Its on-disk iterations appear in Recent until superseded by
+  normal volume rows, without registering any training metrics or ratings.
+  Finished SGFs from active attempts are playable before adoption.
   Iteration and game number are linkable as `&iteration=1&game=17`; reloading
   restores that game. The first attempt's local file numbers anchor the
   iteration's starting seed. Later attempts use their seed offsets to recover

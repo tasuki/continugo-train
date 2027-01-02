@@ -37,6 +37,26 @@ def campaign_runs(root, lineage):
             yield receipt.parent.name, family
 
 
+def registered_game_runs(root, lineage):
+    """Opt in to game browsing before a campaign has a launch or volume entry."""
+    root = Path(root).resolve()
+    lineage = identifier(lineage)
+    runs = root / "runs"
+    for receipt in sorted(runs.glob("*/selfplay-source.json")):
+        try:
+            if receipt.is_symlink() or receipt.parent.is_symlink():
+                continue
+            source = json.loads(receipt.read_text())
+            if source["lineage"] != lineage:
+                continue
+            run, family = identifier(receipt.parent.name), identifier(source["family"])
+            loop = receipt.parent / "loop"
+            if loop.is_dir() and not loop.is_symlink():
+                yield run, family
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+
+
 def loop_running(directory):
     """Check the runner's open lock descriptor without acquiring its lock."""
     lock = directory.resolve() / ".loop.lock"
@@ -71,7 +91,8 @@ def family_run_directories(root, lineage, family, run=None):
     root = Path(root).resolve()
     lineage, family = identifier(lineage), identifier(family)
     volume = root / "artifacts" / lineage / "volume.csv"
-    runs = {run for run, candidate in campaign_runs(root, lineage) if candidate == family}
+    registered = {run for run, candidate in registered_game_runs(root, lineage) if candidate == family}
+    runs = {run for run, candidate in campaign_runs(root, lineage) if candidate == family} | registered
     completed = {}
     if volume.is_file():
         with volume.open(newline="") as stream:
@@ -89,7 +110,7 @@ def family_run_directories(root, lineage, family, run=None):
     for name in sorted(runs):
         directory = root / "runs" / identifier(name) / "loop"
         if directory.is_dir() and directory.resolve().is_relative_to(root / "runs"):
-            yield directory, completed.get(name, 0)
+            yield directory, completed.get(name, 0), name in registered
 
 
 def matching_entries(directory, pattern, *, folders=False):
@@ -114,7 +135,7 @@ def game_files(iteration):
         yield from matching_entries(attempt.path, GAME_FILE)
 
 
-def iteration_summaries(directory, completed):
+def iteration_summaries(directory, completed, registered=False):
     """Count on-disk self-play SGFs and board sizes from their names."""
     rows = []
     for entry, iteration in matching_entries(directory, r"iteration-(\d+)", folders=True):
@@ -123,8 +144,12 @@ def iteration_summaries(directory, completed):
             games += 1
             sizes.add(int(game["size"]))
         if games:
-            rows.append({"run": directory.parent.name, "iteration": int(iteration[1]),
-                         "games": games, "board_sizes": sorted(sizes)})
+            number = int(iteration[1])
+            row = {"run": directory.parent.name, "iteration": number,
+                   "games": games, "board_sizes": sorted(sizes)}
+            if registered and number > completed:
+                row["unlisted"] = True
+            rows.append(row)
     rows.sort(key=lambda row: row["iteration"])
     if rows and rows[-1]["iteration"] > completed and loop_running(directory):
         rows[-1]["in_progress"] = True
@@ -232,10 +257,10 @@ def rated_game(root, source):
 def browse(root, lineage, family, iteration=None, game=None, *, run=None):
     directories = family_run_directories(root, lineage, family, run)
     if iteration is None:
-        return {"iterations": [row for directory, completed in directories
-                               for row in iteration_summaries(directory, completed)]}
+        return {"iterations": [row for directory, completed, registered in directories
+                               for row in iteration_summaries(directory, completed, registered)]}
     number = int(iteration)
-    matches = [sources for directory, _ in directories
+    matches = [sources for directory, _, _ in directories
                if (sources := iteration_sources(directory / f"iteration-{number:04d}"))]
     if len(matches) != 1:
         raise FileNotFoundError("Iteration is unavailable or ambiguous")

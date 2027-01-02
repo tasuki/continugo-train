@@ -1354,7 +1354,8 @@ async function render(navigation=false) {
       if(!family){
         const ranked=recent?rounds:volume;
         const gameFamilies=current.families||[];
-        const recentFamilies=new Set([...rounds.map(r=>r.family),...(current?.active_game_families||[])]);
+        const recentFamilies=new Set([...rounds.map(r=>r.family),...(current?.active_game_families||[]),
+          ...(current?.registered_game_families||[])]);
         acrossFamilies={recent,families:recent?gameFamilies.filter(f=>recentFamilies.has(f)):gameFamilies,
           ranks:new Map(ranked.map(r=>[gameIterationKey(r),Number(r.global_iteration)]))};
       }
