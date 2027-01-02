@@ -218,7 +218,7 @@ def frame(client, sgf, ply, loaded, info):
     score = model.score_head(pooled).item()
     stdev = model.score_stdev(pooled).item()
     relative_komi = (1 if sample.player else -1) * info.get("komi", 0) / sample.board_size**2
-    if schema != 7:
+    if schema < 7:
         score += relative_komi
     ownership = model.ownership_head(trunk)[0, 0].numpy()
     logits = model.coarse_logits(spatial, pass_logit)[0]
